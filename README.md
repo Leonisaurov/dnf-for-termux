@@ -38,9 +38,12 @@ cambia y Pages no almacena el catálogo de varios gigabytes. Los assets se distr
 hasta 900 por Release para respetar el límite de GitHub. El catálogo conserva los enlaces de los
 RPM sin cambios y elimina assets antiguos cuando dejan de ser necesarios.
 
-El primer run completo (`47063305131`) falló durante la conversión, antes de crear Releases o
-publicar Pages. Se añadieron traducciones para los casos detectados y el run corregido está
-pendiente; mientras tanto, Pages conserva la publicación anterior del repositorio RPM.
+Los dos primeros runs completos (`47063305131`, `47070994427`) fallaron durante la conversión,
+antes de crear Releases o publicar Pages. El segundo detectó el shebang `env bash` usado por
+`flang`; el conversor ya reconoce ese formato. La publicación aún no se ha probado: el paso de
+Releases quedó omitido al fallar antes la conversión. El job declara `contents: write`; ejecutarlo
+desde la rama `work` no bloquea por sí mismo la creación de Releases. Pages conserva la
+publicación anterior del repositorio RPM.
 
 El catálogo cubre los nombres del repositorio oficial `main`; los repositorios opcionales `root`
 y `x11` no están incluidos. El workflow `bootstrap.yml` mantiene el bootstrap compacto para
