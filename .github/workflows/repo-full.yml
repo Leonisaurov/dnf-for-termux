@@ -40,7 +40,7 @@ jobs:
           sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/share/chromium
           available_gib="$(df --output=avail -BG "$GITHUB_WORKSPACE" | tail -1 | tr -dc '0-9')"
           echo "Workspace disk available: ${available_gib} GiB"
-          [ "$available_gib" -ge 14 ] || { echo "::error::se requieren al menos 14 GiB libres para el catálogo completo"; exit 1; }
+          [ "$available_gib" -ge 30 ] || { echo "::error::se requieren al menos 30 GiB libres para descargar RPMs y generar metadata completa"; exit 1; }
 
       - name: Importar clave de firma del repositorio
         env:
@@ -215,6 +215,12 @@ jobs:
           if compgen -G 'repo-assets/*.rpm' >/dev/null; then
             mv repo-assets/*.rpm full/
           fi
+          python3 scripts/fetch-rpm-release-assets.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --current-catalog full/catalog.json \
+            --previous-catalog previous/catalog.json \
+            --previous-repomd previous/repodata/repomd.xml \
+            --output full --jobs 8
           jq '.by_checksum' apt-work/asset-urls.json > apt-work/rpm-asset-urls.json
           RPM_ASSET_URLS="$PWD/apt-work/rpm-asset-urls.json" bash scripts/mkrepo.sh full
           python3 scripts/merge-rpm-repodata.py \

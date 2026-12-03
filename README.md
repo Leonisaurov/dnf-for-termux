@@ -52,6 +52,11 @@ con el índice APT actual encontró 2,495 assets coincidentes; se espera convert
 545 restantes después de excluir los dos nombres cubiertos por el stack propio. No se guarda el
 catálogo completo en `actions/cache`: el lote parcial ya ocupa más de 11 GB en Releases.
 
+Si la metadata anterior todavía no contiene un RPM, el workflow descarga ese asset de Releases y
+verifica su SHA256 para poder generar `primary`, `filelists` y `other`. Una vez publicada la primera
+metadata completa en Pages, los siguientes runs conservan sus registros y solo necesitan metadata
+local para los paquetes nuevos o actualizados.
+
 El catálogo cubre los nombres del repositorio oficial `main`; los repositorios opcionales `root`
 y `x11` no están incluidos. El workflow `bootstrap.yml` mantiene el bootstrap compacto para
 instalar DNF5.

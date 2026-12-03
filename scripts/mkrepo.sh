@@ -15,7 +15,7 @@ fi
 
 REPODATA="$DIR/repodata"
 mkdir -p "$REPODATA"
-WORK="$(mktemp -d "$TMPDIR/mkrepo.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/mkrepo.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 RPM_ASSET_URLS="${RPM_ASSET_URLS:-}"
 

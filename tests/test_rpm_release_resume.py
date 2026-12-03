@@ -1,9 +1,13 @@
 import hashlib
 import importlib.util
+import gzip
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from argparse import Namespace
 from unittest.mock import patch
 
@@ -22,6 +26,7 @@ def load_script(name: str, path: str):
 resume = load_script("resume_rpm_release_assets", "resume-rpm-release-assets.py")
 publisher = load_script("publish_rpm_release_assets", "publish-rpm-release-assets.py")
 sync = load_script("prepare_rpm_sync", "prepare-rpm-sync.py")
+fetch_assets = load_script("fetch_rpm_release_assets", "fetch-rpm-release-assets.py")
 
 
 REPOSITORY = "Leonisaurov/dnf-for-termux"
@@ -245,6 +250,146 @@ class PublisherTests(unittest.TestCase):
             catalog["packages"][self.new_package["Package"]]["asset_url"],
         )
         self.assertIn("project-package", catalog["project_packages"])
+
+
+class FetchReleaseAssetsTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.output = self.root / "full"
+        self.output.mkdir()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_asset_package(self, item: dict[str, str], content: bytes):
+        filename = resume.asset_filename(item, REVISION)
+        return {
+            "source_sha256": item["SHA256"],
+            "version": item["Version"],
+            "asset_url": f"https://github.com/{REPOSITORY}/releases/download/run/{filename}",
+            "rpm_sha256": hashlib.sha256(content).hexdigest(),
+            "rpm_filename": filename,
+        }
+
+    def make_previous_repo(self, checksum: str):
+        repodata = self.root / "previous" / "repodata"
+        repodata.mkdir(parents=True)
+        opened = ET.tostring(
+            ET.Element("metadata", {"packages": "1"}), encoding="utf-8", xml_declaration=True
+        )
+        root = ET.fromstring(opened)
+        package_node = ET.SubElement(root, "package")
+        ET.SubElement(package_node, "checksum").text = checksum
+        opened = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        compressed = gzip.compress(opened, mtime=0)
+        (repodata / "primary.xml.gz").write_bytes(compressed)
+        repomd = ET.Element("repomd")
+        data = ET.SubElement(repomd, "data", {"type": "primary"})
+        ET.SubElement(data, "checksum").text = hashlib.sha256(compressed).hexdigest()
+        ET.SubElement(data, "open-checksum").text = hashlib.sha256(opened).hexdigest()
+        ET.SubElement(data, "location", {"href": "repodata/primary.xml.gz"})
+        repomd_path = repodata / "repomd.xml"
+        repomd_path.write_bytes(ET.tostring(repomd, encoding="utf-8", xml_declaration=True))
+        return repomd_path
+
+    def test_downloads_only_assets_not_preserved_by_previous_repodata(self):
+        old_package = package(1)
+        new_package = package(2)
+        old_content = b"old rpm"
+        new_content = b"new rpm"
+        old_metadata = self.make_asset_package(old_package, old_content)
+        new_metadata = self.make_asset_package(new_package, new_content)
+        previous_catalog = self.root / "previous-catalog.json"
+        previous_catalog.write_text(
+            json.dumps(
+                {
+                    "converter_revision": REVISION,
+                    "packages": {old_package["Package"]: old_metadata},
+                }
+            )
+        )
+        current_catalog = self.root / "current-catalog.json"
+        current_catalog.write_text(
+            json.dumps(
+                {
+                    "converter_revision": REVISION,
+                    "packages": {
+                        old_package["Package"]: old_metadata,
+                        new_package["Package"]: new_metadata,
+                    },
+                }
+            )
+        )
+        repomd_path = self.make_previous_repo(old_metadata["rpm_sha256"])
+        args = Namespace(
+            current_catalog=str(current_catalog),
+            previous_catalog=str(previous_catalog),
+            previous_repomd=str(repomd_path),
+            repository=REPOSITORY,
+            output=str(self.output),
+            jobs=2,
+        )
+        calls = []
+
+        def fake_curl(command, **kwargs):
+            calls.append(command[-1])
+            output = Path(command[command.index("--output") + 1])
+            output.write_bytes(new_content)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch.object(fetch_assets.subprocess, "run", side_effect=fake_curl):
+            fetch_assets.fetch(args)
+
+        self.assertEqual([new_metadata["asset_url"]], calls)
+        self.assertEqual(new_content, (self.output / new_metadata["rpm_filename"]).read_bytes())
+        self.assertFalse((self.output / old_metadata["rpm_filename"]).exists())
+
+    def test_converter_revision_change_invalidates_previous_metadata_checkpoint(self):
+        package_data = package(1)
+        checksum = hashlib.sha256(b"rpm").hexdigest()
+        current = {
+            "converter_revision": REVISION,
+            "packages": {
+                package_data["Package"]: {
+                    "source_sha256": package_data["SHA256"],
+                    "rpm_sha256": checksum,
+                }
+            },
+        }
+        previous = {
+            "converter_revision": "b" * 64,
+            "packages": {
+                package_data["Package"]: {
+                    "source_sha256": package_data["SHA256"],
+                    "rpm_sha256": checksum,
+                }
+            },
+        }
+
+        kept = fetch_assets.preserved_checksums(
+            current, previous, {checksum}
+        )
+
+        self.assertEqual(set(), kept)
+
+    def test_unset_tmpdir_does_not_break_mkrepo_before_input_validation(self):
+        empty_repo = self.root / "empty-repo"
+        empty_repo.mkdir()
+        environment = os.environ.copy()
+        environment.pop("TMPDIR", None)
+
+        result = subprocess.run(
+            ["bash", str(ROOT / "scripts" / "mkrepo.sh"), str(empty_repo)],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+
+        self.assertEqual(1, result.returncode)
+        self.assertIn("no hay .rpm", result.stderr)
+        self.assertNotIn("TMPDIR: unbound variable", result.stderr)
 
 
 if __name__ == "__main__":
