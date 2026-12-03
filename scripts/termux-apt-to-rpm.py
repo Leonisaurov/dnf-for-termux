@@ -700,12 +700,28 @@ def scriptlet_parts(
     source = script_path.read_text()
     lines = source.splitlines()
     interpreter = lines[0][2:].strip() if lines and lines[0].startswith("#!") else "/bin/sh"
-    if interpreter not in {
-        "/bin/sh",
-        "/bin/bash",
-        f"{TERMUX_PREFIX}/bin/sh",
-        f"{TERMUX_PREFIX}/bin/bash",
-    }:
+    try:
+        interpreter_parts = shlex.split(interpreter)
+    except ValueError as error:
+        raise ConversionError(
+            f"unsupported maintainer script interpreter in {filename}: {interpreter}"
+        ) from error
+    direct_shells = {
+        "/bin/sh": "sh",
+        "/bin/bash": "bash",
+        f"{TERMUX_PREFIX}/bin/sh": "sh",
+        f"{TERMUX_PREFIX}/bin/bash": "bash",
+    }
+    env_paths = {"/bin/env", "/usr/bin/env", f"{TERMUX_PREFIX}/bin/env"}
+    if len(interpreter_parts) == 1 and interpreter_parts[0] in direct_shells:
+        shell = direct_shells[interpreter_parts[0]]
+    elif (
+        len(interpreter_parts) == 2
+        and interpreter_parts[0] in env_paths
+        and interpreter_parts[1] in {"sh", "bash"}
+    ):
+        shell = interpreter_parts[1]
+    else:
         raise ConversionError(f"unsupported maintainer script interpreter in {filename}: {interpreter}")
     body = "\n".join(lines[1:] if lines and lines[0].startswith("#!") else lines)
     if package_name == "python" and filename == "postinst":
@@ -744,7 +760,7 @@ def scriptlet_parts(
         body = body.replace("dpkg --print-architecture", "printf '%s\\n' aarch64")
     if re.search(r"\b(?:dpkg(?:-trigger|-maintscript-helper)?)\s+(?:--|[A-Za-z])", body):
         raise ConversionError(f"{filename} depends on dpkg-specific behavior and needs a manual RPM equivalent")
-    rpm_interpreter = "/system/bin/sh" if interpreter.endswith("/sh") else f"{TERMUX_PREFIX}/bin/bash"
+    rpm_interpreter = "/system/bin/sh" if shell == "sh" else f"{TERMUX_PREFIX}/bin/bash"
     return rpm_interpreter, body
 
 
