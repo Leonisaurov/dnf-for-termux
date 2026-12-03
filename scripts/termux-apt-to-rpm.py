@@ -101,28 +101,50 @@ def download(url: str, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".part")
     partial.unlink(missing_ok=True)
+    mirrors = [url]
+    official_hosts = {
+        "https://packages-cf.termux.dev": "https://packages.termux.dev",
+        "https://packages.termux.dev": "https://packages-cf.termux.dev",
+    }
+    for host, mirror in official_hosts.items():
+        if url.startswith(host + "/"):
+            mirrors.append(mirror + url[len(host) :])
+            break
+    failures: list[str] = []
     try:
-        run(
-            [
-                "curl",
-                "--fail",
-                "--location",
-                "--silent",
-                "--show-error",
-                "--retry",
-                "3",
-                "--retry-delay",
-                "2",
-                "--connect-timeout",
-                "30",
-                "--max-time",
-                "1800",
-                "--output",
-                str(partial),
-                url,
-            ]
+        for mirror_url in mirrors:
+            partial.unlink(missing_ok=True)
+            try:
+                run(
+                    [
+                        "curl",
+                        "--fail",
+                        "--location",
+                        "--silent",
+                        "--show-error",
+                        "--retry",
+                        "5",
+                        "--retry-delay",
+                        "2",
+                        "--retry-connrefused",
+                        "--connect-timeout",
+                        "30",
+                        "--max-time",
+                        "1800",
+                        "--output",
+                        str(partial),
+                        mirror_url,
+                    ],
+                    capture=True,
+                )
+            except ConversionError as error:
+                failures.append(f"{mirror_url}: {error}")
+                continue
+            partial.replace(target)
+            return
+        raise ConversionError(
+            "download failed from all configured mirrors:\n" + "\n".join(failures)
         )
-        partial.replace(target)
     finally:
         partial.unlink(missing_ok=True)
 

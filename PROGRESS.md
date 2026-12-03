@@ -10,17 +10,20 @@ el catálogo de checksums y el stack DNF5. Los assets no referenciados se conser
 de la limpieza. Si un nombre oficial choca con el stack, se conserva el paquete propio; ahora
 aplica a `rpm` y `libpopt`.
 
-**Los dos primeros runs de producción (`47063305131`, `47070994427`) se ejecutaron el
+**Los tres primeros runs de producción (`47063305131`, `47070994427`, `47076932590`) se ejecutaron el
 2026-12-03 y fallaron durante la conversión, antes de crear Releases o publicar Pages.** El
 primero detectó casos de payload, arquitectura ELF, conffiles, scripts Debian, capacidades y
 rutas; el segundo detectó el shebang `/data/data/com.termux/files/usr/bin/env bash` del paquete
 `flang`. El conversor ya acepta intérpretes `env sh` y `env bash`, además de las rutas directas
-previamente admitidas. En ambos runs, el paso de publicar assets en Releases quedó omitido; el
-workflow especifica `contents: write`, así que la rama `work` no impide esa operación por sí
-misma, pero los permisos de publicación aún no se han ejercitado. La corrección está en curso en
-`work`; Pages conserva la publicación anterior. El índice firmado actual tiene 3,042 nombres y
-8.88 GiB de `.deb`; dos nombres los cubre el stack propio. El detalle histórico inferior describe
-las fases previas y debe leerse con esta actualización como estado actual.
+previamente admitidas. El tercero recibió un reset de conexión (`curl` 56) al descargar
+`rust-std-wasm32-wasip1`; se amplió la política de reintentos y se añadió el espejo oficial
+`packages.termux.dev`. El SHA256 de cada `.deb` sigue validándose contra el índice APT firmado.
+En los tres runs, el paso de publicar assets en Releases quedó omitido; el workflow especifica
+`contents: write`, así que la rama `work` no impide esa operación por sí misma, pero los permisos
+de publicación aún no se han ejercitado. La nueva corrección está en curso; Pages conserva la
+publicación anterior. El índice firmado actual tiene 3,042 nombres y 8.88 GiB de `.deb`; dos
+nombres los cubre el stack propio. El detalle histórico inferior describe las fases previas y debe
+leerse con esta actualización como estado actual.
 
 Registro de progreso de la sesión. Estado consolidado y verificado contra el repo real
 (`packages/*`, `.github/workflows/build.yml`, `scripts/mkrepo.sh`, `git log`,
