@@ -38,24 +38,27 @@ cambia y Pages no almacena el catálogo de varios gigabytes. Los assets se distr
 hasta 900 por Release para respetar el límite de GitHub. El catálogo conserva los enlaces de los
 RPM sin cambios y elimina assets antiguos cuando dejan de ser necesarios.
 
+La primera sincronización completa quedó publicada por el run
+[`47105636719`](https://github.com/Leonisaurov/dnf-for-termux/actions/runs/47105636719) el
+2026-12-03. El catálogo cubre 3,042 nombres APT: 3,040 RPM oficiales como assets de Releases,
+dos nombres reemplazados por el stack propio y nueve RPM propios. Pages sirve 3,049 registros RPM
+firmados. La firma pública del catálogo y la firma de `repomd.xml` se verificaron, igual que los
+checksums de `primary`, `filelists` y `other`.
+
 Los primeros tres runs completos (`47063305131`, `47070994427`, `47076932590`) fallaron durante
-la conversión. El cuarto (`47084215536`) convirtió y firmó todos los RPM, pero GitHub rechazó la
-creación de la Release porque `make_latest=false` se envió como booleano. El quinto
-(`47089696246`) convirtió y firmó 3,040 paquetes; cargó 2,495 assets y después llegó al límite de
-la API de Releases. No se publicó Pages, por lo que el catálogo todavía no incluye esos RPM.
+la conversión; el cuarto (`47084215536`) fue rechazado porque `make_latest=false` se envió como
+booleano. El quinto (`47089696246`) subió 2,495 RPM y llegó al límite de la API de Releases. El
+sexto (`47102764340`) reanudó desde esos assets, subió los 545 restantes y encontró `$TMPDIR` sin
+definir al generar metadata. Esos RPM permanecieron en Releases. El séptimo run reutilizó los 3,040,
+no recompiló ni volvió a subir paquetes y publicó el catálogo completo.
 
-Los assets de una Release son ahora el checkpoint duradero entre ejecuciones. Antes de convertir,
-`repo-full.yml` busca assets con el mismo SHA256 del `.deb` y la misma revisión del conversor, y
-comprueba el SHA256 que informa la API de GitHub. Si una ejecución vuelve a fallar durante la carga,
-la siguiente reutiliza los RPM que alcanzó a publicar y continúa con los faltantes. Una comprobación
-con el índice APT actual encontró 2,495 assets coincidentes; se espera convertir y publicar solo los
-545 restantes después de excluir los dos nombres cubiertos por el stack propio. No se guarda el
-catálogo completo en `actions/cache`: el lote parcial ya ocupa más de 11 GB en Releases.
-
-Si la metadata anterior todavía no contiene un RPM, el workflow descarga ese asset de Releases y
-verifica su SHA256 para poder generar `primary`, `filelists` y `other`. Una vez publicada la primera
-metadata completa en Pages, los siguientes runs conservan sus registros y solo necesitan metadata
-local para los paquetes nuevos o actualizados.
+Los assets de Releases son el checkpoint duradero entre ejecuciones. `repo-full.yml` los empareja
+por SHA256 del `.deb` y revisión del conversor, y valida el digest SHA256 que informa GitHub. Como
+el primer catálogo completo todavía no existía, el séptimo run descargó una vez los assets para
+generar la metadata RPM. La metadata publicada en Pages sirve ahora como checkpoint incremental;
+los siguientes runs solo necesitan metadata local para paquetes nuevos o actualizados. Los 3,040
+assets RPM ocupan alrededor de 14.35 GB, por lo que el repositorio usa Releases y Pages como
+almacenamiento persistente en vez de `actions/cache`.
 
 El catálogo cubre los nombres del repositorio oficial `main`; los repositorios opcionales `root`
 y `x11` no están incluidos. El workflow `bootstrap.yml` mantiene el bootstrap compacto para

@@ -1,14 +1,12 @@
 # REPORT — dnf-for-termux (T12: reporte final)
 
-> **Nota de vigencia:** este reporte documenta el estado de agosto de 2026. El 2026-12-03 se
-> preparó un nuevo flujo en `repo-full.yml` para sincronizar el catálogo completo de Termux APT
-> `main` mediante assets de GitHub Releases. Los tres primeros runs (`47063305131`,
-> `47070994427`, `47076932590`) fallaron durante la conversión; el cuarto (`47084215536`) terminó
-> la conversión y validó las firmas RPM, pero la API de Releases rechazó `make_latest=false` con
-> HTTP 422 porque el campo se envió como booleano. No fue un error de permisos; la llamada llegó
-> a la API y recibió un error de validación. El campo ya se envía como texto; falta repetir la
-> publicación y verificar Pages. El workflow declara `contents: write`; usar `work` no bloquea la
-> creación de Releases. El estado actual está resumido al inicio de [`PROGRESS.md`](PROGRESS.md).
+> **Nota de vigencia:** el cuerpo de este reporte documenta el estado de agosto de 2026. El
+> 2026-12-03, el run [`47105636719`](https://github.com/Leonisaurov/dnf-for-termux/actions/runs/47105636719)
+> publicó la primera sincronización completa de Termux APT `main`: 3,040 RPM oficiales en
+> Releases, 3,049 registros RPM firmados en Pages y 3,042 nombres APT cubiertos contando los
+> reemplazos propios `rpm`/`libpopt`. La firma pública del catálogo, `repomd.xml` y los checksums
+> de primary/filelists/other se verificaron desde la URL pública. El estado actual está resumido
+> al inicio de [`PROGRESS.md`](PROGRESS.md).
 
 > Fecha del reporte: 2026-08-09 · Proyecto: `Leonisaurov/dnf-for-termux` · Rama principal: `main`
 > Fuente de verdad: `PROGRESS.md`, verificado contra el repo real (`git log`, `.github/workflows/*`, `packages/*`, `scripts/*`, rama `gh-pages`, `curl` sobre las URLs y `gh run`).

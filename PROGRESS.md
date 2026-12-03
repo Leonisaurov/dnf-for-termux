@@ -10,11 +10,18 @@ el catálogo de checksums y el stack DNF5. Los assets no referenciados se conser
 de la limpieza. Si un nombre oficial choca con el stack, se conserva el paquete propio; ahora
 aplica a `rpm` y `libpopt`.
 
-**El cuarto run de producción (`47084215536`) ejecutó la conversión completa y validó las firmas,
-pero falló al crear la primera Release.** GitHub respondió HTTP 422 porque `make_latest=false` se
-envió como booleano (`-F`) en vez de como texto (`-f`). La API aceptó la llamada y la rechazó por
-el tipo del campo, no por falta de permisos; no se creó ninguna Release ni se publicó Pages. El
-campo ya se corrigió y falta relanzar.
+**La primera sincronización completa quedó publicada en el run `47105636719` (SUCCESS).** El
+catálogo cubre 3,042 nombres APT: 3,040 paquetes oficiales y los reemplazos `rpm`/`libpopt` del
+stack propio. Releases contiene 3,040 RPM (14.35 GB); Pages contiene 3,049 registros RPM (3,040
+oficiales + 9 propios). El run reutilizó todos los assets existentes, convirtió 0 paquetes, subió
+0 RPM nuevos y recuperó los assets para generar la metadata inicial. Después verifiqué desde la URL
+pública la firma del catálogo con la clave `E4AC7735BD60196E19123DB6247EEE5F6AA25EC9`, la firma
+de `repomd.xml`, los checksums de `primary`, `filelists` y `other`, y los 3,049 registros primary.
+
+Los runs `47084215536`, `47089696246` y `47102764340` encontraron, respectivamente, un tipo de
+campo inválido en la API (`make_latest=false` como booleano), el límite de la API de Releases tras
+2,495 subidas y `$TMPDIR` sin definir al generar metadata tras subir los 545 restantes. Las subidas
+quedaron persistidas en Releases; los runs posteriores las reanudaron sin repetir conversiones.
 
 Los tres primeros runs (`47063305131`, `47070994427`, `47076932590`) fallaron durante conversión:
 el primero detectó casos de payload, arquitectura ELF, conffiles, scripts Debian, capacidades y
@@ -22,10 +29,10 @@ rutas; el segundo detectó el shebang `/data/data/com.termux/files/usr/bin/env b
 admitido; el tercero recibió un reset de conexión (`curl` 56) al descargar
 `rust-std-wasm32-wasip1`, por lo que se añadieron reintentos y el espejo oficial
 `packages.termux.dev`. Cada `.deb` sigue validándose contra el SHA256 del índice APT firmado. El
-job declara `contents: write`; la rama `work` no bloquea la creación de Releases. Pages conserva
-la publicación anterior. El índice firmado actual tiene 3,042 nombres y 8.88 GiB de `.deb`; dos
-nombres los cubre el stack propio. El detalle histórico inferior describe las fases previas y debe
-leerse con esta actualización como estado actual.
+el job declara `contents: write`; la rama `work` no bloquea la creación de Releases. El índice
+firmado actual tiene 3,042 nombres y 8.88 GiB de `.deb`; dos nombres los cubre el stack propio.
+El detalle histórico inferior describe las fases previas y debe leerse con esta actualización como
+estado actual.
 
 Registro de progreso de la sesión. Estado consolidado y verificado contra el repo real
 (`packages/*`, `.github/workflows/build.yml`, `scripts/mkrepo.sh`, `git log`,
@@ -1171,7 +1178,11 @@ verificado contra el CI (`bootstrap.yml`), las Releases del repo y los docs actu
 
 ---
 
-## Repo RPM COMPLETO — `repo-full.yml` + `--mode repo` (2026-08-09)
+## Repo RPM COMPLETO — diseño histórico `repo-full.yml` + `--mode repo` (2026-08-09)
+
+> Este diseño antecede a la implementación actual, que guarda RPM oficiales en Releases y publica
+> en Pages el `repodata` firmado. La primera sincronización completa se verificó en el run
+> `47105636719`; CA-6/CA-7 todavía requieren verificación en un dispositivo Termux.
 
 **Estado: IMPLEMENTADO (script `--mode repo` + workflow nuevo + `deploy.yml` deshabilitado);
 pendiente: primer run de CI (dry-run → producción) + verificación on-device + borrado de
@@ -1201,11 +1212,11 @@ pendiente: primer run de CI (dry-run → producción) + verificación on-device 
 
 ### Pendientes
 
-- [ ] Primer run de `repo-full` (dry-run → producción) y verificación CA-1..CA-5 (§9 del
-  diseño).
+- [x] Primer run de producción de `repo-full` (`47105636719`) y verificación pública del catálogo,
+  firmas, checksums de repodata y 3,049 registros primary.
 - [ ] Verificación on-device: CA-6 (instalados ⊆ repo, excluyendo `gpg-pubkey-*`; warning
   con delta — M2) y CA-7 (`dnf5 install <convertido instalado>` → already installed o
   actualizable — M3).
-- [ ] Borrar `deploy.yml` tras validar.
+- [ ] Borrar el `deploy.yml` histórico deshabilitado tras validar que no quede como segundo writer.
 
 
