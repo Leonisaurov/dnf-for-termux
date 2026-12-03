@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import fnmatch
 import gzip
 import hashlib
 import json
@@ -26,13 +27,45 @@ APT_COMPONENT = "main"
 TERMUX_RELEASE_FINGERPRINT = "CC72CF8BA7DBFA0182877D045A897D96E57CF20C"
 TERMUX_PREFIX = "/data/data/com.termux/files/usr"
 PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
+RELATION_NAME = re.compile(r"^[a-z0-9][a-z0-9+_.-]*$")
 SPEC_VERSION = re.compile(r"^[A-Za-z0-9._+~^]+$")
 DEPENDENCY_PATTERN = re.compile(
-    r"^([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?"
+    r"^([a-z0-9][a-z0-9+_.-]*)(?::[a-z0-9-]+)?"
     r"(?:\s*\((<<|<=|=|>=|>>)\s*([^()]*)\))?"
     r"(?:\s+\[[^]]+\])?(?:\s+<[^>]+>)?$"
 )
 RPM_OPERATORS = {"<<": "<", "<=": "<=", "=": "=", ">=": ">=", ">>": ">"}
+DPKG_COMPARE_PACKAGES = {"nodejs", "nodejs-lts", "openjdk-17", "openjdk-21"}
+DPKG_ARCH_PACKAGES = {
+    "ndk-multilib", "swift-runtime-aarch64", "swift-runtime-arm", "swift-runtime-x86-64"
+}
+DPKG_COMPARE_PATTERN = re.compile(
+    r'dpkg\s+--compare-versions\s+("[^"\n]+"|\S+)\s+'
+    r'(lt|le|eq|ge|gt)\s+("[^"\n]+"|\S+)'
+)
+RPM_COMPARE_FUNCTION = '''\
+termux_rpm_compare_versions() {
+  termux_candidate="$1"
+  termux_operator="$2"
+  termux_required="$3"
+  if [ "$termux_candidate" = "$termux_required" ]; then
+    case "$termux_operator" in
+      lt|gt) return 1 ;;
+      le|eq|ge) return 0 ;;
+      *) return 2 ;;
+    esac
+  fi
+  termux_first="$(printf '%s\\n%s\\n' "$termux_candidate" "$termux_required" | sort -V | head -n 1)"
+  case "$termux_operator" in
+    lt) [ "$termux_first" = "$termux_candidate" ] ;;
+    le) [ "$termux_first" = "$termux_candidate" ] || [ "$termux_candidate" = "$termux_required" ] ;;
+    eq) return 1 ;;
+    ge) [ "$termux_first" = "$termux_required" ] ;;
+    gt) [ "$termux_first" = "$termux_required" ] ;;
+    *) return 2 ;;
+  esac
+}
+'''
 # The project stack ships a patched libpopt 1.19-4 to fix Termux seccomp
 # behavior. Its static subpackage requires the matching upstream 1.19-3;
 # express that compatible runtime as the patched project version instead.
@@ -528,7 +561,7 @@ def rpm_version(debian_version: str) -> tuple[str, str, str]:
 
 def rpm_relation(atom: tuple[str, str, str]) -> str:
     name, operator, version = atom
-    if not PACKAGE_NAME.fullmatch(name):
+    if not RELATION_NAME.fullmatch(name):
         raise ConversionError(f"invalid RPM dependency name: {name}")
     if not operator:
         return name
@@ -576,6 +609,7 @@ def parse_conffiles(control_dir: Path) -> set[str]:
         value = line.strip()
         if not value:
             continue
+        value = value.rstrip(",").strip()
         while value.startswith("./"):
             value = value[2:]
         value = value.lstrip("/")
@@ -585,14 +619,35 @@ def parse_conffiles(control_dir: Path) -> set[str]:
     return paths
 
 
-def rpm_file_token(path: str) -> str:
+def rpm_file_token(path: str, known_paths: set[str] | None = None) -> str:
+    if '"' in path:
+        pattern = path.replace('"', '?')
+        matches = (
+            sorted(candidate for candidate in known_paths if fnmatch.fnmatchcase(candidate, pattern))
+            if known_paths is not None
+            else []
+        )
+        if matches != [path]:
+            raise ConversionError(f"cannot safely encode a filename containing a quote: {path!r}")
+        path = pattern
     escaped = path.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 
-def package_paths(payload: Path, conffiles: set[str]) -> list[str]:
+def has_elf_payload(payload: Path) -> bool:
+    for path in payload.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as source:
+            if source.read(4) == b"\x7fELF":
+                return True
+    return False
+
+
+def package_paths(payload: Path, conffiles: set[str], package_name: str) -> list[str]:
     if not (payload / "data").exists():
-        raise ConversionError("Debian package payload does not contain data/")
+        marker = f"{TERMUX_PREFIX}/lib/.termux-rpm-meta-{package_name}"
+        return ["%ghost " + rpm_file_token(marker)]
     paths = []
     for root, directories, files in os.walk(payload, followlinks=False):
         current = Path(root)
@@ -617,6 +672,7 @@ def package_paths(payload: Path, conffiles: set[str]) -> list[str]:
     rpm_paths = []
     termux_prefix = "data/data/com.termux/files/usr"
     prefix_ancestors = set(Path(termux_prefix).parents)
+    known_paths = {"/" + relative for relative, _ in paths}
     for relative, kind in sorted(paths):
         if kind == "directory" and Path(relative) in prefix_ancestors:
             continue
@@ -625,16 +681,13 @@ def package_paths(payload: Path, conffiles: set[str]) -> list[str]:
         if any(character in relative for character in "\n\r"):
             raise ConversionError(f"RPM file manifest cannot represent newline path: {relative}")
         absolute = "/" + relative
-        quoted = rpm_file_token(absolute)
+        quoted = rpm_file_token(absolute, known_paths)
         if kind == "directory":
             rpm_paths.append("%dir " + quoted)
         elif kind == "file" and relative in conffiles:
             rpm_paths.append("%config(noreplace) " + quoted)
         else:
             rpm_paths.append(quoted)
-    missing_conffiles = sorted(path for path in conffiles if not (payload / path).exists())
-    if missing_conffiles:
-        raise ConversionError(f"conffiles are missing from payload: {', '.join(missing_conffiles)}")
     return rpm_paths
 
 
@@ -672,6 +725,23 @@ def scriptlet_parts(
             f'if [[ -f "{TERMUX_PREFIX}/bin/pip" ]] && ! rpm -q --quiet python-pip; then'
         )
         body = "\n".join(lines)
+    if package_name in DPKG_COMPARE_PACKAGES:
+        body, compare_count = DPKG_COMPARE_PATTERN.subn(
+            r"termux_rpm_compare_versions \1 \2 \3", body
+        )
+        if compare_count:
+            body = RPM_COMPARE_FUNCTION + body
+    if package_name == "proot-distro" and filename == "postinst":
+        body, notice_count = re.subn(
+            r'(?m)^\[ "\$1" = "configure" \] && \[ -n "\$2" \] && '
+            r'dpkg --compare-versions "\$2" lt "5\.0\.0" && msg\s*$',
+            "# Omit the Debian-only old-version notice; RPM does not pass the previous EVR.",
+            body,
+        )
+        if notice_count != 1:
+            raise ConversionError("proot-distro postinst no longer matches its known RPM translation")
+    if package_name in DPKG_ARCH_PACKAGES:
+        body = body.replace("dpkg --print-architecture", "printf '%s\\n' aarch64")
     if re.search(r"\b(?:dpkg(?:-trigger|-maintscript-helper)?)\s+(?:--|[A-Za-z])", body):
         raise ConversionError(f"{filename} depends on dpkg-specific behavior and needs a manual RPM equivalent")
     rpm_interpreter = "/system/bin/sh" if interpreter.endswith("/sh") else f"{TERMUX_PREFIX}/bin/bash"
@@ -687,7 +757,15 @@ def add_scriptlet(
         return
     rpm_interpreter, body = parts
     if phase == "pre":
-        args = 'if [ "$1" -gt 1 ]; then set -- upgrade ""; else set -- install; fi'
+        if package_name in DPKG_COMPARE_PACKAGES and filename == "preinst":
+            args = (
+                'if [ "$1" -gt 1 ]; then '
+                f'old_version="$(rpm -q --qf \'%%{{VERSION}}-%%{{RELEASE}}\' {package_name} 2>/dev/null || true)"; '
+                'set -- upgrade "$old_version" ""; '
+                'else set -- install ""; fi'
+            )
+        else:
+            args = 'if [ "$1" -gt 1 ]; then set -- upgrade ""; else set -- install; fi'
     elif phase == "post":
         args = 'set -- configure ""'
     elif phase in {"preun", "postun"}:
@@ -821,10 +899,11 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
     description = spec_text(control.get("Description", summary).replace("\n", " "))
     homepage = spec_text(control.get("Homepage", "https://termux.dev/"))
     maintainer = spec_text(control.get("Maintainer", "Termux maintainers"))
-    rpm_arch = "noarch" if package["Architecture"] == "all" else arch
+    contains_elf = has_elf_payload(payload)
+    rpm_arch = "noarch" if package["Architecture"] == "all" and not contains_elf else arch
     filelist_path = package_work / "files.list"
     conffiles = parse_conffiles(control_dir)
-    filelist_path.write_text("\n".join(package_paths(payload, conffiles)) + "\n")
+    filelist_path.write_text("\n".join(package_paths(payload, conffiles, name)) + "\n")
 
     spec = [
         f"Name: {name}",

@@ -2,7 +2,8 @@
 
 > **Nota de vigencia:** este reporte documenta el estado de agosto de 2026. El 2026-12-03 se
 > preparó un nuevo flujo en `repo-full.yml` para sincronizar el catálogo completo de Termux APT
-> `main` mediante assets de GitHub Releases; la primera publicación de ese catálogo aún está
+> `main` mediante assets de GitHub Releases. El primer run (`47063305131`) falló durante la
+> conversión, antes de crear Releases o publicar Pages; el reintento con los arreglos está
 > pendiente. El estado actual está resumido al inicio de [`PROGRESS.md`](PROGRESS.md).
 
 > Fecha del reporte: 2026-08-09 · Proyecto: `Leonisaurov/dnf-for-termux` · Rama principal: `main`

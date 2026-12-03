@@ -3,8 +3,9 @@
 GitHub Actions mantiene el repositorio RPM público en sincronía con el índice firmado de
 Termux APT `main` para `aarch64` y `all`.
 
-El flujo del catálogo completo está implementado en el workspace, pero su primera ejecución aún
-no se ha publicado. Hasta que corra, Pages conserva el repositorio RPM anterior.
+El primer run completo (`47063305131`) falló durante la conversión antes de publicar Releases o
+Pages. Se añadieron traducciones para los casos detectados; falta ejecutar la versión corregida.
+Hasta entonces, Pages conserva el repositorio RPM anterior.
 
 ## Flujos
 

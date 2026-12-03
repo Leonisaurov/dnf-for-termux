@@ -38,8 +38,9 @@ cambia y Pages no almacena el catálogo de varios gigabytes. Los assets se distr
 hasta 900 por Release para respetar el límite de GitHub. El catálogo conserva los enlaces de los
 RPM sin cambios y elimina assets antiguos cuando dejan de ser necesarios.
 
-La primera sincronización completa todavía no se ha ejecutado; hasta entonces, Pages conserva la
-publicación anterior del repositorio RPM.
+El primer run completo (`47063305131`) falló durante la conversión, antes de crear Releases o
+publicar Pages. Se añadieron traducciones para los casos detectados y el run corregido está
+pendiente; mientras tanto, Pages conserva la publicación anterior del repositorio RPM.
 
 El catálogo cubre los nombres del repositorio oficial `main`; los repositorios opcionales `root`
 y `x11` no están incluidos. El workflow `bootstrap.yml` mantiene el bootstrap compacto para
