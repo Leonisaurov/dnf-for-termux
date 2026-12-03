@@ -109,7 +109,7 @@ def upload(args: argparse.Namespace) -> None:
                     f"name=DNF for Termux package sync {args.run_id}.{args.run_attempt} ({chunk_index}/{len(chunks)})",
                     "-f",
                     f"target_commitish={args.commit}",
-                    "-F",
+                    "-f",
                     "make_latest=false",
                 ]
             )

@@ -10,18 +10,20 @@ el catálogo de checksums y el stack DNF5. Los assets no referenciados se conser
 de la limpieza. Si un nombre oficial choca con el stack, se conserva el paquete propio; ahora
 aplica a `rpm` y `libpopt`.
 
-**Los tres primeros runs de producción (`47063305131`, `47070994427`, `47076932590`) se ejecutaron el
-2026-12-03 y fallaron durante la conversión, antes de crear Releases o publicar Pages.** El
-primero detectó casos de payload, arquitectura ELF, conffiles, scripts Debian, capacidades y
-rutas; el segundo detectó el shebang `/data/data/com.termux/files/usr/bin/env bash` del paquete
-`flang`. El conversor ya acepta intérpretes `env sh` y `env bash`, además de las rutas directas
-previamente admitidas. El tercero recibió un reset de conexión (`curl` 56) al descargar
-`rust-std-wasm32-wasip1`; se amplió la política de reintentos y se añadió el espejo oficial
-`packages.termux.dev`. El SHA256 de cada `.deb` sigue validándose contra el índice APT firmado.
-En los tres runs, el paso de publicar assets en Releases quedó omitido; el workflow especifica
-`contents: write`, así que la rama `work` no impide esa operación por sí misma, pero los permisos
-de publicación aún no se han ejercitado. La nueva corrección está en curso; Pages conserva la
-publicación anterior. El índice firmado actual tiene 3,042 nombres y 8.88 GiB de `.deb`; dos
+**El cuarto run de producción (`47084215536`) ejecutó la conversión completa y validó las firmas,
+pero falló al crear la primera Release.** GitHub respondió HTTP 422 porque `make_latest=false` se
+envió como booleano (`-F`) en vez de como texto (`-f`). La API aceptó la llamada y la rechazó por
+el tipo del campo, no por falta de permisos; no se creó ninguna Release ni se publicó Pages. El
+campo ya se corrigió y falta relanzar.
+
+Los tres primeros runs (`47063305131`, `47070994427`, `47076932590`) fallaron durante conversión:
+el primero detectó casos de payload, arquitectura ELF, conffiles, scripts Debian, capacidades y
+rutas; el segundo detectó el shebang `/data/data/com.termux/files/usr/bin/env bash` de `flang`, ya
+admitido; el tercero recibió un reset de conexión (`curl` 56) al descargar
+`rust-std-wasm32-wasip1`, por lo que se añadieron reintentos y el espejo oficial
+`packages.termux.dev`. Cada `.deb` sigue validándose contra el SHA256 del índice APT firmado. El
+job declara `contents: write`; la rama `work` no bloquea la creación de Releases. Pages conserva
+la publicación anterior. El índice firmado actual tiene 3,042 nombres y 8.88 GiB de `.deb`; dos
 nombres los cubre el stack propio. El detalle histórico inferior describe las fases previas y debe
 leerse con esta actualización como estado actual.
 
