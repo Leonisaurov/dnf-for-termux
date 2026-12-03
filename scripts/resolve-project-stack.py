@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Fetch the exact project-stack RPM versions described by package recipes."""
+
+from __future__ import annotations
+
+import argparse
+import bz2
+import gzip
+import hashlib
+import json
+import lzma
+from pathlib import Path
+import re
+import subprocess
+import sys
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+
+STACK = (
+    "dnf5", "rpm", "libpopt", "libsolv", "librepo", "libcomps",
+    "zchunk", "createrepo-c", "dnf-hello",
+)
+NAMESPACES = {"repo": "http://linux.duke.edu/metadata/repo", "common": "http://linux.duke.edu/metadata/common"}
+ASSIGNMENT = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*?)\s*$")
+VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+class StackError(RuntimeError):
+    pass
+
+
+def localname(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def package_recipe(path: Path) -> tuple[str, str]:
+    variables: dict[str, str] = {}
+    for raw_line in path.read_text().splitlines():
+        match = ASSIGNMENT.match(raw_line)
+        if not match:
+            continue
+        name, value = match.groups()
+        value = value.strip()
+        if value.startswith(("\"", "'")) and value.endswith(value[0]):
+            value = value[1:-1]
+        value = value.split(" #", 1)[0].strip()
+        value = VARIABLE.sub(lambda found: variables.get(found.group(1) or found.group(2), found.group(0)), value)
+        variables[name] = value
+    version = variables.get("TERMUX_PKG_VERSION", "")
+    revision = variables.get("TERMUX_PKG_REVISION", "0")
+    if not version or not revision:
+        raise StackError(f"cannot read version and revision from {path}")
+    return version, revision
+
+
+def download(url: str, target: Path) -> None:
+    result = subprocess.run(
+        ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "3", "--output", str(target), url],
+        check=False,
+    )
+    if result.returncode:
+        raise StackError(f"failed to download project RPM: {url}")
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def resolve(args: argparse.Namespace) -> None:
+    base = args.baseurl.rstrip("/") + "/"
+    repodata_dir = Path(args.repodata_dir)
+    repomd_path = repodata_dir / "repodata" / "repomd.xml"
+    repomd_bytes = repomd_path.read_bytes()
+    repomd = ET.fromstring(repomd_bytes)
+    primary_href = ""
+    for data in repomd:
+        if localname(data.tag) != "data" or data.get("type") != "primary":
+            continue
+        location = next((item for item in data if localname(item.tag) == "location"), None)
+        if location is not None:
+            primary_href = location.get("href", "")
+            break
+    if not primary_href:
+        raise StackError("published RPM repository has no primary metadata")
+    primary_path = repodata_dir / primary_href
+    primary_bytes = primary_path.read_bytes()
+    if primary_href.endswith(".gz"):
+        primary_bytes = gzip.decompress(primary_bytes)
+    elif primary_href.endswith(".bz2"):
+        primary_bytes = bz2.decompress(primary_bytes)
+    elif primary_href.endswith(".xz"):
+        primary_bytes = lzma.decompress(primary_bytes)
+    root = ET.fromstring(primary_bytes)
+
+    catalog_path = Path(args.catalog) if args.catalog else None
+    catalog = json.loads(catalog_path.read_text()) if catalog_path and catalog_path.is_file() else {}
+    published_projects = catalog.get("project_packages", {})
+    use_published_catalog = all(name in published_projects for name in STACK)
+
+    recipes = Path(args.recipes)
+    output = Path(args.output)
+    output.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for name in STACK:
+        expected_sha = ""
+        version = ""
+        release = ""
+        if use_published_catalog:
+            expected_sha = published_projects[name].get("rpm_sha256", "")
+            if len(expected_sha) != 64:
+                raise StackError(f"published project catalog has no valid RPM SHA256 for {name}")
+        else:
+            version, release = package_recipe(recipes / name / "build.sh")
+        matches = []
+        for package in root:
+            if localname(package.tag) != "package":
+                continue
+            package_name = next(
+                (item.text or "" for item in package if localname(item.tag) == "name"), ""
+            )
+            if package_name != name:
+                continue
+            package_arch = next(
+                (item.text or "" for item in package if localname(item.tag) == "arch"), ""
+            )
+            rpm_version = next(
+                (item for item in package if localname(item.tag) == "version"), None
+            )
+            location = next(
+                (item for item in package if localname(item.tag) == "location"), None
+            )
+            checksum = next(
+                (item.text or "" for item in package.iter() if localname(item.tag) == "checksum"),
+                "",
+            )
+            identity_matches = (
+                checksum == expected_sha
+                if use_published_catalog
+                else rpm_version is not None
+                and rpm_version.get("ver") == version
+                and rpm_version.get("rel") == release
+            )
+            if (
+                rpm_version is not None
+                and package_arch == "aarch64"
+                and identity_matches
+                and location is not None
+                and location.get("href")
+            ):
+                matches.append(location.get("href", ""))
+        if len(matches) != 1:
+            expected = f"SHA256 {expected_sha}" if use_published_catalog else f"{version}-{release}"
+            raise StackError(
+                f"expected one {name} project RPM ({expected}) in the current repo, found {len(matches)}"
+            )
+        href = matches[0]
+        url = urllib.parse.urljoin(base, href)
+        target = output / Path(urllib.parse.urlparse(href).path).name
+        download(url, target)
+        if expected_sha and sha256(target) != expected_sha:
+            target.unlink(missing_ok=True)
+            raise StackError(f"downloaded project RPM has the wrong SHA256: {name}")
+        count += 1
+    source = "the verified published catalog" if use_published_catalog else "exact recipe versions"
+    print(f"Fetched {count} project RPMs using {source}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseurl", required=True)
+    parser.add_argument("--repodata-dir", required=True)
+    parser.add_argument("--catalog")
+    parser.add_argument("--recipes", default="packages")
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    try:
+        resolve(args)
+    except (OSError, ET.ParseError, StackError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

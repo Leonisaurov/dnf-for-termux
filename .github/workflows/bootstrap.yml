@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y rpm jq zip unzip sqlite3 binutils curl gpg libarchive-tools file gzip
+        run: sudo apt-get update && sudo apt-get install -y rpm jq zip unzip sqlite3 binutils curl gpg libarchive-tools file gzip python3 dpkg
       - name: Import signing key
         env:
           RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}

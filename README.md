@@ -18,6 +18,33 @@ instalador/desinstalador simétricos.
   Release (`bootstrap-aarch64.zip`, ~73 MB, 95+ paquetes RPM).
 - Fuente de verdad del detalle: [`PROGRESS.md`](PROGRESS.md) y [`REPORT.md`](REPORT.md).
 
+## Desarrollo
+
+El bootstrap y la sincronización RPM parten de paquetes binarios oficiales de Termux en APT
+(`.deb`). `scripts/termux-apt-to-rpm.py` verifica la firma del `Release` y el hash del índice
+`Packages.gz`; para el bootstrap resuelve el cierre definido en
+[`config/termux-apt-seeds.txt`](config/termux-apt-seeds.txt), descarga los `.deb` y vuelve a
+verificar cada SHA256 antes de convertirlos a RPM. La conversión traslada relaciones de
+dependencia y restricciones de versión a EVR de RPM, además de conflictos, archivos de
+configuración y scripts de mantenimiento que se puedan representar en RPM.
+
+El workflow `repo-full.yml` está preparado para sincronizar semanalmente los nombres de paquete
+del catálogo APT main firmado para `aarch64` y `all`. Compara SHA256 con el catálogo publicado y
+convierte solo los paquetes nuevos o actualizados. Cuando un nombre coincide con el stack DNF5,
+se conserva la versión propia del proyecto (actualmente `rpm` y `libpopt`); sus dependencias
+compatibles se ajustan para esa versión. Cada RPM se firma y publica como asset de GitHub Release;
+GitHub Pages sirve la metadata firmada y los nueve RPM propios de DNF5. Así el `baseurl` de DNF5 no
+cambia y Pages no almacena el catálogo de varios gigabytes. Los assets se distribuyen en grupos de
+hasta 900 por Release para respetar el límite de GitHub. El catálogo conserva los enlaces de los
+RPM sin cambios y elimina assets antiguos cuando dejan de ser necesarios.
+
+La primera sincronización completa todavía no se ha ejecutado; hasta entonces, Pages conserva la
+publicación anterior del repositorio RPM.
+
+El catálogo cubre los nombres del repositorio oficial `main`; los repositorios opcionales `root`
+y `x11` no están incluidos. El workflow `bootstrap.yml` mantiene el bootstrap compacto para
+instalar DNF5.
+
 ## Instalación
 
 Hay **dos modos** de usar dnf5 en Termux (guía detallada:
@@ -58,7 +85,7 @@ pasos de instalación en sesión failsafe de [`docs/INSTALLATION.md`](docs/INSTA
 | Clave pública del repo | https://leonisaurov.github.io/dnf-for-termux/rpm/termux-rpm.gpg |
 | Releases (bootstrap) | https://github.com/Leonisaurov/dnf-for-termux/releases |
 | Workflow build (manual) | https://github.com/Leonisaurov/dnf-for-termux/actions/workflows/build.yml |
-| Workflow deploy (manual) | https://github.com/Leonisaurov/dnf-for-termux/actions/workflows/deploy.yml |
+| Workflow repo-full (catálogo APT completo) | https://github.com/Leonisaurov/dnf-for-termux/actions/workflows/repo-full.yml |
 | Workflow bootstrap | https://github.com/Leonisaurov/dnf-for-termux/actions/workflows/bootstrap.yml |
 | Reporte formal | [`REPORT.md`](REPORT.md) |
 

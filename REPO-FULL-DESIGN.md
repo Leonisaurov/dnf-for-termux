@@ -1,11 +1,14 @@
-# Diseño: Repositorio RPM COMPLETO en gh-pages (`repo-full`)
+# Diseño histórico: Repositorio RPM en GitHub Pages (`repo-full`)
 
-> Diseño conceptual (solo diseño, sin implementación). Autor: Arquitecto.
-> Objetivo: que `https://Leonisaurov.github.io/dnf-for-termux/rpm/` contenga el stack
-> del proyecto (8-9 RPM) **y** los ~93-95 RPM convertidos de termux-pacman (el cierre que
-> el bootstrap ya instala), todos firmados con la misma clave, para que dnf5 opere como
-> gestor oficial y coherente (instalar / actualizar / ver como "del repo oficial" todo lo
-> que el bootstrap tiene instalado).
+> **Actualizado el 2026-12-03:** este documento conserva el diseño anterior, que solo publicaba
+> el cierre de arranque. La implementación actual está descrita en
+> [`docs/CI-PIPELINE.md`](docs/CI-PIPELINE.md): `repo-full.yml` sincroniza todo Termux APT
+> `main` (`aarch64` + `all`), guarda los RPM en assets de GitHub Releases por tandas de hasta
+> 900 archivos y publica metadata ligera en Pages. La sincronización es incremental y firma
+> tanto los RPM como `repomd.xml` y `catalog.json`.
+
+El diseño histórico de abajo explica la primera versión del repositorio RPM y no describe el
+flujo actual de sincronización del catálogo completo.
 
 ---
 

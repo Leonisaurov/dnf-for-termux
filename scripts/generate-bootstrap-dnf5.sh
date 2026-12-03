@@ -7,12 +7,11 @@
 #
 # Flujo (14 pasos):
 #   1.  Preparar dirs bajo $WORK y limpiar restos.
-#   2.  Descargar main.json (índice termux-pacman) y resolver el set:
-#       base (30) + deps runtime curadas (27) + cierre transitivo
-#       (BFS sobre DEPENDS, fallback vía índice PROVIDES). Manifest.
-#   3.  Descargar los .pkg.tar.xz por FILENAME, validando SHA256SUM.
-#   4.  fix_any_arch_pkg() (arch=any → re-empaquetar con arch=aarch64) +
-#       conversión a .rpm con scripts/pkg2rpm.sh + firma (siempre, M9).
+#   2.  Verificar el índice APT oficial de Termux y resolver el cierre
+#       transitivo de los paquetes base y las dependencias de DNF5.
+#   3.  Descargar los .deb oficiales, validar SHA256 y convertirlos a RPM,
+#       conservando dependencias, conflictos, provides y conffiles.
+#   4.  Firmar los RPM con la clave del repositorio.
 #   5.  Descargar los 8 .rpm del proyecto desde gh-pages (grep anclado, M8).
 #   6.  Poblar la rpmdb sqlite con rpm --root (cada comando con $SUDO).
 #   7.  Verificar conffiles de dnf5 (termux.repo → gh-pages; dnf.conf) y
@@ -29,7 +28,7 @@
 #   14. Resumen final.
 #
 # Modo REPO (--mode repo): ejecuta solo los pasos 1-4 (preparar dirs, resolver
-#   el cierre desde main.json, descargar .pkg, convertir+firmar) y sale ANTES
+#   el cierre desde APT, descargar .deb, convertir+firmar) y sale ANTES
 #   del paso 5. No toca rpmdb, ni conffiles, ni DT_NEEDED, ni SYMLINKS.txt, ni
 #   zip, ni el paso 13. Copia los .rpm firmados + manifest.txt + pkg-table.txt
 #   a OUT_DIR (para que el workflow repo-full.yml los consuma). Con
@@ -53,14 +52,14 @@
 #
 # Entorno (env):
 #   SUDO            "" por defecto; en CI pasar "sudo" (passwordless en runners)
-#   REPO_URL        índice termux-pacman (default https://sync.termux-pacman.dev/main/aarch64/)
+#   APT_BASE_URL    repositorio oficial APT main de Termux
 #   PROJECT_RPM_URL repo RPM del proyecto (default https://leonisaurov.github.io/dnf-for-termux/rpm/)
 #   TMPDIR          dir temporal (nunca /tmp en Termux; fallback en runners)
 #
 # Dependencias (runner Ubuntu 24.04 — rpm 4.18.2, esquema sqlite compatible con
 # el rpm del dispositivo 4.18.1-4; M6):
-#   jq curl zip unzip rpm rpmbuild sudo sqlite3 binutils(readelf) gpg bsdtar
-#   (bsdtar o tar para .pkg.tar.xz; bsdtar -J re-empaqueta arch=any sin xz externo)
+#   python3 dpkg dpkg-deb curl zip unzip rpm rpmbuild sudo sqlite3
+#   binutils(readelf) gpg file sha256sum gzip
 #
 # Estilo: $TMPDIR nunca /tmp en Termux; mensajes en español; set -euo pipefail.
 # ============================================================================
@@ -77,7 +76,8 @@ MODE="bootstrap"
 # En modo repo, saltar download_project_rpms (el stack lo añade el workflow).
 NO_PROJECT=""
 
-REPO_URL="${REPO_URL:-https://sync.termux-pacman.dev/main/aarch64/}"
+APT_BASE_URL="${APT_BASE_URL:-https://packages-cf.termux.dev/apt/termux-main}"
+export APT_BASE_URL
 PROJECT_RPM_URL="${PROJECT_RPM_URL:-https://leonisaurov.github.io/dnf-for-termux/rpm/}"
 SUDO="${SUDO:-}"
 
@@ -91,28 +91,13 @@ GPG_KEY_NAME="dnf-for-termux"
 # checkout del repo; se resuelve contra $SCRIPT_DIR en main() (runner = checkout).
 PKG_WRAPPER_SRC="config/pkg.dnf5"
 
-# Set base = bootstrap de termux-pacman menos pacman/termux-keyring (M4):
-# 30 paquetes. termux-keyring EXCLUIDO a propósito: el keyring de dnf5 es la
-# clave pública importada en la rpmdb + gpgkey del repo (no la de pacman).
-BASE_PKGS=(
-  bash bzip2 command-not-found coreutils curl dash diffutils findutils gawk
-  grep gzip less procps psmisc sed tar termux-core termux-exec termux-tools
-  util-linux xz-utils ed dos2unix inetutils lsof nano net-tools patch unzip
-  termux-am
-)
+# Las semillas y sus dependencias se resuelven desde el índice APT oficial
+# firmado y los .deb se verifican con los hashes de ese índice.
+APT_SEEDS=""
+APT_CONVERTER=""
 
-# Deps runtime curadas del stack dnf5 (extraídas de packages/*/build.sh).
-CURATED_DEPS=(
-  libsqlite json-c fmt glib libxml2 zstd liblzma openssl zlib libsmartcols
-  # libmount: bin/lsns de util-linux enlaza contra libmount.so (DT_NEEDED)
-  # aunque util-linux NO la declara en DEPENDS (paquete aparte; MISS real C6).
-  libmount
-  libandroid-glob file libandroid-spawn libarchive libbz2 libgcrypt libiconv
-  lua54 readline libc++ ca-certificates gettext libcurl gpgme libexpat gnupg
-)
-
-# Stack del proyecto (8): vienen como .rpm YA firmados de gh-pages, NO de
-# termux-pacman. dnf-hello se EXCLUYE del bootstrap.
+# Stack del proyecto (8): viene como .rpm YA firmados de gh-pages; es el stack
+# compilado por el proyecto y no forma parte del cierre APT. dnf-hello se EXCLUYE.
 PROJECT_STACK=(dnf5 rpm libpopt libsolv librepo libcomps zchunk createrepo-c)
 
 # Librerías del sistema Android (bionic) + linkers que residen en el dispositivo y
@@ -153,7 +138,7 @@ Opciones:
 
 Entorno:
   SUDO            en CI usar "sudo"; local sin root, vacío
-  REPO_URL        índice termux-pacman (default .../main/aarch64/)
+  APT_BASE_URL    repositorio oficial Termux main (default packages-cf.termux.dev)
   PROJECT_RPM_URL repo RPM del proyecto (default .../dnf-for-termux/rpm/)
 
 Ejemplos:
@@ -199,15 +184,6 @@ parse_args() {
   OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 }
 
-# in_project_stack <name>: 0 si el nombre pertenece al stack de gh-pages.
-in_project_stack() {
-  local n
-  for n in "${PROJECT_STACK[@]}"; do
-    [ "$n" = "$1" ] && return 0
-  done
-  return 1
-}
-
 # in_bionic_libs <lib>: 0 si la librería es del sistema Android (bionic) y vive
 # en el dispositivo, no en $PREFIX/lib (C6; DT_NEEDED contra ella es correcto).
 in_bionic_libs() {
@@ -228,57 +204,12 @@ in_clang_runtime() {
   [[ "$1" == libclang_rt.* ]]
 }
 
-# dep_name <dep>: quita el operador de versión ("readline>=8.3-0" → "readline").
-dep_name() {
-  local d="$1"
-  d="${d//[<>=]*}"
-  d="${d#"${d%%[![:space:]]*}"}"   # trim izquierda
-  d="${d%"${d##*[![:space:]]}"}"   # trim derecha
-  printf '%s\n' "$d"
-}
-
-# lookup_provide <name>: resuelve un dep vía índice provides→paquete (C5).
-lookup_provide() {
-  local name="$1"
-  awk -F '\t' -v n="$name" '$2==n {print $1; exit}' "$WORK/provides-index.txt" 2>/dev/null || true
-}
-
-# pkg_arch <pkg.tar.xz>: lee el campo arch del .PKGINFO.
-pkg_arch() {
-  local src="$1"
-  bsdtar -xOf "$src" .PKGINFO 2>/dev/null \
-    | awk -F' = ' '$1=="arch" {print $2; exit}'
-}
-
-# fix_any_arch_pkg <pkg.tar.xz>: si el .PKGINFO dice "arch = any", re-empaqueta
-# una copia con el campo parcheado a "aarch64" (rpmbuild --target aarch64 falla
-# con arch=any: "No compatible architectures found"). Imprime el path a usar.
-fix_any_arch_pkg() {
-  local src="$1" arch
-  arch="$(pkg_arch "$src")"
-  if [ "$arch" != "any" ]; then
-    printf '%s\n' "$src"
-    return 0
-  fi
-  log "  arch=any en $(basename "$src") → re-empaquetando con arch=aarch64"
-  local tmp out
-  tmp="$(mktemp -d "$WORK/fixany.XXXXXX")"
-  out="$WORK/pkgs-fixed/$(basename "$src")"
-  mkdir -p "$WORK/pkgs-fixed"
-  ( cd "$tmp" && bsdtar -xf "$src" )
-  sed -i 's/^arch = any$/arch = aarch64/' "$tmp/.PKGINFO"
-  # Re-empaquetar en .pkg.tar.xz (bsdtar -J usa liblzma interna, sin xz externo).
-  ( cd "$tmp" && bsdtar -cJf "$out" . )
-  rm -rf "$tmp"
-  printf '%s\n' "$out"
-}
-
 # --- PASO 1: preparar dirs ---------------------------------------------------
 prepare_dirs() {
   log "PASO 1/14 — preparando directorios bajo $WORK"
   rm -rf "$WORK"
   mkdir -p \
-    "$WORK"/pkgs "$WORK"/pkgs-fixed \
+    "$WORK"/debs "$WORK"/convert \
     "$WORK"/rpms "$WORK"/rpms-project \
     "$WORK"/rootfs/data/data/com.termux/files/usr \
     "$OUT_DIR"
@@ -294,122 +225,23 @@ prepare_dirs() {
   log "  USR=$USR"
 }
 
-# --- PASO 2: set de paquetes + cierre transitivo -----------------------------
+# --- PASO 2: set de paquetes + cierre APT transitivo -------------------------
 resolve_package_set() {
-  log "PASO 2/14 — resolviendo set de paquetes desde main.json"
-  curl -fL "$REPO_URL/main.json" -o "$WORK/main.json" \
-    || die "no se pudo descargar $REPO_URL/main.json"
-
-  # Índice provides→paquete (fallback C5). PROVIDES puede ser string o array.
-  jq -r '
-    to_entries[]
-    | .key as $pkg
-    | (.value.PROVIDES // [])
-    | if type == "array" then .[] else . end
-    | split("[<>=]")[0]
-    | gsub("^[ \t]+|[ \t]+$"; "")
-    | select(. != "" and . != $pkg)
-    | "\($pkg)\t\(.)"
-  ' "$WORK/main.json" | sort -u > "$WORK/provides-index.txt"
-  log "  índice provides: $(wc -l < "$WORK/provides-index.txt") entradas"
-
-  # BFS sobre DEPENDS. Resolución: nombre exacto en main.json; si no, fallback
-  # por el índice provides. Los nombres del stack del proyecto se ignoran (los
-  # provee gh-pages). Las deps sin resolver son FATAL (assert 93/0).
-  local -a queue=() unresolved=()
-  local -A seen=() resolved=()
-  local name resolved_name provider dep
-
-  queue+=("${BASE_PKGS[@]}" "${CURATED_DEPS[@]}")
-
-  while [ "${#queue[@]}" -gt 0 ]; do
-    name="${queue[0]}"
-    queue=("${queue[@]:1}")
-    [ -n "$name" ] || continue
-    [ -n "${seen[$name]:-}" ] && continue
-    seen[$name]=1
-
-    if in_project_stack "$name"; then
-      log "  (dep del stack del proyecto ignorada: $name — viene de gh-pages)"
-      continue
-    fi
-
-    resolved_name=""
-    if jq -e --arg n "$name" 'has($n)' "$WORK/main.json" >/dev/null 2>&1; then
-      resolved_name="$name"
-    else
-      provider="$(lookup_provide "$name")"
-      if [ -n "$provider" ]; then
-        resolved_name="$provider"
-        log "  dep '$name' resuelta vía PROVIDES → $provider"
-      fi
-    fi
-
-    if [ -n "$resolved_name" ]; then
-      # M6: si la resolución vía PROVIDES cae en un paquete del stack del
-      # proyecto (rpm, libsolv...), ignorarlo como en el check inicial (evita
-      # duplicados; esos .rpm vienen de gh-pages).
-      if in_project_stack "$resolved_name"; then
-        log "  (dep del stack del proyecto ignorada tras resolver: $resolved_name — viene de gh-pages)"
-        continue
-      fi
-      if [ -z "${resolved[$resolved_name]:-}" ]; then
-        resolved[$resolved_name]=1
-        # encolar sus DEPENDS (campo string o array en main.json)
-        while IFS= read -r dep; do
-          [ -n "$dep" ] || continue
-          dep="$(dep_name "$dep")"
-          if [ -z "${seen[$dep]:-}" ]; then
-            queue+=("$dep")
-          fi
-        done < <(jq -r --arg n "$resolved_name" '(.[$n].DEPENDS // []) | if type == "array" then .[] else . end' "$WORK/main.json")
-      fi
-    else
-      unresolved+=("$name")
-    fi
-  done
-
-  if [ "${#unresolved[@]}" -gt 0 ]; then
-    die "ASSERT: deps sin resolver (${#unresolved[@]}): ${unresolved[*]}"
-  fi
-  log "  set final de termux-pacman: ${#resolved[@]} paquetes"
-
-  # Manifest (auditoría, CA-9): name|version|filename|sha256|origen
-  : > "$WORK/manifest.txt"
-  : > "$WORK/pkg-table.txt"
-  local n v f s
-  for n in $(printf '%s\n' "${!resolved[@]}" | sort); do
-    v="$(jq -r --arg n "$n" '.[$n].VERSION // empty' "$WORK/main.json")"
-    f="$(jq -r --arg n "$n" '.[$n].FILENAME // empty' "$WORK/main.json")"
-    s="$(jq -r --arg n "$n" '.[$n].SHA256SUM // empty' "$WORK/main.json")"
-    printf '%s|%s|%s|%s|termux-pacman\n' "$n" "$v" "$f" "$s" >> "$WORK/manifest.txt"
-    printf '%s\t%s\t%s\n' "$n" "$f" "$s" >> "$WORK/pkg-table.txt"
-  done
-  log "  manifest escrito en $WORK/manifest.txt ($(wc -l < "$WORK/manifest.txt") líneas)"
+  log "PASO 2/14 — verificando APT Release e índice, y resolviendo dependencias"
+  python3 "$APT_CONVERTER" resolve \
+    --arch "$ARCH" --seeds "$APT_SEEDS" \
+    --keyring "$SCRIPT_DIR/config/termux-autobuilds.gpg" --work "$WORK" \
+    || die "falló la verificación o resolución del índice APT oficial"
+  log "  set oficial APT main: $(wc -l < "$WORK/manifest.txt") paquetes"
 }
 
-# --- PASO 3: descarga de .pkg -------------------------------------------------
+# --- PASO 3: descarga de .deb -------------------------------------------------
 download_pkgs() {
-  log "PASO 3/14 — descargando .pkg.tar.xz"
-  local name filename sha ok=0 nowarn=0 n=0
-  while IFS=$'\t' read -r name filename sha; do
-    [ -n "$filename" ] || { warn "  $name sin FILENAME en main.json"; continue; }
-    n=$((n+1))
-    log "  [${n}] $name → $filename"
-    curl -fL "$REPO_URL/$filename" -o "$WORK/pkgs/$filename" \
-      || die "falló la descarga de $filename"
-    if [ -n "$sha" ]; then
-      if printf '%s  %s\n' "$sha" "$WORK/pkgs/$filename" | sha256sum -c - >/dev/null 2>&1; then
-        ok=$((ok+1))
-      else
-        die "SHA256SUM no coincide para $filename"
-      fi
-    else
-      warn "  $filename sin SHA256SUM en main.json — no se valida"
-      nowarn=$((nowarn+1))
-    fi
-  done < "$WORK/pkg-table.txt"
-  log "  descargados: $(ls "$WORK/pkgs" | wc -l) (sha256 verificados: $ok, sin checksum: $nowarn)"
+  log "PASO 3/14 — descargando .deb y verificando sus SHA256"
+  python3 "$APT_CONVERTER" download \
+    --arch "$ARCH" --seeds "$APT_SEEDS" \
+    --keyring "$SCRIPT_DIR/config/termux-autobuilds.gpg" --work "$WORK" \
+    || die "falló la descarga o verificación de los .deb oficiales"
 }
 
 # --- firma (paso 4, C4/M9) ---------------------------------------------------
@@ -453,25 +285,12 @@ sign_rpms() {
   log "  OK: $ok/$total RPMs convertidos firmados y verificados"
 }
 
-# --- PASO 4: conversión .pkg → .rpm + firma -----------------------------------
+# --- PASO 4: conversión .deb → .rpm + firma ----------------------------------
 convert_pkgs() {
-  log "PASO 4/14 — conversión .pkg → .rpm (fix arch=any + pkg2rpm.sh) y firma"
-  # ruta absoluta del convertidor (se invoca desde cualquier cwd)
-  local pkg2rpm="$SCRIPT_DIR/scripts/pkg2rpm.sh"
-  [ -f "$pkg2rpm" ] || die "no existe $pkg2rpm"
-  local src fixed n=0
-  for src in "$WORK/pkgs/"*.pkg.tar.xz; do
-    [ -e "$src" ] || continue
-    n=$((n+1))
-    fixed="$(fix_any_arch_pkg "$src")"
-    log "  [${n}] $(basename "$src")"
-    bash "$pkg2rpm" "$fixed" "$WORK/rpms"
-  done
-  local npkg nrpm
-  npkg="$(ls "$WORK/pkgs/"*.pkg.tar.xz | wc -l)"
-  nrpm="$(ls "$WORK/rpms/"*.rpm | wc -l)"
-  [ "$nrpm" -eq "$npkg" ] || die "se esperaban $npkg .rpm convertidos, hay $nrpm"
-  log "  conversión completa: $nrpm .rpm"
+  log "PASO 4/14 — convirtiendo los .deb oficiales a .rpm"
+  python3 "$APT_CONVERTER" convert --arch "$ARCH" --work "$WORK" --out "$WORK/rpms" \
+    || die "falló la conversión de los .deb oficiales a RPM"
+  log "  conversión completa: $(find "$WORK/rpms" -maxdepth 1 -name '*.rpm' | wc -l) RPM"
   sign_rpms
 }
 
@@ -718,7 +537,7 @@ verify_outputs() {
   unzip -l "$zipfile" | tail -1
   # M1: rpm -qa con --root (sudo cuando aplica); rango [90,200] (m3) y clave
   # pública importada (gpg-pubkey >= 1): cota inferior alta para detectar un
-  # cierre roto (el fix de DEPENDS debe dar ~93 + 8 proyecto + gpg-pubkey).
+  # cierre roto (el cierre APT debe dar >=90 + el stack del proyecto).
   count="$($SUDO rpm -qa --root "$ROOTFS" --dbpath "$DBREL" 2>/dev/null | wc -l)"
   if [ "$count" -lt 90 ] || [ "$count" -gt 200 ]; then
     die "rpm -qa count fuera de [90,200]: $count (m3)"
@@ -727,7 +546,7 @@ verify_outputs() {
   [ "$npub" -ge 1 ] || die "rpmdb del rootfs sin gpg-pubkey (se importó termux-rpm.gpg?)"
   log "  rpm -qa (rootfs): $count paquetes — rango [90,200] OK (m3); gpg-pubkey: $npub"
   # Coherencia rpmdb (CA): TODO lo que el bootstrap instala debe estar en la
-  # rpmdb. instalados = manifest (termux-pacman) + stack (gh-pages) + las
+  # rpmdb. instalados = manifest (cierre APT) + stack (gh-pages) + las
   # gpg-pubkey importadas. Assert ≥ manifest+stack: tolera claves gpg extra no
   # deterministas; el desglose exacto y los huérfanos salen después como avisos.
   local count_manifest count_stack expected
@@ -782,7 +601,7 @@ summary() {
   npkgs="$(wc -l < "$WORK/manifest.txt")"
   size="$(stat -c %s "$zipfile")"
   gpg_count="$($SUDO rpm -qa --root "$ROOTFS" --dbpath "$DBREL" 2>/dev/null | grep -c '^gpg-pubkey-' || true)"
-  log "  paquetes termux-pacman (manifest): $npkgs"
+  log "  paquetes oficiales APT (manifest): $npkgs"
   log "  stack del proyecto (gh-pages):     ${#PROJECT_STACK[@]}"
   log "  total rpm -qa (rootfs):            $($SUDO rpm -qa --root "$ROOTFS" --dbpath "$DBREL" 2>/dev/null | wc -l)"
   log "  claves gpg (gpg-pubkey):           $gpg_count"
@@ -791,15 +610,19 @@ summary() {
   log "  salidas:"
   log "    zip:    $zipfile"
   log "    sha256: $WORK/bootstrap-$ARCH.sha256"
-  log "    work:   $WORK (pkgs/, rpms/, rpms-project/, rootfs/, manifest.txt)"
+  log "    work:   $WORK (debs/, rpms/, rpms-project/, rootfs/, manifest.txt)"
 }
 
 # --- main -------------------------------------------------------------------------
 main() {
   parse_args "$@"
-  require jq curl zip unzip rpm rpmbuild sqlite3 readelf gpg bsdtar file sha256sum gunzip
-  [ -n "$SUDO" ] && require sudo
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  APT_SEEDS="$SCRIPT_DIR/config/termux-apt-seeds.txt"
+  APT_CONVERTER="$SCRIPT_DIR/scripts/termux-apt-to-rpm.py"
+  [ -f "$APT_SEEDS" ] || die "no existe la lista de semillas APT: $APT_SEEDS"
+  [ -f "$SCRIPT_DIR/config/termux-autobuilds.gpg" ] || die "falta la clave oficial de Termux APT"
+  require python3 dpkg dpkg-deb curl zip unzip rpm rpmbuild sqlite3 readelf gpg file sha256sum gunzip
+  [ -n "$SUDO" ] && require sudo
 
   prepare_dirs
   resolve_package_set
@@ -815,7 +638,7 @@ main() {
     #     workflow repo-full.yml lo añade aparte — 9 .rpm incl. dnf-hello —
     #     desde gh-pages o artifacts de build.yml). Sin --no-project se bajan
     #     los 8 de PROJECT_STACK (patrón probado del paso 5).
-    #   - dnf-hello: no está en main.json ni en PROJECT_STACK, así que el cierre
+    #   - dnf-hello: no está en el cierre APT ni en PROJECT_STACK, así que el cierre
     #     nunca lo incluye; el workflow lo añade explícitamente al stack.
     [ -n "$NO_PROJECT" ] || download_project_rpms
     cp "$WORK"/rpms/*.rpm "$OUT_DIR"/
