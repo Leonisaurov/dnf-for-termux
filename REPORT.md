@@ -2,12 +2,13 @@
 
 > **Nota de vigencia:** este reporte documenta el estado de agosto de 2026. El 2026-12-03 se
 > preparó un nuevo flujo en `repo-full.yml` para sincronizar el catálogo completo de Termux APT
-> `main` mediante assets de GitHub Releases. Los dos primeros runs (`47063305131`,
-> `47070994427`) fallaron durante la conversión, antes de crear Releases o publicar Pages. El
-> segundo encontró un shebang `env bash` en `flang`; el conversor ya incluye el arreglo. El paso
-> de Releases sigue sin haberse ejecutado, por lo que sus permisos aún no se han probado. El job
-> declara `contents: write`; usar la rama `work` no es por sí mismo un bloqueo. El estado actual
-> está resumido al inicio de [`PROGRESS.md`](PROGRESS.md).
+> `main` mediante assets de GitHub Releases. Los tres primeros runs (`47063305131`,
+> `47070994427`, `47076932590`) fallaron durante la conversión, antes de crear Releases o publicar
+> Pages. El segundo encontró un shebang `env bash` en `flang`; el tercero recibió un reset de
+> conexión (curl 56) al descargar `rust-std-wasm32-wasip1`. Se añadieron el arreglo del shebang,
+> reintentos y un espejo oficial alterno. El paso de Releases sigue sin haberse ejecutado, por lo
+> que sus permisos aún no se han probado. El job declara `contents: write`; usar la rama `work` no
+> es por sí mismo un bloqueo. El estado actual está resumido al inicio de [`PROGRESS.md`](PROGRESS.md).
 
 > Fecha del reporte: 2026-08-09 · Proyecto: `Leonisaurov/dnf-for-termux` · Rama principal: `main`
 > Fuente de verdad: `PROGRESS.md`, verificado contra el repo real (`git log`, `.github/workflows/*`, `packages/*`, `scripts/*`, rama `gh-pages`, `curl` sobre las URLs y `gh run`).
