@@ -136,6 +136,19 @@ jobs:
             --work apt-work
           cp apt-work/changed-selection.json apt-work/selection.json
 
+      - name: Reutilizar RPM de Releases de ejecuciones anteriores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/resume-rpm-release-assets.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --selection apt-work/selection.json \
+            --revision "${{ steps.selection.outputs.revision }}" \
+            --missing-selection apt-work/missing-selection.json \
+            --asset-urls apt-work/reused-asset-urls.json
+          cp apt-work/missing-selection.json apt-work/selection.json
+
       - name: Descargar y convertir paquetes nuevos o actualizados
         env:
           TERMUX_RPM_PROJECT_STACK_COMPAT: "1"
@@ -177,11 +190,12 @@ jobs:
           [ "${DRY_RUN:-false}" != "true" ] || dry_args+=(--dry-run)
           python3 scripts/publish-rpm-release-assets.py \
             --repository "$GITHUB_REPOSITORY" \
-            --selection apt-work/selection.json \
+            --selection apt-work/changed-selection.json \
             --rpm-dir repo-out --asset-dir repo-assets \
             --revision "${{ steps.selection.outputs.revision }}" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --commit "$GITHUB_SHA" --output apt-work/asset-urls.json \
+            --existing-assets apt-work/reused-asset-urls.json \
             "${dry_args[@]}"
 
       - name: Preparar catálogo publicado
@@ -228,7 +242,8 @@ jobs:
           echo "RPM propios en Pages: $(find staging/rpm -maxdepth 1 -name '*.rpm' | wc -l)"
           echo "Nombres APT cubiertos: $(jq '(.packages | length) + (.replaced_apt_packages | length)' staging/rpm/catalog.json)"
           echo "Nombres cubiertos por el stack propio: $(jq -r '.replaced_apt_packages | keys | join(", ")' staging/rpm/catalog.json)"
-          echo "Assets nuevos en Releases: $(jq '.by_package | length' apt-work/asset-urls.json)"
+          echo "RPM reutilizados de Releases: $(jq '.by_package | length' apt-work/reused-asset-urls.json)"
+          echo "RPM nuevos para este run: $(jq 'length' apt-work/missing-selection.json)"
           if [ "${DRY_RUN:-false}" = "true" ]; then
             {
               echo "## repo-full — DRY-RUN"
@@ -237,7 +252,8 @@ jobs:
               echo ""
               echo "- nombres APT cubiertos: $(jq '(.packages | length) + (.replaced_apt_packages | length)' staging/rpm/catalog.json)"
               echo "- nombres cubiertos por el stack propio: $(jq -r '.replaced_apt_packages | keys | join(", ")' staging/rpm/catalog.json)"
-              echo "- RPM nuevos: $(jq '.by_package | length' apt-work/asset-urls.json)"
+              echo "- RPM reutilizados de Releases: $(jq '.by_package | length' apt-work/reused-asset-urls.json)"
+              echo "- RPM nuevos para este run: $(jq 'length' apt-work/missing-selection.json)"
               echo "- RPM propios conservados en Pages: $(find staging/rpm -maxdepth 1 -name '*.rpm' | wc -l)"
               echo "- firma repomd.xml: válida"
             } >> "$GITHUB_STEP_SUMMARY"

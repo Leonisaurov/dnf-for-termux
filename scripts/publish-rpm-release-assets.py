@@ -55,6 +55,35 @@ def upload(args: argparse.Namespace) -> None:
     except (OSError, json.JSONDecodeError) as error:
         raise PublishError(f"cannot read changed package selection: {error}") from error
     packages = {package["Package"]: package for package in selection}
+    if len(packages) != len(selection):
+        raise PublishError("changed package selection contains duplicate names")
+    existing_assets: dict[str, dict[str, str]] = {}
+    if args.existing_assets:
+        try:
+            existing = json.loads(Path(args.existing_assets).read_text())
+            existing_assets = existing.get("by_package", {})
+        except (OSError, json.JSONDecodeError, AttributeError) as error:
+            raise PublishError(f"cannot read reusable asset metadata: {error}") from error
+    if not isinstance(existing_assets, dict):
+        raise PublishError("reusable asset metadata is not a package map")
+    if set(existing_assets) - set(packages):
+        raise PublishError("reusable asset metadata includes packages outside this selection")
+    for name, asset in existing_assets.items():
+        package = packages[name]
+        expected_name_hash = hashlib.sha256(name.encode()).hexdigest()[:10]
+        expected_filename = (
+            f"pkg-{expected_name_hash}-{package['SHA256'][:20]}-{args.revision[:12]}.rpm"
+        )
+        if (
+            asset.get("rpm_filename") != expected_filename
+            or not re.fullmatch(r"[0-9a-f]{64}", asset.get("rpm_sha256", ""))
+            or not asset.get("asset_url", "").startswith(
+                f"https://github.com/{repository}/releases/download/"
+            )
+            or asset["asset_url"].rsplit("/", 1)[-1] != expected_filename
+        ):
+            raise PublishError(f"reusable asset metadata is invalid for package {name}")
+    packages_to_upload = set(packages) - set(existing_assets)
     output_dir = Path(args.rpm_dir)
     rpm_by_name: dict[str, Path] = {}
     for rpm in sorted(output_dir.glob("*.rpm")):
@@ -62,18 +91,18 @@ def upload(args: argparse.Namespace) -> None:
         if name in rpm_by_name:
             raise PublishError(f"more than one converted RPM has package name {name}")
         rpm_by_name[name] = rpm
-    if set(rpm_by_name) != set(packages):
-        missing = sorted(set(packages) - set(rpm_by_name))
-        unexpected = sorted(set(rpm_by_name) - set(packages))
+    if set(rpm_by_name) != packages_to_upload:
+        missing = sorted(packages_to_upload - set(rpm_by_name))
+        unexpected = sorted(set(rpm_by_name) - packages_to_upload)
         raise PublishError(
-            f"RPM set does not match changed APT selection; missing={missing[:10]}, "
+            f"RPM set does not match packages still needing upload; missing={missing[:10]}, "
             f"unexpected={unexpected[:10]}"
         )
 
     asset_dir = Path(args.asset_dir)
     asset_dir.mkdir(parents=True, exist_ok=True)
     prepared: list[tuple[str, Path, str, str]] = []
-    for name in sorted(packages):
+    for name in sorted(packages_to_upload):
         rpm = rpm_by_name[name]
         source_hash = packages[name]["SHA256"]
         name_hash = hashlib.sha256(name.encode()).hexdigest()[:10]
@@ -87,8 +116,10 @@ def upload(args: argparse.Namespace) -> None:
         rpm_hash = sha256(asset_path)
         prepared.append((name, asset_path, rpm_hash, asset_name))
 
-    asset_urls: dict[str, dict[str, str]] = {}
-    checksum_urls: dict[str, str] = {}
+    asset_urls: dict[str, dict[str, str]] = dict(existing_assets)
+    checksum_urls: dict[str, str] = {
+        asset["rpm_sha256"]: asset["asset_url"] for asset in existing_assets.values()
+    }
     chunks = [prepared[index : index + MAX_ASSETS_PER_RELEASE]
               for index in range(0, len(prepared), MAX_ASSETS_PER_RELEASE)]
     for chunk_index, chunk in enumerate(chunks, start=1):
@@ -146,7 +177,8 @@ def upload(args: argparse.Namespace) -> None:
         + "\n"
     )
     print(
-        f"Prepared {len(prepared)} Release assets in {len(chunks)} batch(es)"
+        f"Prepared {len(prepared)} new Release assets and reused {len(existing_assets)} "
+        f"existing asset(s) in {len(chunks)} upload batch(es)"
         + (" (dry run; nothing uploaded)" if args.dry_run else "")
     )
 
@@ -162,6 +194,7 @@ def main() -> int:
     parser.add_argument("--run-attempt", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--existing-assets")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:

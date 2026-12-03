@@ -38,13 +38,19 @@ cambia y Pages no almacena el catálogo de varios gigabytes. Los assets se distr
 hasta 900 por Release para respetar el límite de GitHub. El catálogo conserva los enlaces de los
 RPM sin cambios y elimina assets antiguos cuando dejan de ser necesarios.
 
-Los tres primeros runs completos (`47063305131`, `47070994427`, `47076932590`) fallaron durante
-la conversión. El cuarto (`47084215536`) terminó la conversión y validó todas las firmas RPM, pero
-GitHub rechazó la petición de crear una Release con HTTP 422: `make_latest=false` se envió como
-booleano y la API exige texto. No fue un error de permisos: la respuesta fue de validación, no un
-403. Se corrigió el tipo de campo; falta repetir el flujo para confirmar la carga de assets y la
-publicación en Pages. El job declara `contents: write`, y el nombre de la rama no bloquea la
-creación de Releases. Pages conserva la publicación anterior del repositorio RPM.
+Los primeros tres runs completos (`47063305131`, `47070994427`, `47076932590`) fallaron durante
+la conversión. El cuarto (`47084215536`) convirtió y firmó todos los RPM, pero GitHub rechazó la
+creación de la Release porque `make_latest=false` se envió como booleano. El quinto
+(`47089696246`) convirtió y firmó 3,040 paquetes; cargó 2,495 assets y después llegó al límite de
+la API de Releases. No se publicó Pages, por lo que el catálogo todavía no incluye esos RPM.
+
+Los assets de una Release son ahora el checkpoint duradero entre ejecuciones. Antes de convertir,
+`repo-full.yml` busca assets con el mismo SHA256 del `.deb` y la misma revisión del conversor, y
+comprueba el SHA256 que informa la API de GitHub. Si una ejecución vuelve a fallar durante la carga,
+la siguiente reutiliza los RPM que alcanzó a publicar y continúa con los faltantes. Una comprobación
+con el índice APT actual encontró 2,495 assets coincidentes; se espera convertir y publicar solo los
+545 restantes después de excluir los dos nombres cubiertos por el stack propio. No se guarda el
+catálogo completo en `actions/cache`: el lote parcial ya ocupa más de 11 GB en Releases.
 
 El catálogo cubre los nombres del repositorio oficial `main`; los repositorios opcionales `root`
 y `x11` no están incluidos. El workflow `bootstrap.yml` mantiene el bootstrap compacto para
