@@ -1,5 +1,20 @@
 # PROGRESS.md — Port de DNF5 a Termux (termux-packages)
 
+## Actualización 2026-12-03 — sincronización del catálogo completo
+
+El objetivo de publicación ahora son todos los nombres del catálogo firmado de Termux APT `main`
+para `aarch64` y `all`, no solo el cierre del bootstrap. `repo-full.yml` prepara la sincronización semanal e
+incremental: convierte los `.deb` nuevos o modificados, publica los RPM como assets de GitHub
+Releases en grupos de hasta 900 archivos y actualiza en GitHub Pages el `repodata/`, sus firmas,
+el catálogo de checksums y el stack DNF5. Los assets no referenciados se conservan 14 días antes
+de la limpieza. Si un nombre oficial choca con el stack, se conserva el paquete propio; ahora
+aplica a `rpm` y `libpopt`.
+
+**La implementación está en el workspace; todavía no se ha ejecutado ni publicado un run del
+catálogo completo.** La primera ejecución de producción procesará el índice actual (3,042 entradas
+y 8.88 GiB de `.deb`; dos nombres quedan cubiertos por versiones propias del stack). El detalle histórico inferior
+describe las fases previas y debe leerse con esta actualización como estado actual.
+
 Registro de progreso de la sesión. Estado consolidado y verificado contra el repo real
 (`packages/*`, `.github/workflows/build.yml`, `scripts/mkrepo.sh`, `git log`,
 `gh run list/view`).

@@ -17,6 +17,7 @@ REPODATA="$DIR/repodata"
 mkdir -p "$REPODATA"
 WORK="$(mktemp -d "$TMPDIR/mkrepo.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+RPM_ASSET_URLS="${RPM_ASSET_URLS:-}"
 
 # --- lista de .rpm (solo primer nivel) ---
 mapfile -t RPMS < <(find "$DIR" -maxdepth 1 -type f -name '*.rpm' | sort)
@@ -124,6 +125,11 @@ for rpm in "${RPMS[@]}"; do
   [ -z "$SOURCERPM" ] && SOURCERPM="-"
   desc="$(rpm -qp --qf '%{DESCRIPTION}' "$rpm" | tr '\n' ' ' | tr -s ' ')"
   chk="$(sha256sum "$rpm" | awk '{print $1}')"
+  location_href="$base"
+  if [ -n "$RPM_ASSET_URLS" ] && [ -f "$RPM_ASSET_URLS" ]; then
+    asset_url="$(jq -r --arg checksum "$chk" '.[$checksum] // empty' "$RPM_ASSET_URLS")"
+    [ -z "$asset_url" ] || location_href="$asset_url"
+  fi
   fmtime="$(stat -c %Y "$rpm")"
   pkg_size="$(stat -c %s "$rpm")"
 
@@ -152,7 +158,7 @@ for rpm in "${RPMS[@]}"; do
     printf '    <url></url>\n'
     printf '    <time file="%s" build="%s"/>\n' "$fmtime" "$BUILDTIME"
     printf '    <size package="%s" installed="%s" archive="%s"/>\n' "$pkg_size" "$SIZE" "$ARCHIVESIZE"
-    printf '    <location href="%s"/>\n' "$(xml_esc "$base")"
+    printf '    <location href="%s"/>\n' "$(xml_esc "$location_href")"
     printf '    <format>\n'
     printf '      <rpm:license>%s</rpm:license>\n' "$(xml_esc "$LICENSE")"
     printf '      <rpm:group>%s</rpm:group>\n' "$(xml_esc "$GROUP")"

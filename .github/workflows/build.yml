@@ -3,7 +3,7 @@
 # ============================================================================
 # Compila los 3 paquetes base (zchunk, libcomps, libsolv) usando el sistema
 # oficial termux-packages materializado sobre la marcha:
-#   1. Clona termux-packages y copia packages/* (overlay) encima.
+#   1. Clona termux-packages y reemplaza los directorios cubiertos por packages/*.
 #   2. ./build-package.sh -a aarch64 -i <paquete>  → -i descarga las deps
 #      YA COMPILADAS del repo oficial de Termux (solo compila el paquete pedido).
 #   3. Verifica que los binarios/ELF del .pkg.tar.xz generado son AArch64.
@@ -43,7 +43,13 @@ jobs:
       - name: Materialize termux-packages + overlay de packages/
         run: |
           git clone --depth 1 https://github.com/termux/termux-packages.git "$GITHUB_WORKSPACE/termux-packages"
-          cp -r packages/* "$GITHUB_WORKSPACE/termux-packages/packages/"
+          for recipe in packages/*/; do
+            name=${recipe%/}
+            destination="$GITHUB_WORKSPACE/termux-packages/packages/${name##*/}"
+            # Reemplaza la receta completa para evitar parches sobrantes de upstream.
+            rm -rf -- "$destination"
+            cp -a -- "$recipe" "$destination"
+          done
 
           # Fix: make the c++/v1 header tweak in termux_setup_toolchain_29.sh non-fatal.
           # Under set -e -o pipefail it can abort silently (grep no-match or sed -i
@@ -51,6 +57,9 @@ jobs:
           python3 - <<'EOF'
           import os, pathlib, re
           p = pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "termux-packages/scripts/build/toolchain/termux_setup_toolchain_29.sh"
+          if not p.is_file():
+              print("INFO: NDK 29 toolchain script absent, skipping legacy workaround")
+              raise SystemExit(0)
           s = p.read_text()
           # Regex robusta: hace no-fatal la pipeline del c++/v1 header tweak (grep|xargs sed -i),
           # independientemente de los escapes (\") que tenga la línea real en master.
@@ -62,7 +71,9 @@ jobs:
               print("WARN: c++/v1 tweak pattern not found, toolchain script may differ")
           EOF
           # Diagnóstico: confirmar la línea quedó no-fatal (debe terminar en || true)
-          grep -n "c++/v1" "$GITHUB_WORKSPACE/termux-packages/scripts/build/toolchain/termux_setup_toolchain_29.sh" | head -3 || true
+          if [[ -f "$GITHUB_WORKSPACE/termux-packages/scripts/build/toolchain/termux_setup_toolchain_29.sh" ]]; then
+            grep -n "c++/v1" "$GITHUB_WORKSPACE/termux-packages/scripts/build/toolchain/termux_setup_toolchain_29.sh" | head -3 || true
+          fi
 
       - name: Compute input hash for ${{ matrix.pkg }}
         id: hash
@@ -88,7 +99,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/cached-pkg
-          key: ${{ matrix.pkg }}-${{ steps.hash.outputs.hash }}
+          key: overlay-replace-v1-${{ matrix.pkg }}-${{ steps.hash.outputs.hash }}
 
       - name: Build ${{ matrix.pkg }} (aarch64)
         if: steps.cache.outputs.cache-hit != 'true'

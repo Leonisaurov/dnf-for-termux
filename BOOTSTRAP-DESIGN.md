@@ -2,6 +2,12 @@
 
 ## Estado de implementación
 
+> **Actualización 2026-12:** el diseño original de abajo describe el primer flujo, que obtenía
+> la base desde un repositorio alternativo. Ese flujo fue sustituido: el bootstrap y
+> `repo-full.yml` ahora parten del índice APT oficial firmado y convierten los `.deb` oficiales
+> con `scripts/termux-apt-to-rpm.py`. El alcance y los pasos vigentes están en
+> [`README.md`](README.md) y en el script actual.
+
 > **2026-08-10 — PUBLICADO.** El generador (`scripts/generate-bootstrap-dnf5.sh`)
 > y el workflow (`.github/workflows/bootstrap.yml`) están implementados, el CI
 > (`bootstrap.yml`) corrió **SUCCESS** y el **primer release quedó publicado**:

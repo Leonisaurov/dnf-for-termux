@@ -1,0 +1,1039 @@
+#!/usr/bin/env python3
+"""Convert signed official Termux APT packages into RPM packages."""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from typing import Iterable
+
+
+APT_BASE_URL = os.environ.get(
+    "APT_BASE_URL", "https://packages-cf.termux.dev/apt/termux-main"
+).rstrip("/")
+APT_DISTRIBUTION = "stable"
+APT_COMPONENT = "main"
+TERMUX_RELEASE_FINGERPRINT = "CC72CF8BA7DBFA0182877D045A897D96E57CF20C"
+TERMUX_PREFIX = "/data/data/com.termux/files/usr"
+PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
+SPEC_VERSION = re.compile(r"^[A-Za-z0-9._+~^]+$")
+DEPENDENCY_PATTERN = re.compile(
+    r"^([a-z0-9][a-z0-9+.-]*)(?::[a-z0-9-]+)?"
+    r"(?:\s*\((<<|<=|=|>=|>>)\s*([^()]*)\))?"
+    r"(?:\s+\[[^]]+\])?(?:\s+<[^>]+>)?$"
+)
+RPM_OPERATORS = {"<<": "<", "<=": "<=", "=": "=", ">=": ">=", ">>": ">"}
+# The project stack ships a patched libpopt 1.19-4 to fix Termux seccomp
+# behavior. Its static subpackage requires the matching upstream 1.19-3;
+# express that compatible runtime as the patched project version instead.
+DEPENDENCY_COMPATIBILITY = {
+    ("libpopt", "=", "1.19-3"): ("libpopt", ">=", "1.19-4"),
+}
+
+
+class ConversionError(RuntimeError):
+    pass
+
+
+def run(command: list[str], *, capture: bool = False) -> str:
+    result = subprocess.run(
+        command,
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+    )
+    if result.returncode:
+        detail = ""
+        if capture:
+            output = "\n".join(
+                part.strip() for part in (result.stderr, result.stdout) if part.strip()
+            )
+            detail = "\n".join(output.splitlines()[-20:])
+        raise ConversionError(f"command failed ({result.returncode}): {shlex.join(command)} {detail}")
+    return result.stdout if capture else ""
+
+
+def download(url: str, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".part")
+    partial.unlink(missing_ok=True)
+    try:
+        run(
+            [
+                "curl",
+                "--fail",
+                "--location",
+                "--silent",
+                "--show-error",
+                "--retry",
+                "3",
+                "--retry-delay",
+                "2",
+                "--connect-timeout",
+                "30",
+                "--max-time",
+                "1800",
+                "--output",
+                str(partial),
+                url,
+            ]
+        )
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def parse_deb822(text: str) -> list[dict[str, str]]:
+    records: list[dict[str, str]] = []
+    for paragraph in re.split(r"\n\s*\n", text.strip()):
+        record: dict[str, str] = {}
+        previous = ""
+        for line in paragraph.splitlines():
+            if line.startswith((" ", "\t")):
+                if previous:
+                    record[previous] += "\n" + line[1:]
+                continue
+            if ": " not in line:
+                continue
+            key, value = line.split(": ", 1)
+            record[key] = value
+            previous = key
+        if record:
+            records.append(record)
+    return records
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def release_index_digest(release: str, relative_path: str) -> tuple[str, int]:
+    in_sha256 = False
+    for line in release.splitlines():
+        if line == "SHA256:":
+            in_sha256 = True
+            continue
+        if in_sha256 and re.match(r"^[A-Z][A-Za-z0-9-]*:$", line):
+            break
+        if in_sha256:
+            parts = line.split()
+            if len(parts) == 3 and parts[2] == relative_path:
+                return parts[0], int(parts[1])
+    raise ConversionError(f"APT Release does not list {relative_path} in SHA256")
+
+
+def load_packages_index(work: Path, keyring: Path, arch: str) -> dict[str, dict[str, str]]:
+    gpg_home = work / "gnupg"
+    gpg_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    run(["gpg", "--homedir", str(gpg_home), "--batch", "--import", str(keyring)])
+    fingerprints = run(
+        ["gpg", "--homedir", str(gpg_home), "--batch", "--with-colons", "--fingerprint"],
+        capture=True,
+    )
+    if TERMUX_RELEASE_FINGERPRINT not in fingerprints:
+        raise ConversionError("the Termux APT signing key fingerprint does not match the pinned key")
+
+    distribution_root = f"{APT_BASE_URL}/dists/{APT_DISTRIBUTION}"
+    release_path = work / "apt-Release"
+    signature_path = work / "apt-Release.gpg"
+    index_path = work / "apt-Packages.gz"
+    download(f"{distribution_root}/Release", release_path)
+    download(f"{distribution_root}/Release.gpg", signature_path)
+    verification = run(
+        [
+            "gpg",
+            "--homedir",
+            str(gpg_home),
+            "--batch",
+            "--status-fd",
+            "1",
+            "--verify",
+            str(signature_path),
+            str(release_path),
+        ],
+        capture=True,
+    )
+    valid_signatures = [
+        line.split()[2]
+        for line in verification.splitlines()
+        if line.startswith("[GNUPG:] VALIDSIG ")
+    ]
+    if TERMUX_RELEASE_FINGERPRINT not in valid_signatures:
+        raise ConversionError("APT Release is not signed by the pinned Termux build key")
+
+    relative_index = f"{APT_COMPONENT}/binary-{arch}/Packages.gz"
+    expected_digest, expected_size = release_index_digest(
+        release_path.read_text(), relative_index
+    )
+    download(f"{distribution_root}/{relative_index}", index_path)
+    if index_path.stat().st_size != expected_size or sha256(index_path) != expected_digest:
+        raise ConversionError("Termux APT Packages.gz does not match its signed Release")
+
+    try:
+        index_text = gzip.decompress(index_path.read_bytes()).decode("utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConversionError(f"cannot decode Termux APT Packages.gz: {error}") from error
+
+    packages: dict[str, dict[str, str]] = {}
+    for record in parse_deb822(index_text):
+        name = record.get("Package", "")
+        package_arch = record.get("Architecture", "")
+        if not name or package_arch not in {arch, "all"}:
+            continue
+        record["_repo_base"] = APT_BASE_URL
+        previous = packages.get(name)
+        if previous is None:
+            packages[name] = record
+            continue
+        if debian_version_matches(record["Version"], ">>", previous["Version"]):
+            packages[name] = record
+            continue
+        if not debian_version_matches(previous["Version"], "=", record["Version"]):
+            continue
+        if record["Architecture"] == arch and previous["Architecture"] == "all":
+            packages[name] = record
+        elif record["Architecture"] == previous["Architecture"] and record["SHA256"] != previous["SHA256"]:
+            raise ConversionError(
+                f"APT Packages index has ambiguous copies of {name} {record['Version']}"
+            )
+    if not packages:
+        raise ConversionError("verified Termux APT Packages index contains no target packages")
+    return packages
+
+
+def split_relation(value: str, delimiter: str) -> list[str]:
+    groups: list[str] = []
+    depth = 0
+    start = 0
+    for position, character in enumerate(value):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth < 0:
+                raise ConversionError(f"unbalanced package relation: {value}")
+        elif character == delimiter and depth == 0:
+            groups.append(value[start:position].strip())
+            start = position + 1
+    if depth:
+        raise ConversionError(f"unbalanced package relation: {value}")
+    groups.append(value[start:].strip())
+    return [group for group in groups if group]
+
+
+def parse_atom(value: str) -> tuple[str, str, str] | None:
+    match = DEPENDENCY_PATTERN.fullmatch(value.strip())
+    if not match:
+        return None
+    name, operator, version = match.groups()
+    return name, operator or "", (version or "").strip()
+
+
+def relation_applies(value: str, arch: str) -> bool:
+    match = re.search(r"\s+\[([^]]+)\]", value)
+    if not match:
+        return True
+    restrictions = match.group(1).split()
+    aliases = {arch, "arm64" if arch == "aarch64" else arch}
+    included = [item for item in restrictions if not item.startswith("!")]
+    excluded = {item[1:] for item in restrictions if item.startswith("!")}
+    if included and not any(item in aliases for item in included):
+        return False
+    return not any(item in aliases for item in excluded)
+
+
+def debian_version_matches(candidate: str, operator: str, required: str) -> bool:
+    if not operator:
+        return True
+    dpkg_operator = {"<<": "lt", "<=": "le", "=": "eq", ">=": "ge", ">>": "gt"}[operator]
+    result = subprocess.run(
+        ["dpkg", "--compare-versions", candidate, dpkg_operator, required],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if result.returncode not in (0, 1):
+        raise ConversionError(f"dpkg cannot compare Debian versions {candidate!r} and {required!r}")
+    return result.returncode == 0
+
+
+def provides_candidates(
+    packages: dict[str, dict[str, str]], requested: str, operator: str, version: str
+) -> list[str]:
+    candidates = []
+    for name, package in packages.items():
+        for item in split_relation(package.get("Provides", ""), ","):
+            provides = parse_atom(item)
+            if not provides or provides[0] != requested:
+                continue
+            _, provided_operator, provided_version = provides
+            if operator and (provided_operator != "=" or not provided_version):
+                continue
+            if operator and not debian_version_matches(provided_version, operator, version):
+                continue
+            candidates.append(name)
+            break
+    return candidates
+
+
+def candidates_for_atom(
+    packages: dict[str, dict[str, str]], atom: tuple[str, str, str]
+) -> list[str]:
+    name, operator, version = atom
+    exact = packages.get(name)
+    exact_satisfies = exact and debian_version_matches(exact["Version"], operator, version)
+    candidates = (
+        [name]
+        if exact_satisfies
+        else provides_candidates(packages, name, operator, version)
+    )
+    return [
+        candidate
+        for candidate in candidates
+        if debian_version_matches(packages[candidate]["Version"], operator, version)
+    ]
+
+
+def resolve_closure(
+    packages: dict[str, dict[str, str]], seeds: Iterable[str]
+) -> dict[str, dict[str, str]]:
+    selected: dict[str, dict[str, str]] = {}
+    pending = list(dict.fromkeys(seeds))
+    while pending:
+        name = pending.pop(0)
+        if name in selected:
+            continue
+        package = packages.get(name)
+        if package is None:
+            raise ConversionError(f"bootstrap seed is absent from official APT main: {name}")
+        selected[name] = package
+        for field in ("Pre-Depends", "Depends"):
+            for group in split_relation(package.get(field, ""), ","):
+                alternatives = split_relation(group, "|")
+                choices: list[str] = []
+                parse_errors = []
+                for alternative in alternatives:
+                    if not relation_applies(alternative, "aarch64"):
+                        continue
+                    atom = parse_atom(alternative)
+                    if atom is None:
+                        parse_errors.append(alternative)
+                        continue
+                    choices.extend(candidates_for_atom(packages, atom))
+                if parse_errors:
+                    raise ConversionError(
+                        f"cannot parse {field} of {name}: {'; '.join(parse_errors)}"
+                    )
+                if not choices:
+                    raise ConversionError(f"cannot resolve {field} of {name}: {group}")
+                pending.append(choices[0])
+    return selected
+
+
+def write_selection(
+    work: Path, packages: dict[str, dict[str, str]], selected: dict[str, dict[str, str]]
+) -> None:
+    work.mkdir(parents=True, exist_ok=True)
+    ordered = [selected[name] for name in sorted(selected)]
+    (work / "selection.json").write_text(json.dumps(ordered, indent=2) + "\n")
+    with (work / "manifest.txt").open("w") as manifest, (work / "pkg-table.txt").open("w") as table:
+        for package in ordered:
+            name = package["Package"]
+            version = package["Version"]
+            filename = package["Filename"]
+            checksum = package["SHA256"]
+            manifest.write(f"{name}|{version}|{filename}|{checksum}|termux-apt-main\n")
+            table.write(f"{name}\t{filename}\t{checksum}\n")
+
+
+def resolve_command(args: argparse.Namespace) -> None:
+    work = Path(args.work).resolve()
+    packages = load_packages_index(work, Path(args.keyring).resolve(), args.arch)
+    if args.all_packages:
+        selected = packages
+    else:
+        seeds = [
+            line.strip()
+            for line in Path(args.seeds).read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if not seeds:
+            raise ConversionError("the APT bootstrap seed list is empty")
+        selected = resolve_closure(packages, seeds)
+    write_selection(work, packages, selected)
+    estimated_bytes = sum(int(package.get("Size", 0)) for package in selected.values())
+    scope = "all" if args.all_packages else "bootstrap"
+    print(
+        f"Selected {len(selected)} official Termux APT packages ({scope}; "
+        f"{estimated_bytes / (1024 ** 3):.2f} GiB of .deb files)"
+    )
+
+
+def safe_relative_path(filename: str) -> str:
+    path = Path(filename)
+    if path.is_absolute() or ".." in path.parts or not filename.startswith("pool/"):
+        raise ConversionError(f"unsafe path in APT metadata: {filename}")
+    return filename
+
+
+def download_packages(work: Path, workers: int) -> list[Path]:
+    selection_path = work / "selection.json"
+    if not selection_path.is_file():
+        raise ConversionError("run the resolve command before downloading packages")
+    packages = json.loads(selection_path.read_text())
+    deb_dir = work / "debs"
+
+    def fetch(package: dict[str, str]) -> Path:
+        filename = safe_relative_path(package["Filename"])
+        target = deb_dir / filename
+        if target.is_file() and sha256(target) == package["SHA256"]:
+            return target
+        target.unlink(missing_ok=True)
+        download(f"{package['_repo_base']}/{filename}", target)
+        if sha256(target) != package["SHA256"]:
+            target.unlink(missing_ok=True)
+            raise ConversionError(f"SHA256 does not match signed APT metadata for {filename}")
+        return target
+
+    deb_dir.mkdir(parents=True, exist_ok=True)
+    failures = []
+    downloaded: dict[str, Path] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {executor.submit(fetch, package): package for package in packages}
+        for future in concurrent.futures.as_completed(futures):
+            package = futures[future]
+            try:
+                downloaded[package["Package"]] = future.result()
+            except Exception as error:
+                failures.append(f"{package['Package']}: {error}")
+    if failures:
+        raise ConversionError("failed to download official APT packages:\n" + "\n".join(failures))
+    return [downloaded[package["Package"]] for package in packages]
+
+
+def download_and_convert_selected(
+    work: Path, output: Path, arch: str, workers: int
+) -> None:
+    selection_path = work / "selection.json"
+    if not selection_path.is_file():
+        raise ConversionError("run the resolve command before converting packages")
+    packages = json.loads(selection_path.read_text())
+    deb_dir = work / "debs"
+    deb_dir.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
+
+    def fetch_convert(package: dict[str, str]) -> tuple[Path, bool, dict[str, str] | None]:
+        filename = safe_relative_path(package["Filename"])
+        deb = deb_dir / filename
+        if not deb.is_file() or sha256(deb) != package["SHA256"]:
+            deb.unlink(missing_ok=True)
+            download(f"{package['_repo_base']}/{filename}", deb)
+        if sha256(deb) != package["SHA256"]:
+            deb.unlink(missing_ok=True)
+            raise ConversionError(
+                f"SHA256 does not match signed APT metadata for {filename}"
+            )
+        try:
+            return convert_one(package, deb_dir, output, work, arch)
+        finally:
+            deb.unlink(missing_ok=True)
+
+    failures: list[str] = []
+    converted = 0
+    cached_count = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {
+            executor.submit(fetch_convert, package): package for package in packages
+        }
+        for future in concurrent.futures.as_completed(futures):
+            package = futures[future]
+            try:
+                rpm, was_cached, previous_marker = future.result()
+                if previous_marker:
+                    old_filename = previous_marker.get("rpm_filename", "")
+                    if old_filename and old_filename != rpm.name and Path(old_filename).name == old_filename:
+                        (output / old_filename).unlink(missing_ok=True)
+                if was_cached:
+                    cached_count += 1
+                else:
+                    converted += 1
+                print(f"{package['Package']}: {rpm.name}{' (cached)' if was_cached else ''}")
+            except Exception as error:
+                failures.append(f"{package['Package']}: {error}")
+    failures.sort()
+    error_report = work / "conversion-errors.txt"
+    if failures:
+        error_report.write_text("\n".join(failures) + "\n")
+        raise ConversionError("RPM conversion failed:\n" + "\n".join(failures))
+    error_report.unlink(missing_ok=True)
+    if converted + cached_count != len(packages):
+        raise ConversionError(
+            f"processed {converted + cached_count} RPMs for {len(packages)} official APT packages"
+        )
+    print(
+        f"Finished {len(packages)} packages: {converted} converted, "
+        f"{cached_count} reused from prior runs"
+    )
+
+
+def default_workers() -> int:
+    return max(1, min(4, os.cpu_count() or 1))
+
+
+def parse_workers(value: str) -> int:
+    try:
+        workers = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("jobs must be an integer") from error
+    if workers < 1 or workers > 32:
+        raise argparse.ArgumentTypeError("jobs must be between 1 and 32")
+    return workers
+
+
+def rpm_version(debian_version: str) -> tuple[str, str, str]:
+    epoch = "0"
+    version = debian_version
+    if ":" in version:
+        epoch, version = version.split(":", 1)
+        if not epoch.isdigit():
+            raise ConversionError(f"invalid Debian epoch: {debian_version}")
+    if "-" in version:
+        upstream, release = version.rsplit("-", 1)
+    else:
+        upstream, release = version, "0"
+    # Debian permits hyphens inside upstream versions; RPM uses the first
+    # hyphen to separate Release. RPM's caret preserves the common ordering:
+    # after the base version and before its next dotted version.
+    upstream = upstream.replace("-", "^")
+    if not upstream or not release or not SPEC_VERSION.fullmatch(upstream) or not SPEC_VERSION.fullmatch(release):
+        raise ConversionError(f"Debian version cannot be represented as RPM EVR: {debian_version}")
+    return epoch, upstream, release
+
+
+def rpm_relation(atom: tuple[str, str, str]) -> str:
+    name, operator, version = atom
+    if not PACKAGE_NAME.fullmatch(name):
+        raise ConversionError(f"invalid RPM dependency name: {name}")
+    if not operator:
+        return name
+    epoch, upstream, release = rpm_version(version)
+    evr = f"{epoch}:{upstream}-{release}" if epoch != "0" else f"{upstream}-{release}"
+    return f"{name} {RPM_OPERATORS[operator]} {evr}"
+
+
+def rpm_relation_groups(value: str, field_name: str, arch: str) -> list[str]:
+    rendered = []
+    for group in split_relation(value, ","):
+        atoms = []
+        for alternative in split_relation(group, "|"):
+            if not relation_applies(alternative, arch):
+                continue
+            atom = parse_atom(alternative)
+            if atom is None:
+                raise ConversionError(f"cannot represent {field_name} relation: {alternative}")
+            if (
+                field_name in {"Pre-Depends", "Depends"}
+                and os.environ.get("TERMUX_RPM_PROJECT_STACK_COMPAT") == "1"
+            ):
+                atom = DEPENDENCY_COMPATIBILITY.get(atom, atom)
+            atoms.append(rpm_relation(atom))
+        if not atoms:
+            continue
+        if len(atoms) == 1:
+            rendered.append(atoms[0])
+        else:
+            rendered.append("(" + " or ".join(atoms) + ")")
+    return rendered
+
+
+def spec_text(value: str) -> str:
+    return value.replace("%", "%%").replace("\n", " ").replace("\r", " ").strip()
+
+
+def parse_conffiles(control_dir: Path) -> set[str]:
+    conffiles_path = control_dir / "conffiles"
+    if not conffiles_path.exists():
+        return set()
+    paths = set()
+    prefix = "data/data/com.termux/files/usr"
+    for line in conffiles_path.read_text().splitlines():
+        value = line.strip()
+        if not value:
+            continue
+        while value.startswith("./"):
+            value = value[2:]
+        value = value.lstrip("/")
+        if ".." in Path(value).parts or not value.startswith(prefix + "/"):
+            raise ConversionError(f"conffile is outside Termux PREFIX: {line.strip()}")
+        paths.add(value)
+    return paths
+
+
+def rpm_file_token(path: str) -> str:
+    escaped = path.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def package_paths(payload: Path, conffiles: set[str]) -> list[str]:
+    if not (payload / "data").exists():
+        raise ConversionError("Debian package payload does not contain data/")
+    paths = []
+    for root, directories, files in os.walk(payload, followlinks=False):
+        current = Path(root)
+        real_directories = []
+        for name in sorted(directories):
+            path = current / name
+            relative = path.relative_to(payload).as_posix()
+            if path.is_symlink():
+                paths.append((relative, "symlink"))
+            else:
+                paths.append((relative, "directory"))
+                real_directories.append(name)
+        directories[:] = real_directories
+        for name in sorted(files):
+            path = current / name
+            relative = path.relative_to(payload).as_posix()
+            if path.is_file() or path.is_symlink():
+                paths.append((relative, "file"))
+            else:
+                raise ConversionError(f"unsupported special file in Debian package: {relative}")
+
+    rpm_paths = []
+    termux_prefix = "data/data/com.termux/files/usr"
+    prefix_ancestors = set(Path(termux_prefix).parents)
+    for relative, kind in sorted(paths):
+        if kind == "directory" and Path(relative) in prefix_ancestors:
+            continue
+        if relative != termux_prefix and not relative.startswith(termux_prefix + "/"):
+            raise ConversionError(f"Debian package installs outside Termux PREFIX: {relative}")
+        if any(character in relative for character in "\n\r"):
+            raise ConversionError(f"RPM file manifest cannot represent newline path: {relative}")
+        absolute = "/" + relative
+        quoted = rpm_file_token(absolute)
+        if kind == "directory":
+            rpm_paths.append("%dir " + quoted)
+        elif kind == "file" and relative in conffiles:
+            rpm_paths.append("%config(noreplace) " + quoted)
+        else:
+            rpm_paths.append(quoted)
+    missing_conffiles = sorted(path for path in conffiles if not (payload / path).exists())
+    if missing_conffiles:
+        raise ConversionError(f"conffiles are missing from payload: {', '.join(missing_conffiles)}")
+    return rpm_paths
+
+
+def scriptlet_parts(
+    package_name: str, control_dir: Path, filename: str
+) -> tuple[str, str] | None:
+    script_path = control_dir / filename
+    if not script_path.is_file():
+        return None
+    source = script_path.read_text()
+    lines = source.splitlines()
+    interpreter = lines[0][2:].strip() if lines and lines[0].startswith("#!") else "/bin/sh"
+    if interpreter not in {
+        "/bin/sh",
+        "/bin/bash",
+        f"{TERMUX_PREFIX}/bin/sh",
+        f"{TERMUX_PREFIX}/bin/bash",
+    }:
+        raise ConversionError(f"unsupported maintainer script interpreter in {filename}: {interpreter}")
+    body = "\n".join(lines[1:] if lines and lines[0].startswith("#!") else lines)
+    if package_name == "python" and filename == "postinst":
+        lines = body.splitlines()
+        condition = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if line.startswith("if [[ -f")
+                and "/var/lib/dpkg/info/python-pip.list" in line
+            ),
+            None,
+        )
+        if condition is None:
+            raise ConversionError("python postinst no longer matches the known APT-to-RPM translation")
+        lines[condition] = (
+            f'if [[ -f "{TERMUX_PREFIX}/bin/pip" ]] && ! rpm -q --quiet python-pip; then'
+        )
+        body = "\n".join(lines)
+    if re.search(r"\b(?:dpkg(?:-trigger|-maintscript-helper)?)\s+(?:--|[A-Za-z])", body):
+        raise ConversionError(f"{filename} depends on dpkg-specific behavior and needs a manual RPM equivalent")
+    rpm_interpreter = "/system/bin/sh" if interpreter.endswith("/sh") else f"{TERMUX_PREFIX}/bin/bash"
+    return rpm_interpreter, body
+
+
+def add_scriptlet(
+    spec: list[str], control_dir: Path, package_name: str,
+    filename: str, section: str, phase: str
+) -> None:
+    parts = scriptlet_parts(package_name, control_dir, filename)
+    if parts is None:
+        return
+    rpm_interpreter, body = parts
+    if phase == "pre":
+        args = 'if [ "$1" -gt 1 ]; then set -- upgrade ""; else set -- install; fi'
+    elif phase == "post":
+        args = 'set -- configure ""'
+    elif phase in {"preun", "postun"}:
+        args = 'if [ "$1" -eq 0 ]; then set -- remove; else set -- upgrade; fi'
+    else:
+        raise ConversionError(f"unknown RPM scriptlet phase: {phase}")
+    spec.extend([f"%{section} -p {rpm_interpreter}", args, body, ""])
+
+
+def add_file_triggers(spec: list[str], control_dir: Path, package_name: str) -> None:
+    trigger_file = control_dir / "triggers"
+    if not trigger_file.is_file():
+        return
+    paths = []
+    for line in trigger_file.read_text().splitlines():
+        fields = line.split()
+        if not fields or fields[0].startswith("#"):
+            continue
+        if fields[0] in {"activate", "activate-noawait"}:
+            continue
+        if fields[0] not in {"interest", "interest-noawait"} or len(fields) != 2:
+            raise ConversionError(
+                f"unsupported Debian trigger in {package_name}: {line.strip()}"
+            )
+        trigger_path = fields[1]
+        if not trigger_path.startswith(TERMUX_PREFIX + "/"):
+            raise ConversionError(f"Debian trigger is outside Termux PREFIX: {trigger_path}")
+        if any(character.isspace() for character in trigger_path):
+            raise ConversionError(f"Debian trigger path contains whitespace: {trigger_path}")
+        paths.append(trigger_path)
+    if not paths:
+        return
+    parts = scriptlet_parts(package_name, control_dir, "postinst")
+    if parts is None:
+        raise ConversionError(f"{package_name} declares an APT interest trigger without postinst")
+    rpm_interpreter, body = parts
+    for trigger_path in sorted(set(paths)):
+        for section in ("transfiletriggerin", "transfiletriggerpostun"):
+            spec.extend(
+                [
+                    f"%{section} -p {rpm_interpreter} -- {trigger_path.replace('%', '%%')}",
+                    'set -- configure ""',
+                    body,
+                    "",
+                ]
+            )
+
+
+def marker_path(work: Path, package_name: str) -> Path:
+    return work / "converted" / f"{package_name}.json"
+
+
+def read_marker(work: Path, package_name: str) -> dict[str, str] | None:
+    path = marker_path(work, package_name)
+    try:
+        marker = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    return marker if isinstance(marker, dict) else None
+
+
+def cached_rpm(
+    package: dict[str, str], output: Path, work: Path
+) -> tuple[Path | None, dict[str, str] | None]:
+    name = package["Package"]
+    marker = read_marker(work, name)
+    if not marker or marker.get("source_sha256") != package["SHA256"]:
+        return None, marker
+    filename = marker.get("rpm_filename", "")
+    if not filename or Path(filename).name != filename:
+        return None, marker
+    rpm = output / filename
+    if not rpm.is_file() or sha256(rpm) != marker.get("rpm_sha256"):
+        return None, marker
+    return rpm, marker
+
+
+def write_marker(
+    work: Path, package: dict[str, str], rpm: Path
+) -> None:
+    directory = work / "converted"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = marker_path(work, package["Package"])
+    partial = target.with_suffix(".json.part")
+    partial.write_text(
+        json.dumps(
+            {
+                "source_sha256": package["SHA256"],
+                "rpm_filename": rpm.name,
+                "rpm_sha256": sha256(rpm),
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    partial.replace(target)
+
+
+def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch: str) -> Path:
+    name = package["Package"]
+    if not PACKAGE_NAME.fullmatch(name):
+        raise ConversionError(f"APT package name cannot be represented as RPM: {name}")
+    epoch, version, release = rpm_version(package["Version"])
+    if package["Architecture"] not in {arch, "all"}:
+        raise ConversionError(
+            f"package {name} architecture {package['Architecture']} does not match {arch}"
+        )
+    actual = parse_deb822(run(["dpkg-deb", "--field", str(deb)], capture=True))[0]
+    if any(
+        actual.get(field) != expected
+        for field, expected in (
+            ("Package", name),
+            ("Version", package["Version"]),
+            ("Architecture", package["Architecture"]),
+        )
+    ):
+        raise ConversionError(f"DEB control metadata does not match signed APT index for {name}")
+
+    package_work = work / "convert" / name
+    payload = package_work / "payload"
+    control_dir = package_work / "control"
+    shutil.rmtree(package_work, ignore_errors=True)
+    payload.mkdir(parents=True)
+    control_dir.mkdir()
+    run(["dpkg-deb", "--extract", str(deb), str(payload)])
+    run(["dpkg-deb", "--control", str(deb), str(control_dir)])
+    control = parse_deb822(
+        run(["dpkg-deb", "--field", str(deb)], capture=True)
+    )[0]
+    summary = spec_text(control.get("Description", name).splitlines()[0])
+    description = spec_text(control.get("Description", summary).replace("\n", " "))
+    homepage = spec_text(control.get("Homepage", "https://termux.dev/"))
+    maintainer = spec_text(control.get("Maintainer", "Termux maintainers"))
+    rpm_arch = "noarch" if package["Architecture"] == "all" else arch
+    filelist_path = package_work / "files.list"
+    conffiles = parse_conffiles(control_dir)
+    filelist_path.write_text("\n".join(package_paths(payload, conffiles)) + "\n")
+
+    spec = [
+        f"Name: {name}",
+        f"Version: {version}",
+        f"Release: {release}",
+    ]
+    if epoch != "0":
+        spec.append(f"Epoch: {epoch}")
+    spec.extend(
+        [
+            f"Summary: {summary or name}",
+            "License: see package copyright",
+            f"URL: {homepage}",
+            f"Packager: {maintainer}",
+            f"BuildArch: {rpm_arch}",
+            "AutoReqProv: no",
+            "%global __os_install_post %{nil}",
+        ]
+    )
+    for field in ("Pre-Depends", "Depends"):
+        requirements = rpm_relation_groups(control.get(field, ""), field, arch)
+        for requirement in requirements:
+            prefix = "Requires(pre):" if field == "Pre-Depends" else "Requires:"
+            spec.append(f"{prefix} {requirement}")
+    for field, rpm_field in (("Provides", "Provides:"), ("Conflicts", "Conflicts:"), ("Breaks", "Conflicts:"), ("Replaces", "Obsoletes:")):
+        for relation in rpm_relation_groups(control.get(field, ""), field, arch):
+            spec.append(f"{rpm_field} {relation}")
+    spec.extend(
+        [
+            "",
+            "%description",
+            description or summary or name,
+            "",
+            "",
+            "%prep",
+            "",
+            "%build",
+            "",
+            "%install",
+            f"mkdir -p %{{buildroot}}{TERMUX_PREFIX}",
+            f"cp -a {shlex.quote(str(payload))}/. %{{buildroot}}/",
+            "",
+            f"%files -f {filelist_path}",
+            "%defattr(-,root,root)",
+            "",
+        ]
+    )
+    add_scriptlet(spec, control_dir, name, "preinst", "pre", "pre")
+    add_scriptlet(spec, control_dir, name, "postinst", "post", "post")
+    add_scriptlet(spec, control_dir, name, "prerm", "preun", "preun")
+    add_scriptlet(spec, control_dir, name, "postrm", "postun", "postun")
+    add_file_triggers(spec, control_dir, name)
+
+    spec_path = package_work / f"{name}.spec"
+    spec_path.write_text("\n".join(spec) + "\n")
+    topdir = package_work / "rpmbuild"
+    for directory in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
+        (topdir / directory).mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
+    run(
+        [
+            "rpmbuild",
+            "-bb",
+            "--define",
+            f"_topdir {topdir}",
+            str(spec_path),
+        ],
+        capture=True,
+    )
+    rpms = list((topdir / "RPMS").rglob("*.rpm"))
+    if len(rpms) != 1:
+        raise ConversionError(f"rpmbuild produced {len(rpms)} RPMs for {name}")
+    destination = output / rpms[0].name
+    shutil.copy2(rpms[0], destination)
+    shutil.rmtree(package_work, ignore_errors=True)
+    return destination
+
+
+def convert_one(
+    package: dict[str, str], deb_dir: Path, output: Path, work: Path, arch: str
+) -> tuple[Path, bool, dict[str, str] | None]:
+    name = package["Package"]
+    if not PACKAGE_NAME.fullmatch(name):
+        raise ConversionError(f"APT package name cannot be represented as RPM: {name}")
+    deb = deb_dir / safe_relative_path(package["Filename"])
+    if not deb.is_file() or sha256(deb) != package["SHA256"]:
+        raise ConversionError(f"official DEB missing or changed after download: {name}")
+    cached, previous_marker = cached_rpm(package, output, work)
+    if cached:
+        return cached, True, previous_marker
+    rpm = write_rpm(package, deb, output, work, arch)
+    write_marker(work, package, rpm)
+    return rpm, False, previous_marker
+
+
+def convert_selected(work: Path, output: Path, arch: str, workers: int) -> None:
+    selection = json.loads((work / "selection.json").read_text())
+    deb_dir = work / "debs"
+    output.mkdir(parents=True, exist_ok=True)
+    failures: list[str] = []
+    converted = 0
+    cached_count = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {
+            executor.submit(convert_one, package, deb_dir, output, work, arch): package
+            for package in selection
+        }
+        for future in concurrent.futures.as_completed(futures):
+            package = futures[future]
+            try:
+                rpm, was_cached, previous_marker = future.result()
+                if previous_marker:
+                    old_filename = previous_marker.get("rpm_filename", "")
+                    if old_filename and old_filename != rpm.name and Path(old_filename).name == old_filename:
+                        (output / old_filename).unlink(missing_ok=True)
+                if was_cached:
+                    cached_count += 1
+                else:
+                    converted += 1
+                print(f"{package['Package']}: {rpm.name}{' (cached)' if was_cached else ''}")
+            except Exception as error:
+                failures.append(f"{package['Package']}: {error}")
+    failures.sort()
+    error_report = work / "conversion-errors.txt"
+    if failures:
+        error_report.write_text("\n".join(failures) + "\n")
+        raise ConversionError("RPM conversion failed:\n" + "\n".join(failures))
+    error_report.unlink(missing_ok=True)
+    if converted + cached_count != len(selection):
+        raise ConversionError(
+            f"processed {converted + cached_count} RPMs for {len(selection)} official APT packages"
+        )
+    print(
+        f"Finished {len(selection)} packages: {converted} converted, "
+        f"{cached_count} reused from prior runs"
+    )
+
+
+def build_command(args: argparse.Namespace) -> None:
+    resolve_command(args)
+    work = Path(args.work).resolve()
+    download_packages(work, args.jobs)
+    convert_selected(work, Path(args.out).resolve(), args.arch, args.jobs)
+
+
+def add_common_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--arch", default="aarch64", choices=("aarch64",))
+    parser.add_argument("--seeds", default="config/termux-apt-seeds.txt")
+    parser.add_argument("--keyring", default="config/termux-autobuilds.gpg")
+    parser.add_argument("--work", required=True)
+
+
+def add_jobs_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--jobs", type=parse_workers, default=default_workers())
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    resolve_parser = subparsers.add_parser("resolve")
+    add_common_arguments(resolve_parser)
+    resolve_parser.add_argument(
+        "--all-packages",
+        action="store_true",
+        help="select every package in the verified APT main index instead of resolving the seeds",
+    )
+    download_parser = subparsers.add_parser("download")
+    add_common_arguments(download_parser)
+    add_jobs_argument(download_parser)
+    convert_parser = subparsers.add_parser("convert")
+    convert_parser.add_argument("--arch", default="aarch64", choices=("aarch64",))
+    convert_parser.add_argument("--work", required=True)
+    convert_parser.add_argument("--out", required=True)
+    add_jobs_argument(convert_parser)
+    fetch_convert_parser = subparsers.add_parser("fetch-convert")
+    fetch_convert_parser.add_argument("--arch", default="aarch64", choices=("aarch64",))
+    fetch_convert_parser.add_argument("--work", required=True)
+    fetch_convert_parser.add_argument("--out", required=True)
+    add_jobs_argument(fetch_convert_parser)
+    build_parser = subparsers.add_parser("build")
+    add_common_arguments(build_parser)
+    build_parser.add_argument(
+        "--all-packages",
+        action="store_true",
+        help="convert every package in the verified APT main index instead of the bootstrap closure",
+    )
+    add_jobs_argument(build_parser)
+    build_parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == "resolve":
+            resolve_command(args)
+        elif args.command == "download":
+            download_packages(Path(args.work).resolve(), args.jobs)
+        elif args.command == "convert":
+            convert_selected(
+                Path(args.work).resolve(), Path(args.out).resolve(), args.arch, args.jobs
+            )
+        elif args.command == "fetch-convert":
+            download_and_convert_selected(
+                Path(args.work).resolve(), Path(args.out).resolve(), args.arch, args.jobs
+            )
+        elif args.command == "build":
+            build_command(args)
+    except (ConversionError, OSError, json.JSONDecodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

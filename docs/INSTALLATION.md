@@ -111,8 +111,9 @@ rpmdb en `$TMPDIR`** y borra la clave GPG de prueba de `~/.gnupg`.
 ## Modo 2: dnf5 como gestor PRINCIPAL (bootstrap)
 
 El modo "definitivo": un **bootstrap de Termux** (zip) con **95+ paquetes RPM** — el stack
-dnf5 (8 paquetes del proyecto) + la base de termux-pacman convertida a RPM — y **dnf5 como
-único gestor** de paquetes. El zip reemplaza por completo `/data/data/com.termux/files/usr`.
+dnf5 (8 paquetes del proyecto) + los paquetes oficiales de Termux APT necesarios para la base
+y sus dependencias, convertidos desde `.deb` — y **dnf5 como único gestor** de paquetes. El zip
+reemplaza por completo `/data/data/com.termux/files/usr`.
 
 ### Qué es el bootstrap
 
@@ -184,15 +185,18 @@ dnf5 -y install dnf-hello && dnf-hello  # → "dnf5 funciona en Termux!"
 
 ### Notas y advertencias del modo bootstrap
 
-- **El repo RPM solo tiene 8 paquetes hoy** (los del stack del proyecto). El resto del sistema
-  (la base de termux-pacman convertida) **no es actualizable vía dnf5** hasta que el ecosistema
-  crezca: `dnf5 install <paquete>` solo puede instalar lo que exista en el repo. El sistema
-  base queda estático hasta entonces (es el siguiente hito del proyecto).
+- El flujo preparado publica el stack del proyecto y el catálogo del repositorio oficial Termux
+  APT `main` para `aarch64` y `all`. La primera sincronización completa aún está pendiente; hasta
+  que se ejecute, Pages conserva el repositorio RPM anterior. Después, GitHub Actions convertirá
+  los `.deb` nuevos o actualizados semanalmente y `dnf5 install <paquete>` podrá instalarlos desde
+  el repositorio, sin compilar paquetes en el dispositivo. Si un nombre coincide con el stack
+  (actualmente `rpm` o `libpopt`), se usará la versión propia del proyecto. Los repositorios
+  opcionales `root` y `x11` no están incluidos.
 - **Clave GPG del repo**: se importa **automáticamente en el primer uso** (patch `0015` de
   dnf5: el auto-import de la `gpgkey` se dispara ante "Bad GPG signature"). Con
   `gpgcheck=1 repo_gpgcheck=1`, dnf5 valida paquetes y metadata sin prompt tras el import.
-- **Paquetes base convertidos**: se convierten con `AutoReqProv: no` (sin dependencias
-  automáticas declaradas), de modo que el solucionador no se pierde con deps inventadas.
+- **Paquetes oficiales convertidos**: las dependencias de APT y sus restricciones de versión se
+  trasladan a RPM; no se generan dependencias automáticas del host de compilación.
 - El **tag de release** usa el formato `bootstrap-YYYY.MM.DD-rN+dnf5.android-7`; al copiar la
   URL del release, GitHub codifica el `+` como `%2B`.
 
@@ -212,9 +216,10 @@ dnf5 -y install dnf-hello && dnf-hello  # → "dnf5 funciona en Termux!"
 
 ## Referencias
 
-- **Repo RPM (GitHub Pages)**: https://leonisaurov.github.io/dnf-for-termux/rpm/ — 8 RPMs
-  firmados del stack + `repodata/` firmada + `termux-rpm.gpg` (clave
-  `E4AC7735BD60196E19123DB6247EEE5F6AA25EC9`).
+- **Repo RPM (GitHub Pages)**: https://leonisaurov.github.io/dnf-for-termux/rpm/ — metadata firmada,
+  manifiesto del catálogo y stack del proyecto. Los RPM oficiales convertidos se descargan desde
+  assets de GitHub Releases mediante enlaces en la metadata firmada. Clave `termux-rpm.gpg`
+  (`E4AC7735BD60196E19123DB6247EEE5F6AA25EC9`).
 - **Releases (bootstrap)**: https://github.com/Leonisaurov/dnf-for-termux/releases
 - **Spec del generador del bootstrap**: [`BOOTSTRAP-DESIGN.md`](../BOOTSTRAP-DESIGN.md)
 - **Scripts**: `scripts/install-dnf-termux.sh`, `scripts/uninstall-dnf-termux.sh`,

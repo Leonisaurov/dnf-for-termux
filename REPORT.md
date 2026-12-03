@@ -1,5 +1,10 @@
 # REPORT — dnf-for-termux (T12: reporte final)
 
+> **Nota de vigencia:** este reporte documenta el estado de agosto de 2026. El 2026-12-03 se
+> preparó un nuevo flujo en `repo-full.yml` para sincronizar el catálogo completo de Termux APT
+> `main` mediante assets de GitHub Releases; la primera publicación de ese catálogo aún está
+> pendiente. El estado actual está resumido al inicio de [`PROGRESS.md`](PROGRESS.md).
+
 > Fecha del reporte: 2026-08-09 · Proyecto: `Leonisaurov/dnf-for-termux` · Rama principal: `main`
 > Fuente de verdad: `PROGRESS.md`, verificado contra el repo real (`git log`, `.github/workflows/*`, `packages/*`, `scripts/*`, rama `gh-pages`, `curl` sobre las URLs y `gh run`).
 
