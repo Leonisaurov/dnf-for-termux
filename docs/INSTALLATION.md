@@ -186,9 +186,11 @@ dnf5 -y install dnf-hello && dnf-hello  # → "dnf5 funciona en Termux!"
 ### Notas y advertencias del modo bootstrap
 
 - El flujo preparado publica el stack del proyecto y el catálogo del repositorio oficial Termux
-  APT `main` para `aarch64` y `all`. La primera sincronización completa aún está pendiente; hasta
-  que se ejecute, Pages conserva el repositorio RPM anterior. Después, GitHub Actions convertirá
-  los `.deb` nuevos o actualizados semanalmente y `dnf5 install <paquete>` podrá instalarlos desde
+  APT `main` para `aarch64` y `all`. El primer run completo (`47063305131`) falló durante la
+  conversión antes de publicar Releases o Pages; ya se añadieron traducciones para los casos
+  detectados y falta ejecutar la versión corregida. Mientras tanto, Pages conserva el repositorio
+  RPM anterior. Después, GitHub Actions convertirá los `.deb` nuevos o actualizados semanalmente y
+  `dnf5 install <paquete>` podrá instalarlos desde
   el repositorio, sin compilar paquetes en el dispositivo. Si un nombre coincide con el stack
   (actualmente `rpm` o `libpopt`), se usará la versión propia del proyecto. Los repositorios
   opcionales `root` y `x11` no están incluidos.

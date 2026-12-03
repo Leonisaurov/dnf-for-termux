@@ -10,10 +10,15 @@ el catálogo de checksums y el stack DNF5. Los assets no referenciados se conser
 de la limpieza. Si un nombre oficial choca con el stack, se conserva el paquete propio; ahora
 aplica a `rpm` y `libpopt`.
 
-**La implementación está en el workspace; todavía no se ha ejecutado ni publicado un run del
-catálogo completo.** La primera ejecución de producción procesará el índice actual (3,042 entradas
-y 8.88 GiB de `.deb`; dos nombres quedan cubiertos por versiones propias del stack). El detalle histórico inferior
-describe las fases previas y debe leerse con esta actualización como estado actual.
+**El primer run de producción (`47063305131`) se ejecutó el 2026-12-03 y falló durante la
+conversión, antes de crear Releases o publicar Pages.** La causa fue un grupo acotado de paquetes
+que requiere tratamiento especial: paquetes sin payload, ELF dentro de paquetes APT `all`,
+conffiles ausentes o con coma final, scripts que llaman a `dpkg`, capacidades con `_` y nombres
+de archivo con comillas. El conversor ya tiene las traducciones correspondientes en el workspace;
+falta publicar esos arreglos y volver a correr la sincronización. Pages conserva la publicación
+anterior. El índice firmado actual tiene 3,042 nombres y 8.88 GiB de `.deb`; dos nombres los cubre
+el stack propio. El detalle histórico inferior describe las fases previas y debe leerse con esta
+actualización como estado actual.
 
 Registro de progreso de la sesión. Estado consolidado y verificado contra el repo real
 (`packages/*`, `.github/workflows/build.yml`, `scripts/mkrepo.sh`, `git log`,
