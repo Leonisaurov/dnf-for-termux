@@ -235,11 +235,11 @@
     },
     "algernon": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-f362d23f90-ecfed57fba621f7f1561-26145c102c87.rpm",
-      "rpm_filename": "pkg-f362d23f90-ecfed57fba621f7f1561-26145c102c87.rpm",
-      "rpm_sha256": "9527e9ece02c8eff3763e0160839a1b940bab4e8c8d56ac65fa5116fbdfb1b3f",
-      "source_sha256": "ecfed57fba621f7f15615b60d113d6b0e9bd3f3d15478400ec24d7ac85f0c52c",
-      "version": "1.18.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-f362d23f90-c20a7f8da122685ec0e2-26145c102c87.rpm",
+      "rpm_filename": "pkg-f362d23f90-c20a7f8da122685ec0e2-26145c102c87.rpm",
+      "rpm_sha256": "b73507448c3ad24c96a1221627098e89a83df37007bf51c6e7e76a781890f486",
+      "source_sha256": "c20a7f8da122685ec0e25a132b3657ccbf1cefeeb4905b61b6b59aac8cae5b42",
+      "version": "1.18.1"
     },
     "alpine": {
       "architecture": "aarch64",
@@ -947,11 +947,11 @@
     },
     "awscli": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-7f73346cfb-f0eb2b8337571ec8dcd8-26145c102c87.rpm",
-      "rpm_filename": "pkg-7f73346cfb-f0eb2b8337571ec8dcd8-26145c102c87.rpm",
-      "rpm_sha256": "d4bdb300c4ae506d3a1bf2a0f7424dec1c9679c3a27930c45567cc890903e2ba",
-      "source_sha256": "f0eb2b8337571ec8dcd8c4cdef7295bb374bd7733db235cc3dca99263caa6bf4",
-      "version": "2.43.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-7f73346cfb-97c7754ea013d28bf9a8-26145c102c87.rpm",
+      "rpm_filename": "pkg-7f73346cfb-97c7754ea013d28bf9a8-26145c102c87.rpm",
+      "rpm_sha256": "cb5d556fb84f79ae38142bb20df546100fe7621e07a8a885ff2a6491d0ceef65",
+      "source_sha256": "97c7754ea013d28bf9a85138c0453e07f65fcc127c0101e68e9bebb8ce71b363",
+      "version": "2.43.3"
     },
     "axel": {
       "architecture": "aarch64",
@@ -1035,11 +1035,11 @@
     },
     "bash-completion": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-b268850ef1-5c0d2d3324329214ae1f-26145c102c87.rpm",
-      "rpm_filename": "pkg-b268850ef1-5c0d2d3324329214ae1f-26145c102c87.rpm",
-      "rpm_sha256": "94150c2da4d7fd2f1eff695792ce19db4d57133adfa7efa28fb43917d8e30990",
-      "source_sha256": "5c0d2d3324329214ae1f35756b703b51c7e3f1111252279b02234539e3d142e3",
-      "version": "2.18.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-b268850ef1-0a04c4ae176c78925714-26145c102c87.rpm",
+      "rpm_filename": "pkg-b268850ef1-0a04c4ae176c78925714-26145c102c87.rpm",
+      "rpm_sha256": "98100ce660ad48f9a247bdd81762bee869171522f8883e78cbc402cce6b4f8c3",
+      "source_sha256": "0a04c4ae176c78925714cf47632507193e3c43137fdd3336298b0ba40f5b2024",
+      "version": "2.19.0"
     },
     "bastet": {
       "architecture": "aarch64",
@@ -1115,11 +1115,11 @@
     },
     "bear": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-bc98bb50e8-404481c87db92683af1b-26145c102c87.rpm",
-      "rpm_filename": "pkg-bc98bb50e8-404481c87db92683af1b-26145c102c87.rpm",
-      "rpm_sha256": "4fc90661aa1cf05b2f01eac6fa714a77154bad1ae8c04efbbc85a64e4e7cb9b8",
-      "source_sha256": "404481c87db92683af1b467e50aeebb745142f28ad01a35ef5dc71c2dec5e03b",
-      "version": "4.2.4"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-bc98bb50e8-92fca1d4057071dca534-26145c102c87.rpm",
+      "rpm_filename": "pkg-bc98bb50e8-92fca1d4057071dca534-26145c102c87.rpm",
+      "rpm_sha256": "c1cbc77522b3dbef5b986fc145e8bb6befc66df823f3984477d34b8290e4ffb4",
+      "source_sha256": "92fca1d4057071dca5345d8c80d91633208e73deee2c3f00b61e4828530f9f7c",
+      "version": "4.3.0"
     },
     "bed": {
       "architecture": "aarch64",
@@ -1155,11 +1155,11 @@
     },
     "binaryen": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-332d98ba02-3a2d5604fc45fc27b381-26145c102c87.rpm",
-      "rpm_filename": "pkg-332d98ba02-3a2d5604fc45fc27b381-26145c102c87.rpm",
-      "rpm_sha256": "b7eaf94bb686b98040dd59529aedbb9c607596f531e9606f08ccf6a1f75cae84",
-      "source_sha256": "3a2d5604fc45fc27b381ab8b344fdddacec7d94ce9b3f7da400fa10a3cfb9837",
-      "version": "133"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-332d98ba02-d0d0cbab481af0d7c62a-26145c102c87.rpm",
+      "rpm_filename": "pkg-332d98ba02-d0d0cbab481af0d7c62a-26145c102c87.rpm",
+      "rpm_sha256": "286c06a433edd658da97574ccc73c156c87d21513f6c1d6b7d8184cdebe295dd",
+      "source_sha256": "d0d0cbab481af0d7c62abab409a5e9b2e6bcfd1e43880fc45dba442995ffa44f",
+      "version": "134"
     },
     "binutils": {
       "architecture": "aarch64",
@@ -1187,11 +1187,11 @@
     },
     "biome2": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-17f1c48af7-6250da74d65ab1bd9cfe-26145c102c87.rpm",
-      "rpm_filename": "pkg-17f1c48af7-6250da74d65ab1bd9cfe-26145c102c87.rpm",
-      "rpm_sha256": "3561d5ed938673f1ce7b2f1b297e28b463a24edde9f14dd5d9deba6043620d73",
-      "source_sha256": "6250da74d65ab1bd9cfe91a57b10f590b1feda3a0e227d542862d62d006c2787",
-      "version": "2.6.9"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-17f1c48af7-d53f0de2527a4bd123a9-26145c102c87.rpm",
+      "rpm_filename": "pkg-17f1c48af7-d53f0de2527a4bd123a9-26145c102c87.rpm",
+      "rpm_sha256": "eee70083a9930580686d456b9c67e987f9af536dfec1781b172dbc938d6971be",
+      "source_sha256": "d53f0de2527a4bd123a9bafadc29ed36fef87ca3c025747280291f74b2539195",
+      "version": "2.6.10"
     },
     "bison": {
       "architecture": "aarch64",
@@ -1475,11 +1475,11 @@
     },
     "buf": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-3ef31aff63-cc22058d0d02c9e6e6d3-26145c102c87.rpm",
-      "rpm_filename": "pkg-3ef31aff63-cc22058d0d02c9e6e6d3-26145c102c87.rpm",
-      "rpm_sha256": "d1b73fb159609b34c2b839a81aeb7fb0a2d25e5808ef833dd0fd903bd853197f",
-      "source_sha256": "cc22058d0d02c9e6e6d3e3a8a87ba2dc335ba53f5e6fc7fb36c346c980160f29",
-      "version": "1.75.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-3ef31aff63-055dad37e12d3fb67951-26145c102c87.rpm",
+      "rpm_filename": "pkg-3ef31aff63-055dad37e12d3fb67951-26145c102c87.rpm",
+      "rpm_sha256": "8d7241750f83e52438f4548119a17f74dfbc471a2d4ab6da8a3935e049ec05e9",
+      "source_sha256": "055dad37e12d3fb679510a455af331a8e596f4727f3f3f75151665dd95cb1b64",
+      "version": "1.76.0"
     },
     "build-essential": {
       "architecture": "all",
@@ -2131,19 +2131,19 @@
     },
     "cloudflared": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-fc8932c701-46c81a58790aeca3bc43-26145c102c87.rpm",
-      "rpm_filename": "pkg-fc8932c701-46c81a58790aeca3bc43-26145c102c87.rpm",
-      "rpm_sha256": "d299138afbd43affe270514f7964fe4226e4f40e725693be73f0349149cf0ea3",
-      "source_sha256": "46c81a58790aeca3bc432a56222259e9d1549c6039843d62a28e08779b70e6d1",
-      "version": "2026.11.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-fc8932c701-6b234ee89fd0ebbe96f9-26145c102c87.rpm",
+      "rpm_filename": "pkg-fc8932c701-6b234ee89fd0ebbe96f9-26145c102c87.rpm",
+      "rpm_sha256": "70c679c155facee2f38e94692e07c341de5012c395fab574bcb1c8c239525f7a",
+      "source_sha256": "6b234ee89fd0ebbe96f96db5b773ba5ffb0442d02f04341d66af2bf545e616bf",
+      "version": "2026.12.0"
     },
     "clpeak": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-d29f38b8cf-79cdb6429ea2c4f73c0f-26145c102c87.rpm",
-      "rpm_filename": "pkg-d29f38b8cf-79cdb6429ea2c4f73c0f-26145c102c87.rpm",
-      "rpm_sha256": "a61cd247ad11c1287d4770ab2c7c73309f0e2bef811c57c794cdf52d93093e56",
-      "source_sha256": "79cdb6429ea2c4f73c0f1808b40bd6f8a8c1a0a6865d13f932147d4d0b921475",
-      "version": "3.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-d29f38b8cf-5a046b066ffa8aa4888c-26145c102c87.rpm",
+      "rpm_filename": "pkg-d29f38b8cf-5a046b066ffa8aa4888c-26145c102c87.rpm",
+      "rpm_sha256": "aa16cfd70aadd30636808cf356e4f7b6a95e7d836ba81f861b96b035e48abf38",
+      "source_sha256": "5a046b066ffa8aa4888ca08dc419d62b125acaf9bc454e1780e77f42eeb8e41a",
+      "version": "3.1.1"
     },
     "clucene": {
       "architecture": "aarch64",
@@ -2227,11 +2227,11 @@
     },
     "codex": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-57de4cf401-89c25dd653c5e52aa47b-26145c102c87.rpm",
-      "rpm_filename": "pkg-57de4cf401-89c25dd653c5e52aa47b-26145c102c87.rpm",
-      "rpm_sha256": "2a98e448e4a887f64cfa73b1e0609b3f7035568012882f4889aa0c44ac2baa58",
-      "source_sha256": "89c25dd653c5e52aa47bd4b3e2e3e13e6cde21f7b6d2f07a7e4f9f57ecc6ba5e",
-      "version": "0.173.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-57de4cf401-c1a61e430648befe6b0a-26145c102c87.rpm",
+      "rpm_filename": "pkg-57de4cf401-c1a61e430648befe6b0a-26145c102c87.rpm",
+      "rpm_sha256": "6f44f9d1302665a7b69077650f412635dcb1a9c797562988484f55d950c4f2c7",
+      "source_sha256": "c1a61e430648befe6b0ade4e83a5d2376dcdba81e657982239ee44087b353f6c",
+      "version": "0.174.0"
     },
     "codon": {
       "architecture": "aarch64",
@@ -2307,11 +2307,11 @@
     },
     "command-not-found": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-3040126cba-b91c299d4a73e43bb473-26145c102c87.rpm",
-      "rpm_filename": "pkg-3040126cba-b91c299d4a73e43bb473-26145c102c87.rpm",
-      "rpm_sha256": "0a73d76db96ef642a0df015422c232aececa1127093fddec045a2d1716b96e92",
-      "source_sha256": "b91c299d4a73e43bb4738584298193cafbf244a132439af2a4a7c07c67c6b74e",
-      "version": "3.5.0-22"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-3040126cba-2c7c4863c6979a874fc9-26145c102c87.rpm",
+      "rpm_filename": "pkg-3040126cba-2c7c4863c6979a874fc9-26145c102c87.rpm",
+      "rpm_sha256": "e24d1a17186dfdf2ee2bd86aef9968185b7c55b0c75224e505ddefee0184d7c2",
+      "source_sha256": "2c7c4863c6979a874fc90217ee6a57f48b35f72071502ac69c1224e9cd6cff34",
+      "version": "3.5.0-23"
     },
     "composer": {
       "architecture": "all",
@@ -2451,19 +2451,19 @@
     },
     "crawl": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-81a60f2038-35742f9208062da9c26e-26145c102c87.rpm",
-      "rpm_filename": "pkg-81a60f2038-35742f9208062da9c26e-26145c102c87.rpm",
-      "rpm_sha256": "c5239f2715f220e409196740ae46af4aff4226459ddfb90f9e24e6949b5e641c",
-      "source_sha256": "35742f9208062da9c26e587bdc92e39292fefbb5fb8d784a6f72a6c0e5f1bd91",
-      "version": "0.34.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-81a60f2038-3ef6d8e85c567e32121e-26145c102c87.rpm",
+      "rpm_filename": "pkg-81a60f2038-3ef6d8e85c567e32121e-26145c102c87.rpm",
+      "rpm_sha256": "12befdbc5d53378f576d4fdc517413bbe3653af9d07f42c9719b877660b724a7",
+      "source_sha256": "3ef6d8e85c567e32121e2e8daebdbbaf2bfa076e0d0db140c1a876bba4462fd2",
+      "version": "0.35.0"
     },
     "croc": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-a9f2a7587d-badf1327ff09d7c6b517-26145c102c87.rpm",
-      "rpm_filename": "pkg-a9f2a7587d-badf1327ff09d7c6b517-26145c102c87.rpm",
-      "rpm_sha256": "2eee7fb83612b81c2beefc2074073ff1742c49e6595b9785b936a4b76a4cd303",
-      "source_sha256": "badf1327ff09d7c6b5175db8a30cd46c17eafc7649e3da2b5426f5a4da171fb4",
-      "version": "1:11.6.8"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-a9f2a7587d-f87765d3fb0eada6c293-26145c102c87.rpm",
+      "rpm_filename": "pkg-a9f2a7587d-f87765d3fb0eada6c293-26145c102c87.rpm",
+      "rpm_sha256": "be70ecc87f0fa966371dbc9ed6a997e0802149d498929f8e44b17ecb1a3d6c47",
+      "source_sha256": "f87765d3fb0eada6c293b1890f0773dfe7015af77a68ac5e38047c18a04646e6",
+      "version": "1:11.6.9"
     },
     "cronie": {
       "architecture": "aarch64",
@@ -2555,11 +2555,11 @@
     },
     "ctranslate2": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-694ef8233d-773469a15134d7c0f6f0-26145c102c87.rpm",
-      "rpm_filename": "pkg-694ef8233d-773469a15134d7c0f6f0-26145c102c87.rpm",
-      "rpm_sha256": "a788397855d273cbf740b2684b046fd79abb5cc0a302f4da7a8e6aaab89d3e98",
-      "source_sha256": "773469a15134d7c0f6f02e370b0df678fc72473e687832dc5382c665b429af55",
-      "version": "4.9.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-694ef8233d-6505eb9dd9dffd5ed38d-26145c102c87.rpm",
+      "rpm_filename": "pkg-694ef8233d-6505eb9dd9dffd5ed38d-26145c102c87.rpm",
+      "rpm_sha256": "3a61a68d6a0aede19b7dea1dc3b629218b708ad922a9eca302e6841dc4926969",
+      "source_sha256": "6505eb9dd9dffd5ed38df65cdf08873346327e30ca6975d64b11666bd711f378",
+      "version": "4.9.2"
     },
     "ctre": {
       "architecture": "aarch64",
@@ -3123,11 +3123,11 @@
     },
     "doctl": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-0cd6ae3115-102cceda59884b1e45bf-26145c102c87.rpm",
-      "rpm_filename": "pkg-0cd6ae3115-102cceda59884b1e45bf-26145c102c87.rpm",
-      "rpm_sha256": "315a89bebadfc0b692a6c2d20bdaa1ee96e356a7be715a4974e3acaf915da549",
-      "source_sha256": "102cceda59884b1e45bf1f4d9bc5994f66a0dabd9d24f738509809208ed83a00",
-      "version": "2.13.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-0cd6ae3115-a8e110df25ecd8842889-26145c102c87.rpm",
+      "rpm_filename": "pkg-0cd6ae3115-a8e110df25ecd8842889-26145c102c87.rpm",
+      "rpm_sha256": "01fa4627e7ec0109acd9e6f97f4334a534eac23523c095e802c9572e46e114f1",
+      "source_sha256": "a8e110df25ecd88428892d30ebb03e892d3cbe9549acc810fa1cafaf7683646a",
+      "version": "2.14.0"
     },
     "doge": {
       "architecture": "aarch64",
@@ -3531,11 +3531,11 @@
     },
     "dua": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-af35bd9027-b94cd8038dd453a3f2c3-26145c102c87.rpm",
-      "rpm_filename": "pkg-af35bd9027-b94cd8038dd453a3f2c3-26145c102c87.rpm",
-      "rpm_sha256": "9418111aca27cdd59c093d51f1638e9430c5ec3d6810c30e2c8b9f4ad16af8a0",
-      "source_sha256": "b94cd8038dd453a3f2c340ac53cdbfe5d7ca41a2ff9d4a7a0d8a3bc71d4d48da",
-      "version": "3.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-af35bd9027-79e7cd5d41f7004635df-26145c102c87.rpm",
+      "rpm_filename": "pkg-af35bd9027-79e7cd5d41f7004635df-26145c102c87.rpm",
+      "rpm_sha256": "fd5f6bc2bfb7eac8a13bbb7321a04bfdd495c2cb954f0252590e3a260aa2f508",
+      "source_sha256": "79e7cd5d41f7004635df5abd97979dbbde945bc1437c5bd601afbe854110ad1b",
+      "version": "3.1.1"
     },
     "duc": {
       "architecture": "aarch64",
@@ -3579,11 +3579,11 @@
     },
     "dumbpipe": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-a8efe36dfd-4b729f30fd17a3f55fe6-26145c102c87.rpm",
-      "rpm_filename": "pkg-a8efe36dfd-4b729f30fd17a3f55fe6-26145c102c87.rpm",
-      "rpm_sha256": "1ab78991a87bf99db4e4d6881f19e4f6244300b3d1c80dc42b896d1d5f9320d4",
-      "source_sha256": "4b729f30fd17a3f55fe600444194c2e7a55743e9934d50c321a5181dd9099927",
-      "version": "0.40.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-a8efe36dfd-aaf2d5d74e9119640c6b-26145c102c87.rpm",
+      "rpm_filename": "pkg-a8efe36dfd-aaf2d5d74e9119640c6b-26145c102c87.rpm",
+      "rpm_sha256": "b2e2f5188664bb9a98afef784a18f817ccdd808f18d094446c8d0966fbdc5809",
+      "source_sha256": "aaf2d5d74e9119640c6b3875038f2a8ff0bb01e7efb1393e55e36756b28428cc",
+      "version": "0.40.3"
     },
     "dust": {
       "architecture": "aarch64",
@@ -3763,11 +3763,11 @@
     },
     "elinks": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-9f0d1780f1-377344cdf6f41ebffbb5-26145c102c87.rpm",
-      "rpm_filename": "pkg-9f0d1780f1-377344cdf6f41ebffbb5-26145c102c87.rpm",
-      "rpm_sha256": "c78ccefb087144986f0289e19bcc0d3b079679666f02208928b94e192f6997d2",
-      "source_sha256": "377344cdf6f41ebffbb56ab965e1b5eb449655ba304179ea4b38962e46161646",
-      "version": "0.20.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-9f0d1780f1-112d7fe5e3a59800540b-26145c102c87.rpm",
+      "rpm_filename": "pkg-9f0d1780f1-112d7fe5e3a59800540b-26145c102c87.rpm",
+      "rpm_sha256": "3a2a6707a7adb2e8c1af55b96182c421ce886241c250b6b7796052a12817a929",
+      "source_sha256": "112d7fe5e3a59800540b85d115ecd1a77c534d701e792b0d0d1928414ad13f66",
+      "version": "0.20.1"
     },
     "elixir": {
       "architecture": "all",
@@ -3979,11 +3979,11 @@
     },
     "exiftool": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-0747314e16-6abd9da4dd21d951753a-26145c102c87.rpm",
-      "rpm_filename": "pkg-0747314e16-6abd9da4dd21d951753a-26145c102c87.rpm",
-      "rpm_sha256": "3a24f17a8fd622a65ff767e43e5cd28e80ed0afec344162e2c56cef2e5ffbcd3",
-      "source_sha256": "6abd9da4dd21d951753aac20b968d6746d627c10dc9fca41cdbbe92ff87f8b9d",
-      "version": "13.64"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-0747314e16-ff5279df00cc716e690f-26145c102c87.rpm",
+      "rpm_filename": "pkg-0747314e16-ff5279df00cc716e690f-26145c102c87.rpm",
+      "rpm_sha256": "f8f26f1341d05961b4ae5fc8b0841e067d90b65a7c82954f6aed5fd9137a3e96",
+      "source_sha256": "ff5279df00cc716e690ffed63a23fccbc19dd8d0187a623ef00cf29b41071e28",
+      "version": "13.65"
     },
     "exiv2": {
       "architecture": "aarch64",
@@ -4227,11 +4227,11 @@
     },
     "ffmpeg": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-6862fa01d6-33c12e4e7f12166f8eef-26145c102c87.rpm",
-      "rpm_filename": "pkg-6862fa01d6-33c12e4e7f12166f8eef-26145c102c87.rpm",
-      "rpm_sha256": "9413e33a7f409d9c7b1c364fabc4e85139b0d42942cb423f0d35a2a0de48180d",
-      "source_sha256": "33c12e4e7f12166f8eef736acb4fe8ebb37119a4dde1cb3829db648631cd7d87",
-      "version": "9.1-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-6862fa01d6-e877309c40aff9b08a00-26145c102c87.rpm",
+      "rpm_filename": "pkg-6862fa01d6-e877309c40aff9b08a00-26145c102c87.rpm",
+      "rpm_sha256": "a352930aa044bd4be6701c30e170c421fcf97212207225dd61c02065653c6aa3",
+      "source_sha256": "e877309c40aff9b08a00186b8ea22183a8a70ec2bd25839f149099ae2ac6a64e",
+      "version": "9.1-2"
     },
     "ffmpegthumbnailer": {
       "architecture": "aarch64",
@@ -4355,19 +4355,19 @@
     },
     "flex": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-222f930b87-0d8ee95eb112bf34ef4e-26145c102c87.rpm",
-      "rpm_filename": "pkg-222f930b87-0d8ee95eb112bf34ef4e-26145c102c87.rpm",
-      "rpm_sha256": "30ce1fdb3d8caa311078aacba35a649035016343de2c466aab49ecc759b7a264",
-      "source_sha256": "0d8ee95eb112bf34ef4e0b52c4efd9ea176c84890dc7afa3426b9bae7406fa1a",
-      "version": "2.7.15"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-222f930b87-6a5c2287df6a8873c19b-26145c102c87.rpm",
+      "rpm_filename": "pkg-222f930b87-6a5c2287df6a8873c19b-26145c102c87.rpm",
+      "rpm_sha256": "45ced8ecfbfea70108d26f00c33a9ef9fddff73c8a5c9ef74fa60d40d983e58e",
+      "source_sha256": "6a5c2287df6a8873c19bad586240893c9899487fba58a5e0708524a1efec900c",
+      "version": "2.7.16"
     },
     "flex-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-cdf8f49817-67f854f4914f5ad9a09e-26145c102c87.rpm",
-      "rpm_filename": "pkg-cdf8f49817-67f854f4914f5ad9a09e-26145c102c87.rpm",
-      "rpm_sha256": "e601ddc730180870d9c542ecf44d223d25d86e6c5317ae5aeb8a2f9f7e739859",
-      "source_sha256": "67f854f4914f5ad9a09eb4829e85274878b77874edea0eaa3c6ed086fd3999b0",
-      "version": "2.7.15"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-cdf8f49817-e9f2dfcc95239eaa2048-26145c102c87.rpm",
+      "rpm_filename": "pkg-cdf8f49817-e9f2dfcc95239eaa2048-26145c102c87.rpm",
+      "rpm_sha256": "0cfe9d818e6bcb756ef864a14f08525d01e582ebefc7a8e5db28626719e3ccff",
+      "source_sha256": "e9f2dfcc95239eaa204849f8e18e64de47aaf2d4b980814f313fb62613949d7c",
+      "version": "2.7.16"
     },
     "flint": {
       "architecture": "aarch64",
@@ -4387,11 +4387,11 @@
     },
     "flyctl": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-e1e8bb0d89-d4e62aab335ab48f5597-26145c102c87.rpm",
-      "rpm_filename": "pkg-e1e8bb0d89-d4e62aab335ab48f5597-26145c102c87.rpm",
-      "rpm_sha256": "252d974a15bca618027067dbb521e15017aaa9a42f33f3ee64be7f689ee1e1d0",
-      "source_sha256": "d4e62aab335ab48f5597e3937391c4e751cd0b9eb5b46caae1bdd58ddc48bb22",
-      "version": "0.5.25"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-e1e8bb0d89-e3043900445593e071fe-26145c102c87.rpm",
+      "rpm_filename": "pkg-e1e8bb0d89-e3043900445593e071fe-26145c102c87.rpm",
+      "rpm_sha256": "87a6a7232144d54ee73752ef96639d6cdf194fa6621423726ca26a81a8e87b60",
+      "source_sha256": "e3043900445593e071fef7778028bcbf188c813eae189b6e1170a361a36618d8",
+      "version": "0.5.27"
     },
     "fm": {
       "architecture": "aarch64",
@@ -4819,11 +4819,11 @@
     },
     "gecode": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-f141e4e326-d1819f959d2528e28acb-26145c102c87.rpm",
-      "rpm_filename": "pkg-f141e4e326-d1819f959d2528e28acb-26145c102c87.rpm",
-      "rpm_sha256": "d33e6ea775cc1d79f9ed557782ed2b92cf84e5ff8aa728ee2537a05a962e7edb",
-      "source_sha256": "d1819f959d2528e28acb1f3ca8901eb9249fb2ae67454d85f77d7f272105a1f5",
-      "version": "6.6.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-f141e4e326-ec04ca1b54349ba3adf0-26145c102c87.rpm",
+      "rpm_filename": "pkg-f141e4e326-ec04ca1b54349ba3adf0-26145c102c87.rpm",
+      "rpm_sha256": "ecb58a805da700122a10e49cf25c40ef4d0c9b636d617fbaf90ff64a2036a83d",
+      "source_sha256": "ec04ca1b54349ba3adf07f196c6fe8501499e819066e5fb5b30d8cef7f99740a",
+      "version": "6.6.2"
     },
     "gegl": {
       "architecture": "aarch64",
@@ -4939,11 +4939,11 @@
     },
     "gh": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-fb2b7fce09-a2297bbec1ead900e956-26145c102c87.rpm",
-      "rpm_filename": "pkg-fb2b7fce09-a2297bbec1ead900e956-26145c102c87.rpm",
-      "rpm_sha256": "10ce0a1e5e681c623b4895c14171f77989d8028f17b5d1c456cc40c40fbe9ead",
-      "source_sha256": "a2297bbec1ead900e956fd286c37b0784382a5a7413e402be78e89d4b1fedaf3",
-      "version": "2.106.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-fb2b7fce09-e28d73d0e9077e25e657-26145c102c87.rpm",
+      "rpm_filename": "pkg-fb2b7fce09-e28d73d0e9077e25e657-26145c102c87.rpm",
+      "rpm_sha256": "f2ea459eb9c3e3d8bc2391b4c9a9962e3a9093ecb808f5baa5720b086e7e3396",
+      "source_sha256": "e28d73d0e9077e25e657854d9dd348cef50dd233528d1d490b003a58addb6781",
+      "version": "2.106.1"
     },
     "ghc": {
       "architecture": "aarch64",
@@ -5291,19 +5291,19 @@
     },
     "gmic": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-7b8686a70f-7837244cfe7934097fc0-26145c102c87.rpm",
-      "rpm_filename": "pkg-7b8686a70f-7837244cfe7934097fc0-26145c102c87.rpm",
-      "rpm_sha256": "0d2c82af0a5ac106c5982f8aa66f7ecb839b26c6dee1b40d77ddf7153ba7b450",
-      "source_sha256": "7837244cfe7934097fc087812b56b32b796765445c66e7c3456d7710fc098fac",
-      "version": "4.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-7b8686a70f-068f6e8e41ceb374202b-26145c102c87.rpm",
+      "rpm_filename": "pkg-7b8686a70f-068f6e8e41ceb374202b-26145c102c87.rpm",
+      "rpm_sha256": "bc8ea5d304f433724fb49241edc8f8974a0672b91698034ae487934fe07f94bd",
+      "source_sha256": "068f6e8e41ceb374202b952428c5f6985cd83fcd00a38057be23625088cb6d12",
+      "version": "4.1.1"
     },
     "gmic-gm": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-aaf396ed87-06620db819a18a37000e-26145c102c87.rpm",
-      "rpm_filename": "pkg-aaf396ed87-06620db819a18a37000e-26145c102c87.rpm",
-      "rpm_sha256": "b5fc35b3fb0e20286dfd9ae3a86d19aca1602a0b96108e48bfb3731f02bcd4a4",
-      "source_sha256": "06620db819a18a37000ea56dd1ece67bc27707fd398989e661520ead6870d944",
-      "version": "4.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-aaf396ed87-ff7df6296ed8aa7d1599-26145c102c87.rpm",
+      "rpm_filename": "pkg-aaf396ed87-ff7df6296ed8aa7d1599-26145c102c87.rpm",
+      "rpm_sha256": "132a57316c8bd32c2ee1c6b4b3d4fac1d7528bf8e1b9ed1145e99e503c3c3f3a",
+      "source_sha256": "ff7df6296ed8aa7d1599609be75e55aff729d9d6b4aa9704b3a836587bf498ac",
+      "version": "4.1.1"
     },
     "gn": {
       "architecture": "aarch64",
@@ -5443,11 +5443,11 @@
     },
     "go-musicfox": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-c3db667907-7ae4e0e2a8c1bbfdaf50-26145c102c87.rpm",
-      "rpm_filename": "pkg-c3db667907-7ae4e0e2a8c1bbfdaf50-26145c102c87.rpm",
-      "rpm_sha256": "05e8cbeee4d65eae8aec585a7005af84494d5faecd7839ccb0aefc7f1a34031f",
-      "source_sha256": "7ae4e0e2a8c1bbfdaf50f6394cc7bf960187b40d0d4aab5dc2b0e75ff5b2864f",
-      "version": "5.2.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-c3db667907-51f1a4f718ce5bb9bd11-26145c102c87.rpm",
+      "rpm_filename": "pkg-c3db667907-51f1a4f718ce5bb9bd11-26145c102c87.rpm",
+      "rpm_sha256": "b3fb98f19c2a496d9b74bdbfcb50243dbf50cb37fb210793989b389eab117daf",
+      "source_sha256": "51f1a4f718ce5bb9bd1155d9c2107b33c35f0ac1cf79b6c39887f6148f3d8ff8",
+      "version": "5.3.0"
     },
     "go-task": {
       "architecture": "aarch64",
@@ -5611,11 +5611,11 @@
     },
     "goreleaser": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-531f0df21d-faf9ee9a942f21bff882-26145c102c87.rpm",
-      "rpm_filename": "pkg-531f0df21d-faf9ee9a942f21bff882-26145c102c87.rpm",
-      "rpm_sha256": "5bf3e267572b335c887c0d2a9341577bbde6b4dc5589cad4a8a9dc910f892792",
-      "source_sha256": "faf9ee9a942f21bff8822c1e9ebab51427a40078e2678586bec6c79b564734f3",
-      "version": "2.20.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-531f0df21d-c5baa9fe6d87045569b1-26145c102c87.rpm",
+      "rpm_filename": "pkg-531f0df21d-c5baa9fe6d87045569b1-26145c102c87.rpm",
+      "rpm_sha256": "51772f9923c724a9b0a7e7c3ca6f156b0de0fe114b6688942f9096d42de31128",
+      "source_sha256": "c5baa9fe6d87045569b15fd9bd4581e878555a352d140397bcab628139df665b",
+      "version": "2.20.4"
     },
     "goresym": {
       "architecture": "aarch64",
@@ -5659,11 +5659,11 @@
     },
     "gotify": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-e65e489e20-8c46d5bb4b61b03f8491-26145c102c87.rpm",
-      "rpm_filename": "pkg-e65e489e20-8c46d5bb4b61b03f8491-26145c102c87.rpm",
-      "rpm_sha256": "3859e93154e699bf202c5c922fdd65a087daaa8680149557b32a8123b6853cf8",
-      "source_sha256": "8c46d5bb4b61b03f849161cb0e89ead089653042ef50bc47ce3c5c10ec9f656a",
-      "version": "3.1.1-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-e65e489e20-d2ffe4ce1e6a604e710e-26145c102c87.rpm",
+      "rpm_filename": "pkg-e65e489e20-d2ffe4ce1e6a604e710e-26145c102c87.rpm",
+      "rpm_sha256": "c7d44574f7fc68d1f18138b737f272b6c4fd3d422a61642455e528c1d0823005",
+      "source_sha256": "d2ffe4ce1e6a604e710e10d0df4ffc6f0d37057eb474316dfdf65e5063e2e89e",
+      "version": "3.2.0"
     },
     "gotop": {
       "architecture": "aarch64",
@@ -6131,11 +6131,11 @@
     },
     "hcloud": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-61ec4ba5d8-900d44f534b68452ea8d-26145c102c87.rpm",
-      "rpm_filename": "pkg-61ec4ba5d8-900d44f534b68452ea8d-26145c102c87.rpm",
-      "rpm_sha256": "9a2cc89f2fcbaf3e7da9e954fff176d1305807c3421208377f57cfac82e72e06",
-      "source_sha256": "900d44f534b68452ea8d4ae6f46e43f94a53df40c4e62725e281c3d2d6a4344f",
-      "version": "1.72.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-61ec4ba5d8-e92ffd184d42b783c1c6-26145c102c87.rpm",
+      "rpm_filename": "pkg-61ec4ba5d8-e92ffd184d42b783c1c6-26145c102c87.rpm",
+      "rpm_sha256": "616ef8f1c5cd94e458f56260a129df75d3d9e2d78f0199c3f90ba8443ef330ec",
+      "source_sha256": "e92ffd184d42b783c1c6ba3d4588063fb91aa66f5e06671b7d9ab1ac2c035334",
+      "version": "1.72.1"
     },
     "helix": {
       "architecture": "aarch64",
@@ -6283,11 +6283,11 @@
     },
     "hledger-ui": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-df898c5a30-2b11724d9b7e989d979d-26145c102c87.rpm",
-      "rpm_filename": "pkg-df898c5a30-2b11724d9b7e989d979d-26145c102c87.rpm",
-      "rpm_sha256": "f75d2a9da9ebf6c35e58f42fc93dbd58abc27be3e4012822515e9dc940b513d5",
-      "source_sha256": "2b11724d9b7e989d979d9acb16034165eaa3c7ab2c162d4a042fbee6c4df170d",
-      "version": "1.52.4"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-df898c5a30-963e831927591dfc04df-26145c102c87.rpm",
+      "rpm_filename": "pkg-df898c5a30-963e831927591dfc04df-26145c102c87.rpm",
+      "rpm_sha256": "a6d37337ed5df1150bbf6fe6ef9087046e4646ed0742a516862c1d594f69ade7",
+      "source_sha256": "963e831927591dfc04df484970b29b4c995f5645a0bb2b7e41081a0c6bc10648",
+      "version": "2.0"
     },
     "hnterm": {
       "architecture": "aarch64",
@@ -6411,11 +6411,11 @@
     },
     "hugo": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-0478721f11-6a1394eed6fbec97d5b7-26145c102c87.rpm",
-      "rpm_filename": "pkg-0478721f11-6a1394eed6fbec97d5b7-26145c102c87.rpm",
-      "rpm_sha256": "eaed08c58b3e79ea46fd3ee1fa285101312dc2abcf1befc6a4a8a1d66fbbf4c3",
-      "source_sha256": "6a1394eed6fbec97d5b7f3f94167a5d33dad571885ec9a26ccd9a2f1ad14df8c",
-      "version": "0.171.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-0478721f11-07016be597a1d35fa2f0-26145c102c87.rpm",
+      "rpm_filename": "pkg-0478721f11-07016be597a1d35fa2f0-26145c102c87.rpm",
+      "rpm_sha256": "dc9890dabcaa0e5331403a806d830f2a51a55c4424b7df4711b2e45a227e7eeb",
+      "source_sha256": "07016be597a1d35fa2f0979636c39b07996db1da0fd512b2d0101535c6cf7536",
+      "version": "0.171.1"
     },
     "hummin": {
       "architecture": "aarch64",
@@ -6499,11 +6499,11 @@
     },
     "hwdata": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-5eafbddd10-73201bf05ed6f46327af-26145c102c87.rpm",
-      "rpm_filename": "pkg-5eafbddd10-73201bf05ed6f46327af-26145c102c87.rpm",
-      "rpm_sha256": "bf6dc726998380b978c7b3cd19f8cc632a8a59601d25fa3754ab67da8685928a",
-      "source_sha256": "73201bf05ed6f46327afcfd98bc952494cf2a1fba4c6009df0b5281e3843c7a3",
-      "version": "0.413-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-5eafbddd10-3155de0a2cbadebbd7a0-26145c102c87.rpm",
+      "rpm_filename": "pkg-5eafbddd10-3155de0a2cbadebbd7a0-26145c102c87.rpm",
+      "rpm_sha256": "3e6fbfe21e40d42769003cb20a69bdb3117b000d7e4d0b7aa59b9acba6bde37a",
+      "source_sha256": "3155de0a2cbadebbd7a0c71ccb083b71f423e08547b668868095968073b09bf0",
+      "version": "0.414"
     },
     "hydroxide": {
       "architecture": "aarch64",
@@ -6731,11 +6731,11 @@
     },
     "inshellisense": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-3f5d249fb1-971219420ea8564af341-26145c102c87.rpm",
-      "rpm_filename": "pkg-3f5d249fb1-971219420ea8564af341-26145c102c87.rpm",
-      "rpm_sha256": "cca98dd4a9711ee9a40e7bfec1811193df10bb243d93696db591655b94e3a059",
-      "source_sha256": "971219420ea8564af341901d3f3745baa48dd19986d6765893a5ad9c8faac406",
-      "version": "0.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-3f5d249fb1-f36181cc3c01492258b4-26145c102c87.rpm",
+      "rpm_filename": "pkg-3f5d249fb1-f36181cc3c01492258b4-26145c102c87.rpm",
+      "rpm_sha256": "b8d26d4c0e8e1a8786fadb8d9e1be520b9f4f68bb18ab569e439752cc30dfcba",
+      "source_sha256": "f36181cc3c01492258b4ab327007e0abfb494520dfe8c46abe583dfcc31f4bc7",
+      "version": "0.1.1"
     },
     "intltool": {
       "architecture": "all",
@@ -6995,11 +6995,11 @@
     },
     "jfrog-cli": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-d4ce513c75-889f76e5fa3894ff4544-26145c102c87.rpm",
-      "rpm_filename": "pkg-d4ce513c75-889f76e5fa3894ff4544-26145c102c87.rpm",
-      "rpm_sha256": "8a131c68099c5704972cafa3069283a3c3eb9a6cb452c91385aece78b49f61fe",
-      "source_sha256": "889f76e5fa3894ff4544e2436233bdafe853d68265d91d114ea7b9594bc87404",
-      "version": "2.135.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-d4ce513c75-21cdcc1d796546537516-26145c102c87.rpm",
+      "rpm_filename": "pkg-d4ce513c75-21cdcc1d796546537516-26145c102c87.rpm",
+      "rpm_sha256": "5ff0d485c28aebee512f6a50be71a9262677d323bfa1c25a71297d3d01cf31d2",
+      "source_sha256": "21cdcc1d79654653751637f07a04d2951c8421cf789ef9842772b10a46df1341",
+      "version": "2.136.0"
     },
     "jftui": {
       "architecture": "aarch64",
@@ -7163,11 +7163,11 @@
     },
     "jujutsu": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-001/pkg-1d7ba7089b-d58c5d46e93542111684-26145c102c87.rpm",
-      "rpm_filename": "pkg-1d7ba7089b-d58c5d46e93542111684-26145c102c87.rpm",
-      "rpm_sha256": "bfbb44e126adbe2481139aaf3069d911843b3a9fc639d76d5a3ec04c9bcf2944",
-      "source_sha256": "d58c5d46e93542111684387ed051554cfd3f978bffc5850e2859853311a82906",
-      "version": "0.47.1-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-1d7ba7089b-1c31c9ef15d88fb1c3a8-26145c102c87.rpm",
+      "rpm_filename": "pkg-1d7ba7089b-1c31c9ef15d88fb1c3a8-26145c102c87.rpm",
+      "rpm_sha256": "800bce906a9cce152f8262774e37d35717ee641c93929cbc456797a5a3b28cec",
+      "source_sha256": "1c31c9ef15d88fb1c3a80fd7de27cac7ce4798952959d84bf479f7adefe979e4",
+      "version": "0.48.0"
     },
     "jump": {
       "architecture": "aarch64",
@@ -7459,11 +7459,11 @@
     },
     "lego": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-42ee150e0f-33cae3b62ddb10fe26fa-26145c102c87.rpm",
-      "rpm_filename": "pkg-42ee150e0f-33cae3b62ddb10fe26fa-26145c102c87.rpm",
-      "rpm_sha256": "ca58c21c6cd8279483f61bfa4cd67ba5c9aca0fea4de06d770ef66af441e23bd",
-      "source_sha256": "33cae3b62ddb10fe26fa198974ca0be45f0639b65115e97e7040cc88af22a6d1",
-      "version": "5.8.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-42ee150e0f-e7a054afd341542fdaf2-26145c102c87.rpm",
+      "rpm_filename": "pkg-42ee150e0f-e7a054afd341542fdaf2-26145c102c87.rpm",
+      "rpm_sha256": "9661e849b550c6d6c07df05a566c8018c5e858b0cc07dcd28d3ba36a772cbdf2",
+      "source_sha256": "e7a054afd341542fdaf2d40f188f4a445746166459d6b0dde59905ecae5e7398",
+      "version": "5.9.0"
     },
     "lensfun": {
       "architecture": "aarch64",
@@ -8779,19 +8779,19 @@
     },
     "libdwarf": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-40a58c397e-ed61b7c11e7bfe9b3fc3-26145c102c87.rpm",
-      "rpm_filename": "pkg-40a58c397e-ed61b7c11e7bfe9b3fc3-26145c102c87.rpm",
-      "rpm_sha256": "5eafc36be728be8e7e9f9fbbeea27553c5c7065145fd79d498e6702fbca8015c",
-      "source_sha256": "ed61b7c11e7bfe9b3fc38578dc8898d0757db96a65e73fb915d69eb545956a46",
-      "version": "2.3.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-40a58c397e-04f769fdc3de6913e243-26145c102c87.rpm",
+      "rpm_filename": "pkg-40a58c397e-04f769fdc3de6913e243-26145c102c87.rpm",
+      "rpm_sha256": "004a865dd4faf7214d0f0d7019c39ac38b16bd964efb4c3d6632a06db7aeae83",
+      "source_sha256": "04f769fdc3de6913e2433a963d4ad99c017cfd2e5c64ffd36c322bf38d6b089b",
+      "version": "2.3.4"
     },
     "libdwarf-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-e97664b203-7d97b3ea7ed900c9cfbd-26145c102c87.rpm",
-      "rpm_filename": "pkg-e97664b203-7d97b3ea7ed900c9cfbd-26145c102c87.rpm",
-      "rpm_sha256": "623a3e38d538442811fc96524a0d3e7ac8d2b78d63ea7e2a82fdede140196f3b",
-      "source_sha256": "7d97b3ea7ed900c9cfbd93ee612f0f098ae51780f326dccf56fce26b88028107",
-      "version": "2.3.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-e97664b203-04b84d80cf5e9f079b78-26145c102c87.rpm",
+      "rpm_filename": "pkg-e97664b203-04b84d80cf5e9f079b78-26145c102c87.rpm",
+      "rpm_sha256": "162f0d51846476b9f697be6d00e88450304601af21c2034d1097fea1b4323fd4",
+      "source_sha256": "04b84d80cf5e9f079b7870e45be4b0846b7551e11d31f074786a5be08a140668",
+      "version": "2.3.4"
     },
     "libe-book": {
       "architecture": "aarch64",
@@ -9083,19 +9083,19 @@
     },
     "libffi": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-87fc97d391-24e32ef321a2c8969cec-26145c102c87.rpm",
-      "rpm_filename": "pkg-87fc97d391-24e32ef321a2c8969cec-26145c102c87.rpm",
-      "rpm_sha256": "3481be6b063eb78d78631a4c91c56c1e3a6282c65eab8388c2f5ac58801f8a5a",
-      "source_sha256": "24e32ef321a2c8969cece066422d94928b1062f8fb4ed44b2e3d55bd85903863",
-      "version": "3.8.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-87fc97d391-b02d4d1ce52c70c621f2-26145c102c87.rpm",
+      "rpm_filename": "pkg-87fc97d391-b02d4d1ce52c70c621f2-26145c102c87.rpm",
+      "rpm_sha256": "64cbf8f9d4bf11b26e303cfc6afde7f39ea5d4db05942ea39902fe7befd72899",
+      "source_sha256": "b02d4d1ce52c70c621f2c550d4b79b465b5ab4b89a0f29719657ccef946de73b",
+      "version": "3.8.3"
     },
     "libffi-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-bdc104efc4-c2af1a80745079eeb562-26145c102c87.rpm",
-      "rpm_filename": "pkg-bdc104efc4-c2af1a80745079eeb562-26145c102c87.rpm",
-      "rpm_sha256": "d6d9715dc43e0df33adc3585d487c1ce80749cd1c1b1e6955be0a4d842fccc9d",
-      "source_sha256": "c2af1a80745079eeb5626efdff232018b1a81b3a88d4b80e0c229f99a8376d12",
-      "version": "3.8.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-bdc104efc4-d36479c72934c158777f-26145c102c87.rpm",
+      "rpm_filename": "pkg-bdc104efc4-d36479c72934c158777f-26145c102c87.rpm",
+      "rpm_sha256": "51a5a237836f2db9d30ed1836ea8d03cdbf0735ef417ded3eb4979903a738dce",
+      "source_sha256": "d36479c72934c158777f0ea3a2e2ed3d3b1d24eb2e7110439db89eb249308992",
+      "version": "3.8.3"
     },
     "libfixposix": {
       "architecture": "aarch64",
@@ -10115,19 +10115,19 @@
     },
     "liblmdb": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-7177e0d346-008d525dd049bce21758-26145c102c87.rpm",
-      "rpm_filename": "pkg-7177e0d346-008d525dd049bce21758-26145c102c87.rpm",
-      "rpm_sha256": "ee5370d32895c6f0bab533f6c89cbddb3d8e12bba62b09ef59009c3c4ed4ab8f",
-      "source_sha256": "008d525dd049bce21758236991be37e81b3f6fe7471545d7657ce3dc46da7699",
-      "version": "1.0.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-7177e0d346-a42104be5aaa2dfb01af-26145c102c87.rpm",
+      "rpm_filename": "pkg-7177e0d346-a42104be5aaa2dfb01af-26145c102c87.rpm",
+      "rpm_sha256": "2517db711fb6c000af64263d9fb2c4f4e2b95435b26eadfc5278d12a4fa0bb4c",
+      "source_sha256": "a42104be5aaa2dfb01affec69a0735a678565f8962bf80df018c53a42d970767",
+      "version": "1.0.4"
     },
     "liblmdb-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-7a264641f7-3cf8b770caeba5339af6-26145c102c87.rpm",
-      "rpm_filename": "pkg-7a264641f7-3cf8b770caeba5339af6-26145c102c87.rpm",
-      "rpm_sha256": "846c4390551828c5fd0e7773da93561827001182d412708f5642bf52394364ac",
-      "source_sha256": "3cf8b770caeba5339af61124dc7c6657be1f40892f7c9cf81ddd4b6f1db49070",
-      "version": "1.0.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-7a264641f7-10f597da20ac7a4371d9-26145c102c87.rpm",
+      "rpm_filename": "pkg-7a264641f7-10f597da20ac7a4371d9-26145c102c87.rpm",
+      "rpm_sha256": "40d011e2b7368dd291f38c1c3376de84d4b05701b32ca1cd817f50f242268901",
+      "source_sha256": "10f597da20ac7a4371d9474a7a3fd29083527c9b27f47c2fedd4a1260d3cfa01",
+      "version": "1.0.4"
     },
     "liblo": {
       "architecture": "aarch64",
@@ -10219,19 +10219,19 @@
     },
     "liblzma": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-c6dffbdce5-44e95e6e60dddb3705e6-26145c102c87.rpm",
-      "rpm_filename": "pkg-c6dffbdce5-44e95e6e60dddb3705e6-26145c102c87.rpm",
-      "rpm_sha256": "e43bb11241baace91fe9134ba5a53795878091b41771f7084bc5cf810f4026c1",
-      "source_sha256": "44e95e6e60dddb3705e60a344a4f009a1085a210797342b721eaff41b44033c0",
-      "version": "5.8.4"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-c6dffbdce5-941f2d822b81dd649ff9-26145c102c87.rpm",
+      "rpm_filename": "pkg-c6dffbdce5-941f2d822b81dd649ff9-26145c102c87.rpm",
+      "rpm_sha256": "46e801cca0a077cd1bd06521503143531c7d9352c3de8cbcafc319a888d65cdc",
+      "source_sha256": "941f2d822b81dd649ff921d14c024f7823ae55d9ddb085292634a9eb430b0de7",
+      "version": "5.8.5"
     },
     "liblzma-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-3e2cbb6a8c-2fa4b3810e085fbb0303-26145c102c87.rpm",
-      "rpm_filename": "pkg-3e2cbb6a8c-2fa4b3810e085fbb0303-26145c102c87.rpm",
-      "rpm_sha256": "b990520e74b3f1402ddf48ce1cfc83d3f686aba9fa5061034332cee75364c3bb",
-      "source_sha256": "2fa4b3810e085fbb03038bee19bbbb9aea53097e5fd3d1197e24612c6d6e2d4a",
-      "version": "5.8.4"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-3e2cbb6a8c-cf155ee91c5d88ed59f8-26145c102c87.rpm",
+      "rpm_filename": "pkg-3e2cbb6a8c-cf155ee91c5d88ed59f8-26145c102c87.rpm",
+      "rpm_sha256": "895090b4767b3c82ce568623fda4362d48f67e0453a1c50dd5812047eec360b9",
+      "source_sha256": "cf155ee91c5d88ed59f87e57bbc81e887487ab3a5b734d7061f15422c332765f",
+      "version": "5.8.5"
     },
     "liblzo": {
       "architecture": "aarch64",
@@ -10995,11 +10995,11 @@
     },
     "libnss": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-cf11da3bd2-a026f7541a77361585d5-26145c102c87.rpm",
-      "rpm_filename": "pkg-cf11da3bd2-a026f7541a77361585d5-26145c102c87.rpm",
-      "rpm_sha256": "3e39de70c5392f876a8e99720393576ed1df5c8f358ed5b6cae5ff5304d80a2d",
-      "source_sha256": "a026f7541a77361585d5c013f098f5ebeb9e5bec764c23e7ea314e4c896ce5f7",
-      "version": "3.134"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-cf11da3bd2-48a512e4bebfe11917ad-26145c102c87.rpm",
+      "rpm_filename": "pkg-cf11da3bd2-48a512e4bebfe11917ad-26145c102c87.rpm",
+      "rpm_sha256": "1cf87aec87183669bce2f5b47cf86ca0491faa91a5314d046f484b0892d8a88c",
+      "source_sha256": "48a512e4bebfe11917ad99e2648bae552fa1ce8f74745033d9e09732de63222c",
+      "version": "3.135"
     },
     "libntl": {
       "architecture": "aarch64",
@@ -11283,19 +11283,19 @@
     },
     "libpagemaker": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-450ad70831-c38be359dc2597fce389-26145c102c87.rpm",
-      "rpm_filename": "pkg-450ad70831-c38be359dc2597fce389-26145c102c87.rpm",
-      "rpm_sha256": "695c6feee70fb32fc45eb269473340381c20a2ade028183bb454d4f97d03cb81",
-      "source_sha256": "c38be359dc2597fce389182094eaea9e1e98e7924f129de785deb34c8cc5a77d",
-      "version": "0.0.4-4"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-450ad70831-f179da9657605b66f3d0-26145c102c87.rpm",
+      "rpm_filename": "pkg-450ad70831-f179da9657605b66f3d0-26145c102c87.rpm",
+      "rpm_sha256": "cd3fc06f0dd82f1ffa38e3764e5eb0cb1c6678464c575bf02955757b65818f65",
+      "source_sha256": "f179da9657605b66f3d010baa6c3362585b61457e51d69bccbcec7ce5f895501",
+      "version": "0.0.5"
     },
     "libpagemaker-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-7c6c455904-b319cd5b467f41c14123-26145c102c87.rpm",
-      "rpm_filename": "pkg-7c6c455904-b319cd5b467f41c14123-26145c102c87.rpm",
-      "rpm_sha256": "a5c881a1abe9e58b17401c2edee514343657c7079e7cb3d9566c1645ffd197e1",
-      "source_sha256": "b319cd5b467f41c14123716b155a63bbc7e6bc0eaca857fd1f684af28be14411",
-      "version": "0.0.4-4"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-7c6c455904-5ce6dc26dd1f34c194d3-26145c102c87.rpm",
+      "rpm_filename": "pkg-7c6c455904-5ce6dc26dd1f34c194d3-26145c102c87.rpm",
+      "rpm_sha256": "f8d067b3dc42b53813d8f24fbfcbd3bce3cd3e626857aaa952a4cb13edbb0732",
+      "source_sha256": "5ce6dc26dd1f34c194d3ef0d2ef4a8b07825e2e051ac3ef64385f51d7f2ae360",
+      "version": "0.0.5"
     },
     "libpagmo": {
       "architecture": "aarch64",
@@ -11755,19 +11755,19 @@
     },
     "librevenge": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-1a62da5001-b5b62d8c6692b2beec49-26145c102c87.rpm",
-      "rpm_filename": "pkg-1a62da5001-b5b62d8c6692b2beec49-26145c102c87.rpm",
-      "rpm_sha256": "a48837a9011ee5c0ac504ac3f63547f8c93b9ac788f9ec2d21281029e07fd0a3",
-      "source_sha256": "b5b62d8c6692b2beec49028e9db7b5da5e7025fa80e22f888452a9ce4b9054d6",
-      "version": "0.0.6"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-1a62da5001-34aac389b0a0d5c8ce70-26145c102c87.rpm",
+      "rpm_filename": "pkg-1a62da5001-34aac389b0a0d5c8ce70-26145c102c87.rpm",
+      "rpm_sha256": "8a39bffa8c57574e1a429ef4ff0c0d173a285da6d083c9f85b4b55a0aa335a3c",
+      "source_sha256": "34aac389b0a0d5c8ce70c3f6c8807d746896a703bb994d66a2c4045622772169",
+      "version": "0.0.7"
     },
     "librevenge-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-f2be5282c0-2113b93060fbea2b0720-26145c102c87.rpm",
-      "rpm_filename": "pkg-f2be5282c0-2113b93060fbea2b0720-26145c102c87.rpm",
-      "rpm_sha256": "360d813f39d739fc1217649e49225ba2107d648392be17898d6adb60b70cd52a",
-      "source_sha256": "2113b93060fbea2b0720fb27dfd1f175ad24742fad049b710fb4c29e8ffb2949",
-      "version": "0.0.6"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-f2be5282c0-bab5db8e29843da86bf5-26145c102c87.rpm",
+      "rpm_filename": "pkg-f2be5282c0-bab5db8e29843da86bf5-26145c102c87.rpm",
+      "rpm_sha256": "8ed58c7d3e8e38ce8f41b8493f9f07d2f362ed276467651e20a7ab1b424526a3",
+      "source_sha256": "bab5db8e29843da86bf5baa21eec009b3a4efd53ca9b6722cf3e197a85ad2002",
+      "version": "0.0.7"
     },
     "librime": {
       "architecture": "aarch64",
@@ -11811,19 +11811,19 @@
     },
     "librocksdb": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-e6e4ef8be3-d7b3d1e5bf0ea3e51351-26145c102c87.rpm",
-      "rpm_filename": "pkg-e6e4ef8be3-d7b3d1e5bf0ea3e51351-26145c102c87.rpm",
-      "rpm_sha256": "4685d66a381cfaa6ef13cde32a89ca3864fb8dbd7870ab2db8fe12b5594f136d",
-      "source_sha256": "d7b3d1e5bf0ea3e5135153013f0878e7effa3d2a2f9eb1d75f86ddedcb2f6653",
-      "version": "8.11.3-3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-e6e4ef8be3-9208a96d6f45a52011e9-26145c102c87.rpm",
+      "rpm_filename": "pkg-e6e4ef8be3-9208a96d6f45a52011e9-26145c102c87.rpm",
+      "rpm_sha256": "ab3664afde69e832d8ac657b3796b7a9c2db61de4bbb7c59fee1a328bfd4cb96",
+      "source_sha256": "9208a96d6f45a52011e9e32bbe4159321459c471a3556ca5990baa82c0f508c7",
+      "version": "11.14.0"
     },
     "librocksdb-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-12e7f1046e-90686d38bf16cae873e8-26145c102c87.rpm",
-      "rpm_filename": "pkg-12e7f1046e-90686d38bf16cae873e8-26145c102c87.rpm",
-      "rpm_sha256": "4648b268418b7066096c5a8bdc7a244f469a935002eff80202b6188480156c00",
-      "source_sha256": "90686d38bf16cae873e81071ee6e92b378dd996fab4b5f9d81936d18f11ed59c",
-      "version": "8.11.3-3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-12e7f1046e-6707c3346168a423cbf8-26145c102c87.rpm",
+      "rpm_filename": "pkg-12e7f1046e-6707c3346168a423cbf8-26145c102c87.rpm",
+      "rpm_sha256": "b949369c799a916691cc9a7184807afd8ae274edbe2c8a154c4274c65e9aeabb",
+      "source_sha256": "6707c3346168a423cbf8e5a87f0b8cc5f42066aa03eff86e67803dc85eb9b456",
+      "version": "11.14.0"
     },
     "librsvg": {
       "architecture": "aarch64",
@@ -12299,11 +12299,11 @@
     },
     "libsrtp": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-f85d208df5-46307ffe1e03ae578b2f-26145c102c87.rpm",
-      "rpm_filename": "pkg-f85d208df5-46307ffe1e03ae578b2f-26145c102c87.rpm",
-      "rpm_sha256": "2d21e9d1243873a2b5ba964cb749cd04410eefb2c36468a3249ccbd0c564945e",
-      "source_sha256": "46307ffe1e03ae578b2fa7ba8a7118d0200d828ebd528dcd836fef77ad0f47a0",
-      "version": "2.8.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-f85d208df5-55c78329e9fe1fe4f775-26145c102c87.rpm",
+      "rpm_filename": "pkg-f85d208df5-55c78329e9fe1fe4f775-26145c102c87.rpm",
+      "rpm_sha256": "e03dd5b18cb2e8f554b2e012451b59d10a2827abe59ff081689a3dc70017e4e0",
+      "source_sha256": "55c78329e9fe1fe4f775d1d429a12b33cfef2b4f5d720635e6fd6e4616420a6a",
+      "version": "2.8.3"
     },
     "libssh": {
       "architecture": "aarch64",
@@ -13803,11 +13803,11 @@
     },
     "libzxing-cpp": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-30c7703da2-f936d3a183e9c8ee9de8-26145c102c87.rpm",
-      "rpm_filename": "pkg-30c7703da2-f936d3a183e9c8ee9de8-26145c102c87.rpm",
-      "rpm_sha256": "55e230d2f504b317e38f01321994a70f00ad0f7a7b5760fbe17f4327ef6c4458",
-      "source_sha256": "f936d3a183e9c8ee9de8de0c40b6054c805764cbd911a1d04f9f4ca9fe806f49",
-      "version": "3.2.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-30c7703da2-be568ff4fded2f417988-26145c102c87.rpm",
+      "rpm_filename": "pkg-30c7703da2-be568ff4fded2f417988-26145c102c87.rpm",
+      "rpm_sha256": "799e6c0750238277eab5d2c34d5e769df3a20d1eb341d3f06f0ce7d1aadd4fd8",
+      "source_sha256": "be568ff4fded2f417988e9ced94b0c0b4690763f66e8519b907e486416e8125c",
+      "version": "3.2.1"
     },
     "lighttpd": {
       "architecture": "aarch64",
@@ -13899,27 +13899,27 @@
     },
     "llama-cpp": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-a1999fc9cd-e5125f5e699e33df9212-26145c102c87.rpm",
-      "rpm_filename": "pkg-a1999fc9cd-e5125f5e699e33df9212-26145c102c87.rpm",
-      "rpm_sha256": "e557b3d5af15be4b8596479205227967e8a4901c5c41d5790d309e168cf3499a",
-      "source_sha256": "e5125f5e699e33df9212a4c8288b2e2ff3b14045b2c3cf06fa1ee0624a74eb70",
-      "version": "1.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-a1999fc9cd-9ebc35290587a1bd7bb7-26145c102c87.rpm",
+      "rpm_filename": "pkg-a1999fc9cd-9ebc35290587a1bd7bb7-26145c102c87.rpm",
+      "rpm_sha256": "4e88d6e834149d53aa9f73f784c15aeed46b37d06e0bbef7b763aa49b72d441d",
+      "source_sha256": "9ebc35290587a1bd7bb7595143a3b4ea944c91e867a5ac5f4070a67743f38cdd",
+      "version": "1.1.1"
     },
     "llama-cpp-backend-opencl": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-88a3a82e62-713a2beb59078ada5ad0-26145c102c87.rpm",
-      "rpm_filename": "pkg-88a3a82e62-713a2beb59078ada5ad0-26145c102c87.rpm",
-      "rpm_sha256": "4e26c2772b0be862e0d39346f509a38c97136cc15c6719d72e85e1d49a5172a1",
-      "source_sha256": "713a2beb59078ada5ad0337577d10825a355b42f407001045e61978d5f3d97f4",
-      "version": "1.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-88a3a82e62-be7acaa25f183f51cffb-26145c102c87.rpm",
+      "rpm_filename": "pkg-88a3a82e62-be7acaa25f183f51cffb-26145c102c87.rpm",
+      "rpm_sha256": "950f27c8aae99de7a7bd93d8b6528dc37f7308dbc01b50cfa2bb074a03602a5a",
+      "source_sha256": "be7acaa25f183f51cffbefc8a9e3bf17dbed0c797f0bc5b2013a8dcf6a77647d",
+      "version": "1.1.1"
     },
     "llama-cpp-backend-vulkan": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-8a4d61b97d-58af42e5acc4ef74baf9-26145c102c87.rpm",
-      "rpm_filename": "pkg-8a4d61b97d-58af42e5acc4ef74baf9-26145c102c87.rpm",
-      "rpm_sha256": "63107a20709b98247fd217fab5c1c9c9e2d327e47f7fdb6239756aacfaf7a411",
-      "source_sha256": "58af42e5acc4ef74baf946cbe343dce447ee4e181946d10d043b68d961fc963b",
-      "version": "1.1.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-8a4d61b97d-57d850327e8c79b22eff-26145c102c87.rpm",
+      "rpm_filename": "pkg-8a4d61b97d-57d850327e8c79b22eff-26145c102c87.rpm",
+      "rpm_sha256": "a7e861af789eb7f62134bf628c193005085f6a30c440270c4f251099a0a7f879",
+      "source_sha256": "57d850327e8c79b22eff468e0a2d2f242e055d33bf5d0470e967d5c71f088cb7",
+      "version": "1.1.1"
     },
     "llbuild": {
       "architecture": "aarch64",
@@ -14035,11 +14035,11 @@
     },
     "loksh": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-e2307946d4-3f567fc89d5ec3f06433-26145c102c87.rpm",
-      "rpm_filename": "pkg-e2307946d4-3f567fc89d5ec3f06433-26145c102c87.rpm",
-      "rpm_sha256": "d4581ca3b5d1d1e77aa9c2f07a9a17ef63e89e4bf904f55e9b7214d62a70a076",
-      "source_sha256": "3f567fc89d5ec3f06433825a1a63a983bd3566edbf9bbdcae05bfe6b924e9e9b",
-      "version": "7.9"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-e2307946d4-50ad29fe4bf4420cd1e3-26145c102c87.rpm",
+      "rpm_filename": "pkg-e2307946d4-50ad29fe4bf4420cd1e3-26145c102c87.rpm",
+      "rpm_sha256": "353ab2472b6af2cf913fa54f30132d2bbed6a49589340057fabb969fef5406b0",
+      "source_sha256": "50ad29fe4bf4420cd1e328f6e20951e3dddee98a6bef163d7ca747cb347ab35e",
+      "version": "8.0"
     },
     "lowdown": {
       "architecture": "aarch64",
@@ -14299,11 +14299,11 @@
     },
     "luau": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-810b07aa44-1c655b7bbfe438533aaf-26145c102c87.rpm",
-      "rpm_filename": "pkg-810b07aa44-1c655b7bbfe438533aaf-26145c102c87.rpm",
-      "rpm_sha256": "bfc2a603bc7228e4da902a96896898aae653357f0fb22c9f9a346f103469f558",
-      "source_sha256": "1c655b7bbfe438533aaf105ef9c7a3d581d768ed72e07bc3108fd680dc8eeb49",
-      "version": "0.748"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-810b07aa44-c01096722fd7d5e89d44-26145c102c87.rpm",
+      "rpm_filename": "pkg-810b07aa44-c01096722fd7d5e89d44-26145c102c87.rpm",
+      "rpm_sha256": "d49f910bd4467e75947081e88a1a41d6458e5c73aa7293a328a91118ada8872c",
+      "source_sha256": "c01096722fd7d5e89d4406a201ea3a27ce440f175d67d7791837eb857e403c5c",
+      "version": "0.749"
     },
     "lunasvg": {
       "architecture": "aarch64",
@@ -14347,11 +14347,11 @@
     },
     "lux-cli": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-002/pkg-a24c1b2254-55eb20284a47d4bbad7f-26145c102c87.rpm",
-      "rpm_filename": "pkg-a24c1b2254-55eb20284a47d4bbad7f-26145c102c87.rpm",
-      "rpm_sha256": "3941f25e636f0972055123f4ff5c9a99ea7a15e26b8d9ab46cf3b9f63f8bf7d7",
-      "source_sha256": "55eb20284a47d4bbad7f0926fd6143d496dbd9d490fa7385151e60d3c5f7804d",
-      "version": "0.55.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-a24c1b2254-88235dee05ac8f42d918-26145c102c87.rpm",
+      "rpm_filename": "pkg-a24c1b2254-88235dee05ac8f42d918-26145c102c87.rpm",
+      "rpm_sha256": "b2179966c7c523e9d785f7211989f48099bf7e91f7592ef831604905108de89e",
+      "source_sha256": "88235dee05ac8f42d918ddc96e50f943b1e4257f2833ef8fa898b68aa9c0f132",
+      "version": "0.55.4"
     },
     "lv2": {
       "architecture": "aarch64",
@@ -14691,11 +14691,11 @@
     },
     "matterircd": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-02f5e1f37f-4cfd76b35ef64364eb6e-26145c102c87.rpm",
-      "rpm_filename": "pkg-02f5e1f37f-4cfd76b35ef64364eb6e-26145c102c87.rpm",
-      "rpm_sha256": "fa5a8e74aabc08e18e58a55f71cec6f08e4d901c1012f6bfe42792599d0c8094",
-      "source_sha256": "4cfd76b35ef64364eb6e706f4b1a985ee51b33dfbf29b8cf785284c55aab5108",
-      "version": "0.35.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-02f5e1f37f-978600a859afe285e3ce-26145c102c87.rpm",
+      "rpm_filename": "pkg-02f5e1f37f-978600a859afe285e3ce-26145c102c87.rpm",
+      "rpm_sha256": "643c366ab2d94a122f93f7e7997f852624cb85ef866435396093705fc5de5188",
+      "source_sha256": "978600a859afe285e3ce780c95225ac2ad7b4e389fa8a782ce2ce31739ebd950",
+      "version": "0.36.0"
     },
     "matugen": {
       "architecture": "aarch64",
@@ -15123,11 +15123,11 @@
     },
     "miller": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-d2641888ed-69e02d55f9e567711332-26145c102c87.rpm",
-      "rpm_filename": "pkg-d2641888ed-69e02d55f9e567711332-26145c102c87.rpm",
-      "rpm_sha256": "8d1ebcab7ea05bf227424ac82a1c0408115c1e6469ae79c6bb56003f73f02d59",
-      "source_sha256": "69e02d55f9e5677113321e8677098b2358e519f5c8d52c6090b101d7750259fa",
-      "version": "6.23.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-d2641888ed-1ae7eaf4ee675a598470-26145c102c87.rpm",
+      "rpm_filename": "pkg-d2641888ed-1ae7eaf4ee675a598470-26145c102c87.rpm",
+      "rpm_sha256": "43ffaee3fcb2629d1acdff039d5730ab4a2b8c4c335a94a58c00a5b4bc4c020b",
+      "source_sha256": "1ae7eaf4ee675a598470e37f3bb8cbd954a38e6746739fe43eb4a8645cde8db7",
+      "version": "6.24.0"
     },
     "mimetic": {
       "architecture": "aarch64",
@@ -15195,11 +15195,11 @@
     },
     "minisign": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-6b93b933b8-1738a01b5987151e0686-26145c102c87.rpm",
-      "rpm_filename": "pkg-6b93b933b8-1738a01b5987151e0686-26145c102c87.rpm",
-      "rpm_sha256": "43f4822e08e7edf13b246713ab55de43eeb360dd6adcb6d050c92de5367079d0",
-      "source_sha256": "1738a01b5987151e06868305c8a6407d9b111da2ead1b03b7892ca3902401f06",
-      "version": "0.12-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-6b93b933b8-87f1e64b4ae58f3dde59-26145c102c87.rpm",
+      "rpm_filename": "pkg-6b93b933b8-87f1e64b4ae58f3dde59-26145c102c87.rpm",
+      "rpm_sha256": "e6c9117f56df3416217bfc4469e97c24d703c5680bcf9acdc124245e277e62ae",
+      "source_sha256": "87f1e64b4ae58f3dde590e8da1ef476a0ca69e67b55036951536bb5cc9cfcde4",
+      "version": "2.0.0"
     },
     "ministream": {
       "architecture": "aarch64",
@@ -15251,11 +15251,11 @@
     },
     "mise": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-310bccc8f9-fef22b902898c6a1f9ea-26145c102c87.rpm",
-      "rpm_filename": "pkg-310bccc8f9-fef22b902898c6a1f9ea-26145c102c87.rpm",
-      "rpm_sha256": "5818a5f0087d5c0ea28ac96258fda24be237b4ea629a57f8e362f1fe15b5be8c",
-      "source_sha256": "fef22b902898c6a1f9eac06d8008603d4597122d48713b8e0dfba431935ef3a5",
-      "version": "2026.12.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-310bccc8f9-ad5dc2549b57b6869dbf-26145c102c87.rpm",
+      "rpm_filename": "pkg-310bccc8f9-ad5dc2549b57b6869dbf-26145c102c87.rpm",
+      "rpm_sha256": "d8d001a597412adb7e6e1b19a6affb5dc0b1f017fd3d26112fb77d648ee25e0c",
+      "source_sha256": "ad5dc2549b57b6869dbf7c237da1a00aeab8f93122996ca464ad4f87670b72bd",
+      "version": "2026.12.3"
     },
     "mkbootimg": {
       "architecture": "aarch64",
@@ -15323,11 +15323,11 @@
     },
     "monero": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-4469412a38-96cbac58d23f8d66ebb1-26145c102c87.rpm",
-      "rpm_filename": "pkg-4469412a38-96cbac58d23f8d66ebb1-26145c102c87.rpm",
-      "rpm_sha256": "59ba4b880d67370c015b56e97b559c08de456e292693858b54e18262a6e92fd6",
-      "source_sha256": "96cbac58d23f8d66ebb188e9a3b4940db026e75b287d4206fc71ba5aaa59377e",
-      "version": "0.18.5.4-2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-4469412a38-bfbcd8d53542a839baeb-26145c102c87.rpm",
+      "rpm_filename": "pkg-4469412a38-bfbcd8d53542a839baeb-26145c102c87.rpm",
+      "rpm_sha256": "2c3367b89e8c9bade1f2e99e7c80834b636cbb2fe0deebfda3309dc4268c5ee4",
+      "source_sha256": "bfbcd8d53542a839baebf33c4129d0932a0ce19e893254cc9e18ec6b948111c8",
+      "version": "0.18.5.5"
     },
     "monetdb": {
       "architecture": "aarch64",
@@ -15523,11 +15523,11 @@
     },
     "mpd": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-0978ebdba5-74afe80ef70fdd403791-26145c102c87.rpm",
-      "rpm_filename": "pkg-0978ebdba5-74afe80ef70fdd403791-26145c102c87.rpm",
-      "rpm_sha256": "b2c7a109163702b719497b64fc65758509563d417af012281d1cb075bbf3d59c",
-      "source_sha256": "74afe80ef70fdd40379188f46073bf137c224ba86fc9d1d74b532848351a062b",
-      "version": "0.25"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-0978ebdba5-1b588ca203128aa4737e-26145c102c87.rpm",
+      "rpm_filename": "pkg-0978ebdba5-1b588ca203128aa4737e-26145c102c87.rpm",
+      "rpm_sha256": "396dd0dbabc828f8b4087cbfa7dd442d874aeac72242c840decdb361888b82da",
+      "source_sha256": "1b588ca203128aa4737e05c741b0b336df9c90ad6e410595cf7d2c75bc3a66ef",
+      "version": "0.25.1"
     },
     "mpdscribble": {
       "architecture": "aarch64",
@@ -15571,19 +15571,19 @@
     },
     "mruby": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-a3b3c8e588-30aab7dc4e6ba45bb318-26145c102c87.rpm",
-      "rpm_filename": "pkg-a3b3c8e588-30aab7dc4e6ba45bb318-26145c102c87.rpm",
-      "rpm_sha256": "fec2088edb8f8e084f830c2df7ff9d334e70cb34f7b3bbbb1a30405346c879c4",
-      "source_sha256": "30aab7dc4e6ba45bb318bbd30b11ea7964d592480c8f84e59e513ecdfdcb89c5",
-      "version": "4.0.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-a3b3c8e588-e6024a9afa146cf6da75-26145c102c87.rpm",
+      "rpm_filename": "pkg-a3b3c8e588-e6024a9afa146cf6da75-26145c102c87.rpm",
+      "rpm_sha256": "a341e6a20815e37d1ec4161a085aa2369afcaf584835a2d2e277929bda1a2de8",
+      "source_sha256": "e6024a9afa146cf6da75a21b8bf925a034f41f86a53888918da0d92419a63b71",
+      "version": "4.1.0"
     },
     "mruby-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-fbf098f35a-3a3db615f98c3da8f9e2-26145c102c87.rpm",
-      "rpm_filename": "pkg-fbf098f35a-3a3db615f98c3da8f9e2-26145c102c87.rpm",
-      "rpm_sha256": "fb86720abacfed9c5bbdfabc16164657131eaace9baab59d86a79a8828db83d9",
-      "source_sha256": "3a3db615f98c3da8f9e26dc8687c93c45b2e40c8754012363d74db6a5f559caf",
-      "version": "4.0.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-fbf098f35a-da53a14c926d21d9b91d-26145c102c87.rpm",
+      "rpm_filename": "pkg-fbf098f35a-da53a14c926d21d9b91d-26145c102c87.rpm",
+      "rpm_sha256": "0f7c652f2a9b7f6f9cd0e2faeb2dfe6eaa7b2ff763e76293eb674d38354bea15",
+      "source_sha256": "da53a14c926d21d9b91d6bad0ebc46047b818e992db77b198b8634ac11a70125",
+      "version": "4.1.0"
     },
     "ms-gsl": {
       "architecture": "all",
@@ -15707,11 +15707,11 @@
     },
     "mycli": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-51e4405c40-b3506e2bc0d30df60d7f-26145c102c87.rpm",
-      "rpm_filename": "pkg-51e4405c40-b3506e2bc0d30df60d7f-26145c102c87.rpm",
-      "rpm_sha256": "b57779fccac467ccceb114b6efa71656063a89c6a6eb79cfb7e5099ec554eda6",
-      "source_sha256": "b3506e2bc0d30df60d7fdcf5eeffa25ecb43934035b74dcd0cde854c94289d9f",
-      "version": "2.32.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-51e4405c40-6c02dd3446de5362020a-26145c102c87.rpm",
+      "rpm_filename": "pkg-51e4405c40-6c02dd3446de5362020a-26145c102c87.rpm",
+      "rpm_sha256": "121e435d8c6a7d8ad596e4f2ee8a36905ba8799b6921403977c7aa85c1b01287",
+      "source_sha256": "6c02dd3446de5362020afe98af617b67b4c000f3ce9ddf923e13af2377f1864e",
+      "version": "2.33.0"
     },
     "myman": {
       "architecture": "aarch64",
@@ -15763,11 +15763,11 @@
     },
     "nala": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-54e4a5e4ba-7b59e5beba4bb06d7f97-26145c102c87.rpm",
-      "rpm_filename": "pkg-54e4a5e4ba-7b59e5beba4bb06d7f97-26145c102c87.rpm",
-      "rpm_sha256": "560ad0b7dde20f2a93e2e1882f03d3c783bbefd6b8ec1c2e67f6aabd3f669e46",
-      "source_sha256": "7b59e5beba4bb06d7f97887a90107d67910c14825700b14cc49750ac28bc9b57",
-      "version": "0.18.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-54e4a5e4ba-c26853bb2a6030249af7-26145c102c87.rpm",
+      "rpm_filename": "pkg-54e4a5e4ba-c26853bb2a6030249af7-26145c102c87.rpm",
+      "rpm_sha256": "8f3ce17f60abe1c31d83e5534753ff2efd5a8cb5c2a540363b26260d12adf795",
+      "source_sha256": "c26853bb2a6030249af759bf2251c25f9671520720a59c910711e803d66e16c4",
+      "version": "0.18.4"
     },
     "nali": {
       "architecture": "aarch64",
@@ -16019,11 +16019,11 @@
     },
     "neovim-nightly": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-105453753e-d4eb09c2ebd676ee8afe-26145c102c87.rpm",
-      "rpm_filename": "pkg-105453753e-d4eb09c2ebd676ee8afe-26145c102c87.rpm",
-      "rpm_sha256": "55fb0da2398159e592bc5c103c9b5e50665a9fee3b098ab97d8b529faacf9ee7",
-      "source_sha256": "d4eb09c2ebd676ee8afead2fe70accf7c00a04b616fc7d3b45d70756af70c37c",
-      "version": "0.13.0~dev-2241+g4542fae5a4-0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-105453753e-f9f3bb6fd938132917d2-26145c102c87.rpm",
+      "rpm_filename": "pkg-105453753e-f9f3bb6fd938132917d2-26145c102c87.rpm",
+      "rpm_sha256": "001200d63daa00d8cabed27e4f9eb1baf815d91e1f38813ba8040bec05f8f2c1",
+      "source_sha256": "f9f3bb6fd938132917d257d77252e395fe0b295874c287e7aae317ef7f48ba98",
+      "version": "0.13.0~dev-2253+g9ac77ca701-0"
     },
     "nerdfix": {
       "architecture": "aarch64",
@@ -16267,35 +16267,35 @@
     },
     "nodejs-lts": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-c63f9197bd-80edcc73db025db0baa0-26145c102c87.rpm",
-      "rpm_filename": "pkg-c63f9197bd-80edcc73db025db0baa0-26145c102c87.rpm",
-      "rpm_sha256": "b83ec7c3f75863544098f72ac35f3bdd17346cc2da9a30adac67d5e4738fa208",
-      "source_sha256": "80edcc73db025db0baa09be27e3d65a16e6f2a72ab925f1873a1b808ab857c28",
-      "version": "24.22.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-c63f9197bd-28e23c835d723a70b75c-26145c102c87.rpm",
+      "rpm_filename": "pkg-c63f9197bd-28e23c835d723a70b75c-26145c102c87.rpm",
+      "rpm_sha256": "cb73ecaaee94c147aa8a4635a6b9cfbaa77a53c77a723f6fb44759b58f690eeb",
+      "source_sha256": "28e23c835d723a70b75cfd3d530b4e4231c0e53c6d2ffa6426f77d0d9cb19b64",
+      "version": "24.23.0"
     },
     "notcurses": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-619e52d673-29c631acb4abede69840-26145c102c87.rpm",
-      "rpm_filename": "pkg-619e52d673-29c631acb4abede69840-26145c102c87.rpm",
-      "rpm_sha256": "1c61c7c48c96e9d4f51a585b2885f060a06b82866b6d685624ef91b4761cfbc2",
-      "source_sha256": "29c631acb4abede69840e6d30c37cf16cf96433b275330d189f2a6da8c86e158",
-      "version": "3.0.17-3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-619e52d673-66117555fb782bc5c411-26145c102c87.rpm",
+      "rpm_filename": "pkg-619e52d673-66117555fb782bc5c411-26145c102c87.rpm",
+      "rpm_sha256": "edecdcc954ca2a4d0f276c6fd598764767a9a458236fbf8fbb78231551275356",
+      "source_sha256": "66117555fb782bc5c411f2bdc4b2f6efc468c1652eb4e35671efd932787301e2",
+      "version": "3.0.18"
     },
     "notcurses-data": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-75a604af5b-1dacd00dd48f7c91a511-26145c102c87.rpm",
-      "rpm_filename": "pkg-75a604af5b-1dacd00dd48f7c91a511-26145c102c87.rpm",
-      "rpm_sha256": "3eade08d59daf326a4330a12f70183b19cd252fc4fe00807d54d8afbeda68708",
-      "source_sha256": "1dacd00dd48f7c91a51111a361b79d3736d21afb7a07c16bf0bf2fe73eaca5a4",
-      "version": "3.0.17-3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-75a604af5b-d7342718d2964a8e1e76-26145c102c87.rpm",
+      "rpm_filename": "pkg-75a604af5b-d7342718d2964a8e1e76-26145c102c87.rpm",
+      "rpm_sha256": "10bfff0cf68994bfeeca114c534fba049a0ec0a1a71a72b7554dbd2e67a9248f",
+      "source_sha256": "d7342718d2964a8e1e7658aeb92cf4998cfdb19316efdf547e80aaa5cc5a4c4e",
+      "version": "3.0.18"
     },
     "notcurses-tools": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-2011494d91-a626a3c1e05aa6a29460-26145c102c87.rpm",
-      "rpm_filename": "pkg-2011494d91-a626a3c1e05aa6a29460-26145c102c87.rpm",
-      "rpm_sha256": "b85342aefae8776ebb9e34a30477866beb756974f66fd9ec60d7d29ca83294cf",
-      "source_sha256": "a626a3c1e05aa6a294605c87141aade986f90b3b8686aeb971db5607053b07df",
-      "version": "3.0.17-3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-2011494d91-540021f509a27411a603-26145c102c87.rpm",
+      "rpm_filename": "pkg-2011494d91-540021f509a27411a603-26145c102c87.rpm",
+      "rpm_sha256": "c3ba85fec359609d5aa3ce403f39d065bce9d7fa37d266beffd7a4fa625ac6a1",
+      "source_sha256": "540021f509a27411a6039e41bb9eb00a929097a7c5db9b073fc42f11c00d69eb",
+      "version": "3.0.18"
     },
     "notmuch": {
       "architecture": "aarch64",
@@ -16347,11 +16347,11 @@
     },
     "nss-utils": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-4c09a3b6d6-d20af33978af882f3bd0-26145c102c87.rpm",
-      "rpm_filename": "pkg-4c09a3b6d6-d20af33978af882f3bd0-26145c102c87.rpm",
-      "rpm_sha256": "0dd672bc1147fe2c052a44e397631b98f45a3d584ffb0837216e3656130f210a",
-      "source_sha256": "d20af33978af882f3bd0bb03d4747d471eea323370493ab282c4e4efe96cf561",
-      "version": "3.134"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-4c09a3b6d6-dc9c05310337299aa91d-26145c102c87.rpm",
+      "rpm_filename": "pkg-4c09a3b6d6-dc9c05310337299aa91d-26145c102c87.rpm",
+      "rpm_sha256": "93187c23c5d96f89b69a4fd786ec493ad93186a7d5ed00fa3fa1d0fffcceb393",
+      "source_sha256": "dc9c05310337299aa91dabf369dafb23990d651aa55034ace79f7925f5b604e6",
+      "version": "3.135"
     },
     "nudoku": {
       "architecture": "aarch64",
@@ -16531,19 +16531,19 @@
     },
     "ollama": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-76e3c7bfe6-d179027036c766529bab-26145c102c87.rpm",
-      "rpm_filename": "pkg-76e3c7bfe6-d179027036c766529bab-26145c102c87.rpm",
-      "rpm_sha256": "06838d6528b4891c963cf421716d87b6f5da188abe6148c007b320b4e6d1804f",
-      "source_sha256": "d179027036c766529bab5eba08e83411e07ee3df13f284e9f53e2239cea9ab11",
-      "version": "0.40.19"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-76e3c7bfe6-6380747460a5212c7d3f-26145c102c87.rpm",
+      "rpm_filename": "pkg-76e3c7bfe6-6380747460a5212c7d3f-26145c102c87.rpm",
+      "rpm_sha256": "46c753a86d279b1a4773096f9fff69cc7be793f64de4f52b535881eb21c5ab57",
+      "source_sha256": "6380747460a5212c7d3f90c35f7e9a7dfa9597f36228ca85758355f531f457d9",
+      "version": "0.40.21"
     },
     "ollama-backend-vulkan": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-76386785a1-83a703dd8fb0a6bf8310-26145c102c87.rpm",
-      "rpm_filename": "pkg-76386785a1-83a703dd8fb0a6bf8310-26145c102c87.rpm",
-      "rpm_sha256": "ef58df4b8142521977c923a0f6945f31c56d41c2b21ffcbfa52da2d79ab29da7",
-      "source_sha256": "83a703dd8fb0a6bf8310ea205495988bb294dafe0a199e1016c185d0157abf02",
-      "version": "0.40.19"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-76386785a1-5047a332395ab33f2c66-26145c102c87.rpm",
+      "rpm_filename": "pkg-76386785a1-5047a332395ab33f2c66-26145c102c87.rpm",
+      "rpm_sha256": "5ead5345571184b25910afe3f79dc0a4864e28a3951ab4a5d9261af90008348e",
+      "source_sha256": "5047a332395ab33f2c6632e70f7a9385ebfcc0a58409449954bcea2be2a1713b",
+      "version": "0.40.21"
     },
     "oma": {
       "architecture": "aarch64",
@@ -17155,11 +17155,11 @@
     },
     "pango": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-82b5c0ca13-3089e2de505f3aed90b6-26145c102c87.rpm",
-      "rpm_filename": "pkg-82b5c0ca13-3089e2de505f3aed90b6-26145c102c87.rpm",
-      "rpm_sha256": "c76d0c8d02eaf1cb618af188926ad8df060cbbec0b2e32771ee1f7803274e7b2",
-      "source_sha256": "3089e2de505f3aed90b60235af7723bdc6e90bd0dd954bcd8083848a5d9c19e9",
-      "version": "1.58.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-82b5c0ca13-4659761783bda632cea9-26145c102c87.rpm",
+      "rpm_filename": "pkg-82b5c0ca13-4659761783bda632cea9-26145c102c87.rpm",
+      "rpm_sha256": "273b63dc7332e8c365135190dcb459646d2663cdb499a48eedc556e3753f8a68",
+      "source_sha256": "4659761783bda632cea9097ce60eb963d4caf19e6299e8d78b9563b630c39130",
+      "version": "1.59.0"
     },
     "paperkey": {
       "architecture": "aarch64",
@@ -17683,19 +17683,19 @@
     },
     "pikiwidb": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-924a65e73f-543c49069c6792b5b0e8-26145c102c87.rpm",
-      "rpm_filename": "pkg-924a65e73f-543c49069c6792b5b0e8-26145c102c87.rpm",
-      "rpm_sha256": "bf295275b6bad89943a0a17d6d28fb923985594a44b1e0424df02e6ca6714e13",
-      "source_sha256": "543c49069c6792b5b0e85cffafabd34cf36c32fe9431bde8c147e7eb78540b0e",
-      "version": "3.5.7"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-924a65e73f-48525df213a752c4fea2-26145c102c87.rpm",
+      "rpm_filename": "pkg-924a65e73f-48525df213a752c4fea2-26145c102c87.rpm",
+      "rpm_sha256": "925325e50254b269649eb84b7cedc9c2279cb5db932af7a646ef9255429ad765",
+      "source_sha256": "48525df213a752c4fea22517fb4d25dec4efd927aca443fed4e76b4af194d8ba",
+      "version": "3.5.7-1"
     },
     "pikiwidb-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-f2e25086a4-bc631e085a2722fbd95c-26145c102c87.rpm",
-      "rpm_filename": "pkg-f2e25086a4-bc631e085a2722fbd95c-26145c102c87.rpm",
-      "rpm_sha256": "f0bb8a1ec57e19e440ac8566fec3c6ec9ebe8ad730122af779517799145fc94d",
-      "source_sha256": "bc631e085a2722fbd95c72f4ac3848b11e2fed1b443e724715dd435d83303250",
-      "version": "3.5.7"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-f2e25086a4-9528ecfd3969dd2593d6-26145c102c87.rpm",
+      "rpm_filename": "pkg-f2e25086a4-9528ecfd3969dd2593d6-26145c102c87.rpm",
+      "rpm_sha256": "093d6eb977d6b3e8d79ebdf63b2b48066d7c0bdb82820a02520f5911b5a059cf",
+      "source_sha256": "9528ecfd3969dd2593d6d0f3927a057ca2f1647c21236b0c7b7f4c8555c95268",
+      "version": "3.5.7-1"
     },
     "pinentry": {
       "architecture": "aarch64",
@@ -17843,11 +17843,11 @@
     },
     "pnpm": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-2e5aa0361a-2703451030daed2b1056-26145c102c87.rpm",
-      "rpm_filename": "pkg-2e5aa0361a-2703451030daed2b1056-26145c102c87.rpm",
-      "rpm_sha256": "1b13f9cf5e2e1686d73a763866939ee3b43e6e7b3b5788ab5bcd7f7060324f58",
-      "source_sha256": "2703451030daed2b10567560e991a63ec1afb36590d92d074cd5836562233d06",
-      "version": "12.26.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-2e5aa0361a-8823a4471d4990ca379d-26145c102c87.rpm",
+      "rpm_filename": "pkg-2e5aa0361a-8823a4471d4990ca379d-26145c102c87.rpm",
+      "rpm_sha256": "87795804403a0b0b130e74ede0f2edc5d904d3d89f8d36badd84e614dd4baa8e",
+      "source_sha256": "8823a4471d4990ca379d12c52be1c2c3a0becfb5a007f0de464ffb31fed0a79e",
+      "version": "12.27.0"
     },
     "pocketbase": {
       "architecture": "aarch64",
@@ -18139,11 +18139,11 @@
     },
     "proton-pass-cli": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-7c032cab4e-cfb83774b7046cbca4c6-26145c102c87.rpm",
-      "rpm_filename": "pkg-7c032cab4e-cfb83774b7046cbca4c6-26145c102c87.rpm",
-      "rpm_sha256": "dcfc10b0e14ec4802c3563bf537f8dd78a78ce07ddccb08402d5e47a69bac6f7",
-      "source_sha256": "cfb83774b7046cbca4c6b577b2d066dc3ccbb858aad66f299f8cb3520967ec6b",
-      "version": "2.8.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-7c032cab4e-ec8b32b2cb9c8c5da864-26145c102c87.rpm",
+      "rpm_filename": "pkg-7c032cab4e-ec8b32b2cb9c8c5da864-26145c102c87.rpm",
+      "rpm_sha256": "ae4708d9a86bf17ffe2e6878fc522bc53438e0cc9ecd3e9249f3c91e3cf638cb",
+      "source_sha256": "ec8b32b2cb9c8c5da8642011862cabfa5ec4fcf8a7db2e691a55b06d1f388654",
+      "version": "2.8.1"
     },
     "prover9": {
       "architecture": "aarch64",
@@ -18299,27 +18299,27 @@
     },
     "pypy": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-889807d4cf-77710d883b786b269f8b-26145c102c87.rpm",
-      "rpm_filename": "pkg-889807d4cf-77710d883b786b269f8b-26145c102c87.rpm",
-      "rpm_sha256": "91dac53ebd3f27c4522b40b29bcddc0537002595138e2624fc24f7adfdd60b45",
-      "source_sha256": "77710d883b786b269f8b75eaf89c52140ed1a703c8ee58accc8b7fb7c32dae95",
-      "version": "8.0.1-2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-889807d4cf-1bc1bb9042abc727bea4-26145c102c87.rpm",
+      "rpm_filename": "pkg-889807d4cf-1bc1bb9042abc727bea4-26145c102c87.rpm",
+      "rpm_sha256": "6a79972a2e3f57aff5d4493c8c601cbc1d5557db76655a679c7920894c916901",
+      "source_sha256": "1bc1bb9042abc727bea4aa4dbdeea62ce78f1eab52110b6dc029423f8b07ac47",
+      "version": "8.1.1"
     },
     "pypy-tests": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-cadb70141d-c40884e74fb9a8b097a1-26145c102c87.rpm",
-      "rpm_filename": "pkg-cadb70141d-c40884e74fb9a8b097a1-26145c102c87.rpm",
-      "rpm_sha256": "64771b495eee7191532f4f071926f0ea6a1859097110df29a74418614fc0057d",
-      "source_sha256": "c40884e74fb9a8b097a193d4c3351cd3ecbe2202375cb0ce76e47ee05fa3c11d",
-      "version": "8.0.1-2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-cadb70141d-4d08394e0aebbdbc0ab6-26145c102c87.rpm",
+      "rpm_filename": "pkg-cadb70141d-4d08394e0aebbdbc0ab6-26145c102c87.rpm",
+      "rpm_sha256": "614ce9a2c1adacc768e952f9f1281a4796e70656be5143a797220ee0888919f4",
+      "source_sha256": "4d08394e0aebbdbc0ab67b20aabd87d0f418170bbe56ca1dc7169fe5d09e6ea6",
+      "version": "8.1.1"
     },
     "pypy-tkinter": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-657a2d9a30-f2a5e44a1142e0fa88fc-26145c102c87.rpm",
-      "rpm_filename": "pkg-657a2d9a30-f2a5e44a1142e0fa88fc-26145c102c87.rpm",
-      "rpm_sha256": "622cb37892673171b9429314cbacca3119cdf081d50669bd09e3e748e9c990c8",
-      "source_sha256": "f2a5e44a1142e0fa88fc60fe33bdf35bfc42676b8a690537052a255f2bb3a047",
-      "version": "8.0.1-2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-657a2d9a30-32ce379b3b85a433b2c6-26145c102c87.rpm",
+      "rpm_filename": "pkg-657a2d9a30-32ce379b3b85a433b2c6-26145c102c87.rpm",
+      "rpm_sha256": "554e20e5053b84de65bb8ee91ac585f0ab5675890a97fbced9d9ba833066f056",
+      "source_sha256": "32ce379b3b85a433b2c63d342070172663be25f529c90a66bbe3a92c5360352d",
+      "version": "8.1.1"
     },
     "pypy3": {
       "architecture": "aarch64",
@@ -18427,19 +18427,19 @@
     },
     "python-cryptography": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-40a0ec6ba6-4498b4615be77dfaab79-26145c102c87.rpm",
-      "rpm_filename": "pkg-40a0ec6ba6-4498b4615be77dfaab79-26145c102c87.rpm",
-      "rpm_sha256": "e31de3c1577a2d6bec826f6e5b829bff81a8a4ded6e16ba58c41fa6ccf0e2531",
-      "source_sha256": "4498b4615be77dfaab79145bd269bc711af93eed062627806f78d2b024a31d70",
-      "version": "51.0.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-40a0ec6ba6-b25a2abfe495da7a93f9-26145c102c87.rpm",
+      "rpm_filename": "pkg-40a0ec6ba6-b25a2abfe495da7a93f9-26145c102c87.rpm",
+      "rpm_sha256": "ce777626e594ca7ffb765b3e7c7640fc961a39373d8cf1636e8c0faf3cc983ae",
+      "source_sha256": "b25a2abfe495da7a93f90a07dd29fae136a2c3d9a93981d32159246407ad6a10",
+      "version": "51.0.1"
     },
     "python-ctranslate2": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-5c30a5c23b-83b11408cfde141c60d7-26145c102c87.rpm",
-      "rpm_filename": "pkg-5c30a5c23b-83b11408cfde141c60d7-26145c102c87.rpm",
-      "rpm_sha256": "5b686164f27b4c15dee474c02c2925f5060b1ac2f36b66a4d94794dbf4eee827",
-      "source_sha256": "83b11408cfde141c60d7be49c1e64e1a841655e4dfd45cf0918e0493a534395e",
-      "version": "4.9.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-5c30a5c23b-86b8b762a35f40f38dee-26145c102c87.rpm",
+      "rpm_filename": "pkg-5c30a5c23b-86b8b762a35f40f38dee-26145c102c87.rpm",
+      "rpm_sha256": "9aabc8745f3a0a6c7ef829a362e39a7c9d3673aa39b0ce2656ffee364d2f531f",
+      "source_sha256": "86b8b762a35f40f38dee040ce93672328e02b00a85c361f6b5f567dbe5737549",
+      "version": "4.9.2"
     },
     "python-ensurepip-wheels": {
       "architecture": "all",
@@ -18643,11 +18643,11 @@
     },
     "python-pyppmd": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-dcf6288b6e-e540b56f02a32d6652e2-26145c102c87.rpm",
-      "rpm_filename": "pkg-dcf6288b6e-e540b56f02a32d6652e2-26145c102c87.rpm",
-      "rpm_sha256": "c3c03165e0b3a4f53cc5b2ff617ebb3541db1ff2eebe3fb60d8821e2d1377c24",
-      "source_sha256": "e540b56f02a32d6652e2d7b08f0ba9dfae1b2f05fd27404404da257cac4ee68b",
-      "version": "1.3.1-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-dcf6288b6e-d75b346ad98ca759c55e-26145c102c87.rpm",
+      "rpm_filename": "pkg-dcf6288b6e-d75b346ad98ca759c55e-26145c102c87.rpm",
+      "rpm_sha256": "95c4be812730539fdd6f54e6c49612a6cc68c679dddfca9c634417c58d9167a4",
+      "source_sha256": "d75b346ad98ca759c55e2f868f19c61fb8f0e7067ed2ea513708b685cc3a0556",
+      "version": "2.0.0b2"
     },
     "python-rpds-py": {
       "architecture": "aarch64",
@@ -18795,11 +18795,11 @@
     },
     "python-yt-dlp": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-142786d436-86f6e3826313b217808f-26145c102c87.rpm",
-      "rpm_filename": "pkg-142786d436-86f6e3826313b217808f-26145c102c87.rpm",
-      "rpm_sha256": "b9d65166bc0b8a69dcc53da5c3ae4fdf0a1e4085ceade7082c9319e84d3a90ba",
-      "source_sha256": "86f6e3826313b217808fb15202ff8dc49a2b9cb9faf5aea75b93b4361faebb92",
-      "version": "2026.11.23"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-142786d436-ef8e9108f8e604415746-26145c102c87.rpm",
+      "rpm_filename": "pkg-142786d436-ef8e9108f8e604415746-26145c102c87.rpm",
+      "rpm_sha256": "9294757ac491fe17e4ff5f86f2489299171714b1dd15fb44203fd4c9c1f51eae",
+      "source_sha256": "ef8e9108f8e604415746b6efcc8b84c2f16744634cf108fe46b68b71bf029ac3",
+      "version": "2026.12.06"
     },
     "python2": {
       "architecture": "aarch64",
@@ -19035,11 +19035,11 @@
     },
     "qpdf": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-f61aa7b2b3-70d9977702575ea365f0-26145c102c87.rpm",
-      "rpm_filename": "pkg-f61aa7b2b3-70d9977702575ea365f0-26145c102c87.rpm",
-      "rpm_sha256": "526b255d50747eaa83105de3d8f7511fa2fc5f27f57fb5d96645b6d1fdd3f74a",
-      "source_sha256": "70d9977702575ea365f0e00c9a9abc7eb56700807cd8ccb140b940da25be384c",
-      "version": "12.4.2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-f61aa7b2b3-55d4ef6435381534490e-26145c102c87.rpm",
+      "rpm_filename": "pkg-f61aa7b2b3-55d4ef6435381534490e-26145c102c87.rpm",
+      "rpm_sha256": "d7b0521425c0fe3646187483e157d0884f5d4cf35cf16430bfaeb9256f459565",
+      "source_sha256": "55d4ef6435381534490ea09193b53e6c4d98fd74f86f54ed5d3897a53518ea73",
+      "version": "12.4.3"
     },
     "qrsspig": {
       "architecture": "aarch64",
@@ -19163,11 +19163,11 @@
     },
     "railway-cli": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-27255d6e46-46826210d813d04ef26e-26145c102c87.rpm",
-      "rpm_filename": "pkg-27255d6e46-46826210d813d04ef26e-26145c102c87.rpm",
-      "rpm_sha256": "1b1789a47372394910ac1cba427e02748a6458d1fd13783726f9ba7cbee1c665",
-      "source_sha256": "46826210d813d04ef26e7136245b67447b4b2024828f92d7cd40b7eb65444a49",
-      "version": "5.77.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-27255d6e46-956ea21d2436b6afce36-26145c102c87.rpm",
+      "rpm_filename": "pkg-27255d6e46-956ea21d2436b6afce36-26145c102c87.rpm",
+      "rpm_sha256": "52512551e847fd57f20beec2b4d14ab4aeda2ec23b9a4cfb79dbbbce169435d8",
+      "source_sha256": "956ea21d2436b6afce360874a470c2cacb889aaf4b05c4343fe1595a3ca3259b",
+      "version": "5.77.2"
     },
     "range-v3": {
       "architecture": "all",
@@ -19387,11 +19387,11 @@
     },
     "redis": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47089696246-1-003/pkg-34fb46c847-4896303890877150db35-26145c102c87.rpm",
-      "rpm_filename": "pkg-34fb46c847-4896303890877150db35-26145c102c87.rpm",
-      "rpm_sha256": "b3b57de700fabc6bc9edcd5c58f101f0d65f4c60fd802e6743d511c34fcd69d4",
-      "source_sha256": "4896303890877150db354ef3f250b5dd24dc18dbb28d78b0f7f35f7e33355f75",
-      "version": "1:8.12.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-34fb46c847-668fea14ac9e184a1368-26145c102c87.rpm",
+      "rpm_filename": "pkg-34fb46c847-668fea14ac9e184a1368-26145c102c87.rpm",
+      "rpm_sha256": "74b7a176fc85a392f948269fb592a027f8bbb5dc888622390f76dfc413524b0c",
+      "source_sha256": "668fea14ac9e184a1368e32853f41430b4432f58c489045b9d1f1e19596ef408",
+      "version": "1:8.12.1"
     },
     "redland": {
       "architecture": "aarch64",
@@ -20011,11 +20011,11 @@
     },
     "sccache": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-5c5bae7ea8-5f1faa28a88fde0e9850-26145c102c87.rpm",
-      "rpm_filename": "pkg-5c5bae7ea8-5f1faa28a88fde0e9850-26145c102c87.rpm",
-      "rpm_sha256": "6d04697fe01f84c6d96a31bc8dfb30fa4d9da4bf0d5ba9558b8aa2a393fde9ff",
-      "source_sha256": "5f1faa28a88fde0e9850e08fbc98639cb764b6388fa14fc6516937ac72d6ee08",
-      "version": "0.20.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-5c5bae7ea8-ca3aa3a92fc4d965d5e1-26145c102c87.rpm",
+      "rpm_filename": "pkg-5c5bae7ea8-ca3aa3a92fc4d965d5e1-26145c102c87.rpm",
+      "rpm_sha256": "df465a03b45f121ae25e25087b9f5561524f9ff4f1115f816926f305b89abe80",
+      "source_sha256": "ca3aa3a92fc4d965d5e1e0d0344a585c2dad13e3a3a8de3a2cd2a4f15adad655",
+      "version": "0.21.0"
     },
     "scdaemon": {
       "architecture": "aarch64",
@@ -20155,11 +20155,11 @@
     },
     "sendme": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-666fd3c36b-192f93b342d02b824792-26145c102c87.rpm",
-      "rpm_filename": "pkg-666fd3c36b-192f93b342d02b824792-26145c102c87.rpm",
-      "rpm_sha256": "f810835ff1dcb8e313000211c18de0ccd109aeb336e98dfe4d90f03b1f5f8f68",
-      "source_sha256": "192f93b342d02b8247926bc03a1f23e70a6e906745d3bd6cb310c1653ef558ab",
-      "version": "0.37.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-666fd3c36b-178d4b6009d259f2767f-26145c102c87.rpm",
+      "rpm_filename": "pkg-666fd3c36b-178d4b6009d259f2767f-26145c102c87.rpm",
+      "rpm_sha256": "88b40034596ce9dc02dd237ef8767e795dbbe66ec0fb1b4ef3b1a6176fb2aaad",
+      "source_sha256": "178d4b6009d259f2767ff3090f1e387fab4cb47cab60876fe7fa20110b976f80",
+      "version": "0.37.2"
     },
     "sendxmpp": {
       "architecture": "all",
@@ -20227,11 +20227,11 @@
     },
     "shaderc": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-18c1ce8c37-6995c895b5e9d65f566f-26145c102c87.rpm",
-      "rpm_filename": "pkg-18c1ce8c37-6995c895b5e9d65f566f-26145c102c87.rpm",
-      "rpm_sha256": "6f847a85f15d83edf98ab12069648d102bd271459aaec742b9b4f2080688d176",
-      "source_sha256": "6995c895b5e9d65f566fbd9b8b51609cbb48b5fd171adadfbdb6c185c6e06e67",
-      "version": "2026.4-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-18c1ce8c37-a1908e703c3908396018-26145c102c87.rpm",
+      "rpm_filename": "pkg-18c1ce8c37-a1908e703c3908396018-26145c102c87.rpm",
+      "rpm_sha256": "6b5ef6bcf14090946492423a3fb5565a641f7c64d357fef0c0de302d1cebb5aa",
+      "source_sha256": "a1908e703c39083960184496999eebad11af0b09f5969a9f04fa7aaa8e928a9c",
+      "version": "2026.5"
     },
     "sharutils": {
       "architecture": "aarch64",
@@ -20267,11 +20267,11 @@
     },
     "shellcheck": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-e0feeff705-9f5117cf29e9f601f1ff-26145c102c87.rpm",
-      "rpm_filename": "pkg-e0feeff705-9f5117cf29e9f601f1ff-26145c102c87.rpm",
-      "rpm_sha256": "3d75ab15e2bc216ac159d7ce6a7627d1604397edb391e23857cede733247a740",
-      "source_sha256": "9f5117cf29e9f601f1ffe5ebf63c4295389d6491bc6fbe1657125449d7548b1e",
-      "version": "0.11.0-3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-e0feeff705-6c14567b50162a8fafa9-26145c102c87.rpm",
+      "rpm_filename": "pkg-e0feeff705-6c14567b50162a8fafa9-26145c102c87.rpm",
+      "rpm_sha256": "cc7ecd707093dc9de9ed4ba03a9c7fbc34b4a7f9431acaf76c210fc5fa80d8e7",
+      "source_sha256": "6c14567b50162a8fafa9c63bdbb47ab987ea48a3e9d3f11a278fe5dfe9d87b61",
+      "version": "0.12.0"
     },
     "shellharden": {
       "architecture": "aarch64",
@@ -20363,11 +20363,11 @@
     },
     "simdjson": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-33953702a6-594ab95ff120ba766ebd-26145c102c87.rpm",
-      "rpm_filename": "pkg-33953702a6-594ab95ff120ba766ebd-26145c102c87.rpm",
-      "rpm_sha256": "a9707888ac6cbcad6b551cbcab35630291479e98ae90ef0a53da31fe8e3cd317",
-      "source_sha256": "594ab95ff120ba766ebd3d518a015d21d9a88e94d63d7e3f0f10c9cdac50b7a8",
-      "version": "5.3.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-33953702a6-9deceb369e5a7f086401-26145c102c87.rpm",
+      "rpm_filename": "pkg-33953702a6-9deceb369e5a7f086401-26145c102c87.rpm",
+      "rpm_sha256": "5a474561ade60f84f3f40d268c44adabbc05bbc4154a1192f7c40c932814cb2f",
+      "source_sha256": "9deceb369e5a7f086401e23a31d93ade06b8567bb96af848ff90328bbf3bb82a",
+      "version": "5.4.1"
     },
     "simh": {
       "architecture": "aarch64",
@@ -20387,11 +20387,11 @@
     },
     "sing-box": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-f83bf032fc-d3c6c61df1e7e19720c2-26145c102c87.rpm",
-      "rpm_filename": "pkg-f83bf032fc-d3c6c61df1e7e19720c2-26145c102c87.rpm",
-      "rpm_sha256": "167502df8844edd4c1ff35397849e478bddfdad385b4e0debfbeae969847fa89",
-      "source_sha256": "d3c6c61df1e7e19720c2ad3d33e1a00145efcbc7da971d1ff33a36353c15aea7",
-      "version": "1.14.7"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-f83bf032fc-dc00b06aa3ea336a3dc8-26145c102c87.rpm",
+      "rpm_filename": "pkg-f83bf032fc-dc00b06aa3ea336a3dc8-26145c102c87.rpm",
+      "rpm_sha256": "5c6a154d065400b7b49ceb970044ba9a8e79c8552a82ff88058f1d56f606ad16",
+      "source_sha256": "dc00b06aa3ea336a3dc8ee821d72c6f219b71c38741c36f598e3f77a1aaa499a",
+      "version": "1.14.8"
     },
     "skalibs": {
       "architecture": "aarch64",
@@ -21355,19 +21355,19 @@
     },
     "ta-lib": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-2e51aa2964-974440197ded19cbbbe5-26145c102c87.rpm",
-      "rpm_filename": "pkg-2e51aa2964-974440197ded19cbbbe5-26145c102c87.rpm",
-      "rpm_sha256": "30064037f8c2e870187f059c8ed29ebee42060f8df222fe67dc87d478fcc3a28",
-      "source_sha256": "974440197ded19cbbbe50357b442b0bb4d0495e3d7a5e99a269bfd1a638d0fae",
-      "version": "0.8.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-2e51aa2964-b081c1fc4418eceeb0a0-26145c102c87.rpm",
+      "rpm_filename": "pkg-2e51aa2964-b081c1fc4418eceeb0a0-26145c102c87.rpm",
+      "rpm_sha256": "99d97c8bbe38c0fda0bd4bbbde4894213a5f0ed18e694068aea5d4a5ef3605c8",
+      "source_sha256": "b081c1fc4418eceeb0a0ee367c81314cb71dc5a23275f42e1f70d045735bca4a",
+      "version": "0.8.4"
     },
     "ta-lib-static": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-926f383c3c-2ca317bc3e8426327ea2-26145c102c87.rpm",
-      "rpm_filename": "pkg-926f383c3c-2ca317bc3e8426327ea2-26145c102c87.rpm",
-      "rpm_sha256": "7092bc0bea748d37baa90c530f272c211e69eb6c1f3e5ebc26b9111505cd9618",
-      "source_sha256": "2ca317bc3e8426327ea21c4bbd65c1b7e6ffc4d354b3356f988ac51c56b5fba5",
-      "version": "0.8.3"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-926f383c3c-fbf3d66ffda1ffe265dc-26145c102c87.rpm",
+      "rpm_filename": "pkg-926f383c3c-fbf3d66ffda1ffe265dc-26145c102c87.rpm",
+      "rpm_sha256": "37d5ed4a07caef0e72efdb430b6de1ea55e6dc7127c1702b2a7e7112bc6842d7",
+      "source_sha256": "fbf3d66ffda1ffe265dcdf0eecf2b48e9e775c1bc6bb6189628e808d95e729b8",
+      "version": "0.8.4"
     },
     "taglib": {
       "architecture": "aarch64",
@@ -21923,11 +21923,11 @@
     },
     "tinymist": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-63fc08b89d-db4044437a8b5a87be39-26145c102c87.rpm",
-      "rpm_filename": "pkg-63fc08b89d-db4044437a8b5a87be39-26145c102c87.rpm",
-      "rpm_sha256": "115119d1bec0faba189373503bdd593afac0775b218c9c84c28eac66e38f9ea6",
-      "source_sha256": "db4044437a8b5a87be39d40e79ab08a304f1dfa9bcea3a5d74b821504ccc49a4",
-      "version": "0.15.12"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-63fc08b89d-54af273ed50b7f29bee3-26145c102c87.rpm",
+      "rpm_filename": "pkg-63fc08b89d-54af273ed50b7f29bee3-26145c102c87.rpm",
+      "rpm_sha256": "2d64e2974d390a3485cc886dd66874f8782b30af11423f62a2bf1844643b8288",
+      "source_sha256": "54af273ed50b7f29bee39957883b53cd6c9d62865f8c96403969acbd927f9b51",
+      "version": "0.15.14"
     },
     "tinyproxy": {
       "architecture": "aarch64",
@@ -22323,19 +22323,19 @@
     },
     "trzsz-go": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-94f4380436-1f61545660baa9a2cf06-26145c102c87.rpm",
-      "rpm_filename": "pkg-94f4380436-1f61545660baa9a2cf06-26145c102c87.rpm",
-      "rpm_sha256": "a3947738be81f217b4f1e1e4bdaa6f97086e6bbd780a34527fef3ea29df76a38",
-      "source_sha256": "1f61545660baa9a2cf065e41f931058d55193f13da25b775dcf2ae82f2296fe0",
-      "version": "1.2.0-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-94f4380436-57c3670624833d6690bb-26145c102c87.rpm",
+      "rpm_filename": "pkg-94f4380436-57c3670624833d6690bb-26145c102c87.rpm",
+      "rpm_sha256": "f97e502155eea6965446bebde70198b5e257c486ad86f19c4954bb86b360dbed",
+      "source_sha256": "57c3670624833d6690bb945a11751867ea1c7af3e43c769f8f385e34cf928281",
+      "version": "1.2.1"
     },
     "trzsz-ssh": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-3a9a63c945-c13bb6d7074bd1df1c09-26145c102c87.rpm",
-      "rpm_filename": "pkg-3a9a63c945-c13bb6d7074bd1df1c09-26145c102c87.rpm",
-      "rpm_sha256": "49d307a352d17912db484cb0c50629bffe42d94edb1d98275ae35d67d3c89804",
-      "source_sha256": "c13bb6d7074bd1df1c09823a3440c11a4d0f0a67297176ca6569b81b58fb82f2",
-      "version": "0.1.28"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-3a9a63c945-4220b51005656a0d7f63-26145c102c87.rpm",
+      "rpm_filename": "pkg-3a9a63c945-4220b51005656a0d7f63-26145c102c87.rpm",
+      "rpm_sha256": "7d8e4b9599221eb65fa2d80fc7a2ff3bc3bce4b09a4788905ba6b6b0e852c1e7",
+      "source_sha256": "4220b51005656a0d7f63c0743664b0fad1f98b14f66fb3fc9c6842546ee591d9",
+      "version": "0.1.29"
     },
     "tsduck-java": {
       "architecture": "aarch64",
@@ -22563,11 +22563,11 @@
     },
     "ty": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-4f9db7f8e5-4cbfc013ee4ab3c9b599-26145c102c87.rpm",
-      "rpm_filename": "pkg-4f9db7f8e5-4cbfc013ee4ab3c9b599-26145c102c87.rpm",
-      "rpm_sha256": "05001e1ca8505b472dac82e94feccebca909d410e95b955f48b0ec737de9d61e",
-      "source_sha256": "4cbfc013ee4ab3c9b599c9b918dc69495c4724969cea81dc41cf4a6c67bbd5dc",
-      "version": "1.0.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-4f9db7f8e5-197207c69c46dc3d9637-26145c102c87.rpm",
+      "rpm_filename": "pkg-4f9db7f8e5-197207c69c46dc3d9637-26145c102c87.rpm",
+      "rpm_sha256": "f9fcb13596a456b34ea5d8fe022d23469264f6173f26b4919b5de4eb5ec6a679",
+      "source_sha256": "197207c69c46dc3d963750deb6b54a5905cd697891ad0469535a441194578757",
+      "version": "1.2.0"
     },
     "typst": {
       "architecture": "aarch64",
@@ -22827,11 +22827,11 @@
     },
     "utf8cpp": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-78d23aedac-df927d89820ff33b38f0-26145c102c87.rpm",
-      "rpm_filename": "pkg-78d23aedac-df927d89820ff33b38f0-26145c102c87.rpm",
-      "rpm_sha256": "7073984aa113eff07ecb28ca068edf92c0aece8e403a5221b0f77fe88b2ae09d",
-      "source_sha256": "df927d89820ff33b38f07a441c948a97abcd81c28fafc23d3ca52c990981a700",
-      "version": "1:5.0.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-78d23aedac-fd2405c58426468a8786-26145c102c87.rpm",
+      "rpm_filename": "pkg-78d23aedac-fd2405c58426468a8786-26145c102c87.rpm",
+      "rpm_sha256": "26cad26af85976a5e111bfa7ecd2c982d24b70f638e6b236da01fa54af81eb50",
+      "source_sha256": "fd2405c58426468a87865e4992fe4ae5819f5c960df16624c617e307d5c613ad",
+      "version": "1:5.0.1"
     },
     "utf8proc": {
       "architecture": "aarch64",
@@ -22899,11 +22899,11 @@
     },
     "uv": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-e6184ce10e-6fc7ec66fab7169ac8bd-26145c102c87.rpm",
-      "rpm_filename": "pkg-e6184ce10e-6fc7ec66fab7169ac8bd-26145c102c87.rpm",
-      "rpm_sha256": "8be5200ea1d1ceb4d5eeeb35c89f5ed73883678579f1d306a1cf7d708a6c672c",
-      "source_sha256": "6fc7ec66fab7169ac8bddc4b5c5e4739245ea9a588a1a9e87a12bbe7652c12d9",
-      "version": "0.13.12"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-e6184ce10e-7f43b2fbabda19354810-26145c102c87.rpm",
+      "rpm_filename": "pkg-e6184ce10e-7f43b2fbabda19354810-26145c102c87.rpm",
+      "rpm_sha256": "bf3a352602c001573fb3088e032ee9893c3382f071a2ee3c7e4d10535720af0f",
+      "source_sha256": "7f43b2fbabda19354810f7712c919afbc4d63f102b192bee478f98b49cbf2b55",
+      "version": "0.13.13"
     },
     "uwsgi": {
       "architecture": "aarch64",
@@ -22955,11 +22955,11 @@
     },
     "vale": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-8192ccdff1-1dda6af6a9969128b654-26145c102c87.rpm",
-      "rpm_filename": "pkg-8192ccdff1-1dda6af6a9969128b654-26145c102c87.rpm",
-      "rpm_sha256": "91333306bde6ee4c0fc4b104b7028687c0d879335efe4c37229cb42c6ce0c56f",
-      "source_sha256": "1dda6af6a9969128b654af45e4f43773a9bd0e30af5ce72a598e34b003f20e63",
-      "version": "3.29.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-8192ccdff1-bb281ef8a94990f6fe22-26145c102c87.rpm",
+      "rpm_filename": "pkg-8192ccdff1-bb281ef8a94990f6fe22-26145c102c87.rpm",
+      "rpm_sha256": "bd660c4d71a7309fdac724ddf738f39143676f5b3c7f5729267e49b4d0d7220d",
+      "source_sha256": "bb281ef8a94990f6fe22410ae30ffe60214277ac38b4c0ff7794ee98c536174b",
+      "version": "3.30.0"
     },
     "valgrind": {
       "architecture": "aarch64",
@@ -22976,14 +22976,6 @@
       "rpm_sha256": "5471e5630d5df1d38fa07b0fc09e50b722b2d9c9438504ae43f7e4d9be31d0b8",
       "source_sha256": "0861483baa506b1fe9b7d78acf15c2a75c90ebb78daa1f8e5b75bc55aa80f13f",
       "version": "3.28.0"
-    },
-    "valkey": {
-      "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-36c0c6b32a-b71d1d0b49bcbcc34a5d-26145c102c87.rpm",
-      "rpm_filename": "pkg-36c0c6b32a-b71d1d0b49bcbcc34a5d-26145c102c87.rpm",
-      "rpm_sha256": "dbc7297e2b61f38b155bb20bf258aa7f4ad40c0a8199dd2a11d0f98010287665",
-      "source_sha256": "b71d1d0b49bcbcc34a5d1d88c96d5e50273d5e5231543eb6c4790193aaa99ae3",
-      "version": "9.2.1"
     },
     "valkey-static": {
       "architecture": "aarch64",
@@ -23083,11 +23075,11 @@
     },
     "vhs": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-2ec624d82f-0aaa0395f741ce0b10a1-26145c102c87.rpm",
-      "rpm_filename": "pkg-2ec624d82f-0aaa0395f741ce0b10a1-26145c102c87.rpm",
-      "rpm_sha256": "3c91a53d201efd4cccee80fc1acd18a921a757861877a1e211a9d737acddc21b",
-      "source_sha256": "0aaa0395f741ce0b10a1f3c0167d50e5e6462f10281824d9959918400726c661",
-      "version": "0.12.1-2"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-2ec624d82f-814e0eedcd5844cf68ee-26145c102c87.rpm",
+      "rpm_filename": "pkg-2ec624d82f-814e0eedcd5844cf68ee-26145c102c87.rpm",
+      "rpm_sha256": "37a78dfcdbdb360c7496746ca3cc035dff285c31aed16f9fad2bebaa5c4616f6",
+      "source_sha256": "814e0eedcd5844cf68ee1835d479856dc567bc8c80f7079dace19f3d9fe17023",
+      "version": "2.0.0"
     },
     "viddy": {
       "architecture": "aarch64",
@@ -23227,19 +23219,19 @@
     },
     "vulkan-extension-layer": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-598c9c11b9-a54ca7bd6048f378253f-26145c102c87.rpm",
-      "rpm_filename": "pkg-598c9c11b9-a54ca7bd6048f378253f-26145c102c87.rpm",
-      "rpm_sha256": "2298f9eea9c1c72bc1aa49ebffdee5744f05eeca7bafd3e0f52a76573650360e",
-      "source_sha256": "a54ca7bd6048f378253f2d3222023e54e5c9e7eafabe649941bc843ca07734ad",
-      "version": "1.4.363"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-598c9c11b9-be19a08dd156074a4c71-26145c102c87.rpm",
+      "rpm_filename": "pkg-598c9c11b9-be19a08dd156074a4c71-26145c102c87.rpm",
+      "rpm_sha256": "65dbf04b26b8fbb3a19fa1de5ebedd0543a6e23292982989bbec8733519733c0",
+      "source_sha256": "be19a08dd156074a4c71c8595403ee687bff834b1b4acbc41e8bfd2343549e99",
+      "version": "1.4.370"
     },
     "vulkan-headers": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-5cb8cb7568-1c0752d2711cd027788c-26145c102c87.rpm",
-      "rpm_filename": "pkg-5cb8cb7568-1c0752d2711cd027788c-26145c102c87.rpm",
-      "rpm_sha256": "0cd7407ae2f4ba584a976d28872a8804cb144a0725de6383994d1f6e7a6d5b99",
-      "source_sha256": "1c0752d2711cd027788c2ac6d3d3cee9b2e174cd4fc741ce97e0a060c4db0276",
-      "version": "1.4.369"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-5cb8cb7568-9df74f148fa7265dcee5-26145c102c87.rpm",
+      "rpm_filename": "pkg-5cb8cb7568-9df74f148fa7265dcee5-26145c102c87.rpm",
+      "rpm_sha256": "aa2895c6c0a650db02c91ffcd71548abd3be2c94ff13ff571548f748bf50deb0",
+      "source_sha256": "9df74f148fa7265dcee56a24977e68a9ed0a20e05325810dc33c3f132744d01e",
+      "version": "1.4.370"
     },
     "vulkan-icd": {
       "architecture": "all",
@@ -23267,27 +23259,27 @@
     },
     "vulkan-loader-generic": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-d066a3bf22-47c2147bf49093bcf689-26145c102c87.rpm",
-      "rpm_filename": "pkg-d066a3bf22-47c2147bf49093bcf689-26145c102c87.rpm",
-      "rpm_sha256": "d00acf8634437970ed5e5a69c7f32eb1ddd59f7a35eac22ab7c2aef4a021b8b1",
-      "source_sha256": "47c2147bf49093bcf6898fc202b2c5856e8dddf58b7b49f901bf28da4e5611a8",
-      "version": "1.4.369"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-d066a3bf22-ab1bcfa696e275c5486c-26145c102c87.rpm",
+      "rpm_filename": "pkg-d066a3bf22-ab1bcfa696e275c5486c-26145c102c87.rpm",
+      "rpm_sha256": "9aedf5388fabac8361b766ea3351f253dafa9f69090c9e4ec6ce5537b0bd43d9",
+      "source_sha256": "ab1bcfa696e275c5486c46bbaf845133adddd8a8f9f8a2e9ac1b8b4ef422db93",
+      "version": "1.4.370"
     },
     "vulkan-tools": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-ef70a5a806-a0a20a99524854ecb3ea-26145c102c87.rpm",
-      "rpm_filename": "pkg-ef70a5a806-a0a20a99524854ecb3ea-26145c102c87.rpm",
-      "rpm_sha256": "9324e1b3a5eace5fde80731e3338ddf78f11594e3766dee66fc8cb9db52ecebf",
-      "source_sha256": "a0a20a99524854ecb3ea2a6f5a6158d5908d314c6934e444d30c874cbf455934",
-      "version": "1.4.369"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-ef70a5a806-53d045d305e54611e664-26145c102c87.rpm",
+      "rpm_filename": "pkg-ef70a5a806-53d045d305e54611e664-26145c102c87.rpm",
+      "rpm_sha256": "111e74394e776a386cc33522338db20f00bdae7b9f583c20e225d066b33a1b15",
+      "source_sha256": "53d045d305e54611e66409c4ab9b8b71c49d8c03f9441848f9aa8c939b2c45c6",
+      "version": "1.4.370"
     },
     "vulkan-utility-libraries": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-018d78be4f-39f80135f2b2d56c184c-26145c102c87.rpm",
-      "rpm_filename": "pkg-018d78be4f-39f80135f2b2d56c184c-26145c102c87.rpm",
-      "rpm_sha256": "89412f1beca5946a2e1826729de34c49af02d66dbabbb3d2238e43cd162b3ccd",
-      "source_sha256": "39f80135f2b2d56c184ca13d6913933efb4e8146ac1dbdc3827a3abe1a15552b",
-      "version": "1.4.369"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-018d78be4f-4c3ace10cbef97c3aeec-26145c102c87.rpm",
+      "rpm_filename": "pkg-018d78be4f-4c3ace10cbef97c3aeec-26145c102c87.rpm",
+      "rpm_sha256": "a158fdab999edb3ae7135bd84dc5ccd517171c1cb51792bc0ac3673d872bfebb",
+      "source_sha256": "4c3ace10cbef97c3aeec128efdbebe72ec1033e4c633c349b2fa0d8736a1aa7c",
+      "version": "1.4.370"
     },
     "vulkan-validation-layers": {
       "architecture": "aarch64",
@@ -23379,19 +23371,19 @@
     },
     "wasmer": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-c355cd5379-4b1904c1924f798a7c60-26145c102c87.rpm",
-      "rpm_filename": "pkg-c355cd5379-4b1904c1924f798a7c60-26145c102c87.rpm",
-      "rpm_sha256": "66640b231b699a2bb4ad41ced9303be428169c39d56591c04042aa8628da8a19",
-      "source_sha256": "4b1904c1924f798a7c60f38abcf341778303f54b09495076e7110508d6895267",
-      "version": "7.5.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-c355cd5379-f31b5928f1067ab25786-26145c102c87.rpm",
+      "rpm_filename": "pkg-c355cd5379-f31b5928f1067ab25786-26145c102c87.rpm",
+      "rpm_sha256": "d52b80bf1ca4a901caac09b35fa024f4ceffc903290d7347b878eb7a3e9a236b",
+      "source_sha256": "f31b5928f1067ab25786cda1548ac7b073560e3267b834361f519456d2f62c3c",
+      "version": "7.6.0"
     },
     "wasmtime": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-4cff29b05f-ae65017a5b35f6a65325-26145c102c87.rpm",
-      "rpm_filename": "pkg-4cff29b05f-ae65017a5b35f6a65325-26145c102c87.rpm",
-      "rpm_sha256": "94947c25f7d1aee7edef2c51dcae9eb3ca2c78d64978e7ed50d02da028598997",
-      "source_sha256": "ae65017a5b35f6a653257e25e0f066e3e68a5b804a8bf1c02a1d665b2219af13",
-      "version": "51.0.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-4cff29b05f-dbd2642dc6d917e6869b-26145c102c87.rpm",
+      "rpm_filename": "pkg-4cff29b05f-dbd2642dc6d917e6869b-26145c102c87.rpm",
+      "rpm_sha256": "b7f380f197a6cef354c3ad6342445a5ca63663ca97a154b6dd1d66bd2e90f14c",
+      "source_sha256": "dbd2642dc6d917e6869ba15f18e58aa19cb5b43569916d6871bf880c34914d7d",
+      "version": "51.0.1"
     },
     "watchexec": {
       "architecture": "aarch64",
@@ -23923,11 +23915,11 @@
     },
     "xz-utils": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-7f0da1cbed-c26e35d5393d4ad59d7b-26145c102c87.rpm",
-      "rpm_filename": "pkg-7f0da1cbed-c26e35d5393d4ad59d7b-26145c102c87.rpm",
-      "rpm_sha256": "939c6338ec6baec8e53f32fcc5538bcfb83146db1632cfc5737dbf4c1e94db5b",
-      "source_sha256": "c26e35d5393d4ad59d7bfbac93570d418996e69bc160458bee0e165844ae56e8",
-      "version": "5.8.4"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-7f0da1cbed-a072317e6bfcd3924c4d-26145c102c87.rpm",
+      "rpm_filename": "pkg-7f0da1cbed-a072317e6bfcd3924c4d-26145c102c87.rpm",
+      "rpm_sha256": "beb1a49919d2351fbc9b7f4242b44cd35599c019f837cf5317065d6d6747eefc",
+      "source_sha256": "a072317e6bfcd3924c4d308c74913fc09662cbdc3c4772fe8aaf2e6b67cfc354",
+      "version": "5.8.5"
     },
     "yadm": {
       "architecture": "all",
@@ -24035,11 +24027,11 @@
     },
     "yt-dlp-ejs": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-43018a70d5-c42678bd9efe5bcfbcb4-26145c102c87.rpm",
-      "rpm_filename": "pkg-43018a70d5-c42678bd9efe5bcfbcb4-26145c102c87.rpm",
-      "rpm_sha256": "e5bee94adaa9c6adf5d029cf2e5e8ff147751c28b998d62dc89a9ee0c762fd0b",
-      "source_sha256": "c42678bd9efe5bcfbcb45757bd7c6f614941771feeb7279d883e9d0bbb1c6da6",
-      "version": "0.8.0-1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-43018a70d5-55eaae2cecbd81e57abc-26145c102c87.rpm",
+      "rpm_filename": "pkg-43018a70d5-55eaae2cecbd81e57abc-26145c102c87.rpm",
+      "rpm_sha256": "f9ad09f74c23c2813f8b22b81b9023587a9081b607f623754416e4eb6bc31570",
+      "source_sha256": "55eaae2cecbd81e57abc082801933630352d3ded4a5fe2869352924737c239eb",
+      "version": "0.9.0"
     },
     "ytfzf": {
       "architecture": "all",
@@ -24083,19 +24075,19 @@
     },
     "z-push": {
       "architecture": "all",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-b3a61135c9-6ae1e2bad5bb0b082e28-26145c102c87.rpm",
-      "rpm_filename": "pkg-b3a61135c9-6ae1e2bad5bb0b082e28-26145c102c87.rpm",
-      "rpm_sha256": "f64880c4b9ffb7a76fc94fd6d4e5d3a18243a4c762da0aec4945b3b30c8b4342",
-      "source_sha256": "6ae1e2bad5bb0b082e28a551780e7b649c4b581e114680559d63af26f11ed137",
-      "version": "2.7.7"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-b3a61135c9-5b0b5e8baae87d9715d2-26145c102c87.rpm",
+      "rpm_filename": "pkg-b3a61135c9-5b0b5e8baae87d9715d2-26145c102c87.rpm",
+      "rpm_sha256": "539e66bfc098bf6854a4d46fe91a4aa8088999a99c0aff1e2055c47fc13ecb42",
+      "source_sha256": "5b0b5e8baae87d9715d26c79c9d87fd0773423fe4ac75f5ccd53e484c917c93d",
+      "version": "2.8.0"
     },
     "z3": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-47d1607efc-0575b12f6a4d64239ce6-26145c102c87.rpm",
-      "rpm_filename": "pkg-47d1607efc-0575b12f6a4d64239ce6-26145c102c87.rpm",
-      "rpm_sha256": "f4ed3fe1bd12b4fd6226557cbc9db05b792716b7609889f767156bf8df49462f",
-      "source_sha256": "0575b12f6a4d64239ce61fb2d1a3b076e7ab46dc341e3d51d9cd7982e6768768",
-      "version": "5.4.1"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-47d1607efc-869f94602bf46e8462df-26145c102c87.rpm",
+      "rpm_filename": "pkg-47d1607efc-869f94602bf46e8462df-26145c102c87.rpm",
+      "rpm_sha256": "929e70180786a5e5bd4513fa9109e573571c729d2536907e74428d5bf66c9743",
+      "source_sha256": "869f94602bf46e8462dfed231656411fbb376f8edf895d68fbbbc7bb25b93620",
+      "version": "5.5.0"
     },
     "zbar": {
       "architecture": "aarch64",
@@ -24219,11 +24211,11 @@
     },
     "zoxide": {
       "architecture": "aarch64",
-      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47102764340-1-001/pkg-653a3a4164-ea7de031267ace62bc7c-26145c102c87.rpm",
-      "rpm_filename": "pkg-653a3a4164-ea7de031267ace62bc7c-26145c102c87.rpm",
-      "rpm_sha256": "622cd9897e4618e17829e2a69d6ba2af01a9b3b6225b264233edbd2576da4127",
-      "source_sha256": "ea7de031267ace62bc7c98ff117ec7109aebd152ec54eea125d66d33d6d86c08",
-      "version": "0.10.0"
+      "asset_url": "https://github.com/Leonisaurov/dnf-for-termux/releases/download/dnf5-aarch64-47624951932-1-001/pkg-653a3a4164-1730027b50e57af1407e-26145c102c87.rpm",
+      "rpm_filename": "pkg-653a3a4164-1730027b50e57af1407e-26145c102c87.rpm",
+      "rpm_sha256": "5b5896f010c8e723ba37d56a2d13b955461212c6576f04c7d802f549d6cdb93d",
+      "source_sha256": "1730027b50e57af1407e37e4796211be4843bea64e4238034aa22f991f02a0ac",
+      "version": "0.11.0"
     },
     "zpaq": {
       "architecture": "aarch64",
