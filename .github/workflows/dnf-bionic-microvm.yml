@@ -81,7 +81,24 @@ jobs:
           bash proot-termux/termux-runtime/termux setup --arch aarch64
           rootfs="$HOME/.termux-runtime/rootfs"
           prefix="$rootfs/data/data/com.termux/files/usr"
-          test -x "$rootfs/system/bin/linker64"
+          runtime_prefix="$rootfs/data/data/com.termux/files/usr"
+          # TR-007: this pinned Termux Runtime keeps /system under the prefix.
+          # Carry the runtime-only system tree and shims into the disposable
+          # DNF prefix before replacing usr/, matching its documented Nix E2E.
+          if [ -d "$runtime_prefix/opt/aosp" ] && [ ! -e "$RUNNER_TEMP/dnf-bootstrap/opt/aosp" ]; then
+            mkdir -p "$RUNNER_TEMP/dnf-bootstrap/opt"
+            cp -a "$runtime_prefix/opt/aosp" "$RUNNER_TEMP/dnf-bootstrap/opt/aosp"
+            echo "Preserved Termux Runtime opt/aosp for /system/linker64"
+          fi
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$runtime_prefix/lib/$lib" ] && [ ! -e "$RUNNER_TEMP/dnf-bootstrap/lib/$lib" ]; then
+              mkdir -p "$RUNNER_TEMP/dnf-bootstrap/lib"
+              cp -a "$runtime_prefix/lib/$lib" "$RUNNER_TEMP/dnf-bootstrap/lib/$lib"
+              echo "Preserved runtime shim: $lib"
+            fi
+          done
+          test -x "$RUNNER_TEMP/dnf-bootstrap/opt/aosp/system/bin/linker64"
+          rm -rf "$prefix"
           mkdir -p "$prefix"
           cp -a "$RUNNER_TEMP/dnf-bootstrap/." "$prefix/"
           test -f "$prefix/bin/dnf5"
@@ -210,6 +227,6 @@ Traceback (most recent call last):
   File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/yaml/scanner.py", line 291, in stale_possible_simple_keys
     raise ScannerError("while scanning a simple key", key.mark,
 yaml.scanner.ScannerError: while scanning a simple key
-  in ".github/workflows/dnf-bionic-microvm.yml", line 90, column 1
+  in ".github/workflows/dnf-bionic-microvm.yml", line 107, column 1
 could not find expected ':'
-  in ".github/workflows/dnf-bionic-microvm.yml", line 93, column 54
+  in ".github/workflows/dnf-bionic-microvm.yml", line 110, column 54
