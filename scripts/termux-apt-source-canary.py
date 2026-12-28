@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Convert a tiny, explicitly selected set from signed optional Termux APT sources.
+
+This is a non-publishing qualification entry point. It verifies each source's
+InRelease and Packages digest, then uses the existing DEB-to-RPM converter. It
+keeps output repositories separate by source/ABI and rejects dependency-bearing
+canaries until dependency closure can be resolved under that source's policy.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.machinery
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = ROOT / "config/termux-apt-sources.json"
+DEFAULT_PLAN = ROOT / "config/termux-source-canary.json"
+APT = importlib.machinery.SourceFileLoader(
+    "termux_apt_converter", str(ROOT / "scripts/termux-apt-to-rpm.py")
+).load_module()
+
+
+class CanaryError(RuntimeError):
+    pass
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def fetch(url: str) -> bytes:
+    if not url.startswith("https://"):
+        raise CanaryError(f"refusing non-HTTPS source URL: {url}")
+    request = urllib.request.Request(url, headers={"User-Agent": "dnf-for-termux-source-canary/1"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise CanaryError(f"download failed for {url}: {error}") from error
+
+
+def verified_release(source_id: str, source: dict, arch: str,
+                     config_dir: Path) -> dict:
+    if arch not in source["architectures"]:
+        raise CanaryError(f"{source_id}: architecture {arch} is not declared")
+    key = config_dir / source["key_file"]
+    if not key.is_file():
+        raise CanaryError(f"{source_id}: pinned public key is missing: {key}")
+    base = source["base_url"].rstrip("/")
+    release_url = f"{base}/dists/{source['distribution']}/InRelease"
+    signed = fetch(release_url)
+    with tempfile.TemporaryDirectory(prefix="dnf-termux-source-gpg-") as temp:
+        home = Path(temp) / "gnupg"
+        home.mkdir(mode=0o700)
+        env = dict(os.environ, GNUPGHOME=str(home))
+        imported = subprocess.run(
+            ["gpg", "--batch", "--quiet", "--import", str(key)],
+            env=env, text=True, capture_output=True, check=False,
+        )
+        if imported.returncode:
+            raise CanaryError(f"{source_id}: cannot import pinned source key: {imported.stderr}")
+        listed = subprocess.run(
+            ["gpg", "--batch", "--with-colons", "--list-keys"],
+            env=env, text=True, capture_output=True, check=False,
+        )
+        primary_keys: list[str] = []
+        pending_primary = False
+        for line in listed.stdout.splitlines():
+            fields = line.split(":")
+            if fields[0] == "pub":
+                pending_primary = True
+            elif fields[0] == "fpr" and pending_primary:
+                primary_keys.append(fields[9])
+                pending_primary = False
+        if primary_keys != [source["key_fingerprint"]]:
+            raise CanaryError(
+                f"{source_id}: key file primary fingerprints {primary_keys!r} do not equal the pin"
+            )
+        signed_path = Path(temp) / "InRelease"
+        release_path = Path(temp) / "Release"
+        signed_path.write_bytes(signed)
+        result = subprocess.run(
+            ["gpg", "--batch", "--status-fd", "1", "--output", str(release_path),
+             "--decrypt", str(signed_path)],
+            env=env, text=True, capture_output=True, check=False,
+        )
+        valid = [line.split()[2] for line in result.stdout.splitlines()
+                 if line.startswith("[GNUPG:] VALIDSIG ")]
+        if result.returncode or valid != [source["key_fingerprint"]]:
+            raise CanaryError(
+                f"{source_id}: InRelease signer {valid!r} does not equal pinned fingerprint"
+            )
+        release_text = release_path.read_text(encoding="utf-8", errors="strict")
+    fields: dict[str, str] = {}
+    hashes: dict[str, tuple[str, int]] = {}
+    in_sha256 = False
+    for line in release_text.splitlines():
+        if line and not line[0].isspace() and ":" in line:
+            name, value = line.split(":", 1)
+            in_sha256 = name == "SHA256"
+            if name in {"Suite", "Codename", "Origin", "Label", "Date", "Architectures", "Components"}:
+                fields[name] = value.strip()
+            continue
+        if in_sha256 and line.strip():
+            parts = line.split()
+            if len(parts) == 3:
+                hashes[parts[2]] = (parts[0], int(parts[1]))
+    if arch not in fields.get("Architectures", "").split():
+        raise CanaryError(f"{source_id}: signed Release excludes architecture {arch}")
+    if source["component"] not in fields.get("Components", "").split():
+        raise CanaryError(f"{source_id}: signed Release excludes component {source['component']}")
+    relative = f"{source['component']}/binary-{arch}/Packages"
+    if relative not in hashes:
+        raise CanaryError(f"{source_id}: signed InRelease has no SHA256 for {relative}")
+    return {
+        "inrelease_url": release_url,
+        "inrelease_sha256": sha256_bytes(signed),
+        "release_fields": fields,
+        "index_relative_path": relative,
+        "index_sha256": hashes[relative][0],
+        "index_size": hashes[relative][1],
+        "key_fingerprint": valid[0],
+    }
+
+
+def source_packages(source_id: str, source: dict, arch: str,
+                    config_dir: Path) -> tuple[list[dict], dict]:
+    verified = verified_release(source_id, source, arch, config_dir)
+    index_url = (
+        f"{source['base_url'].rstrip('/')}/dists/{source['distribution']}/"
+        f"{verified['index_relative_path']}"
+    )
+    index = fetch(index_url)
+    if len(index) != verified["index_size"] or sha256_bytes(index) != verified["index_sha256"]:
+        raise CanaryError(f"{source_id}: Packages does not match signed InRelease")
+    try:
+        records = APT.parse_deb822(index.decode("utf-8", errors="strict"))
+    except (UnicodeError, APT.ConversionError) as error:
+        raise CanaryError(f"{source_id}: malformed signed Packages index: {error}") from error
+    packages = []
+    for record in records:
+        name = record.get("Package", "")
+        package_arch = record.get("Architecture", "")
+        if not name or package_arch not in {arch, "all"}:
+            continue
+        if not record.get("Filename", "").startswith("pool/"):
+            raise CanaryError(f"{source_id}: unsafe package path for {name}")
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", record.get("SHA256", "")):
+            raise CanaryError(f"{source_id}: missing SHA256 for {name}")
+        record["_repo_base"] = source["base_url"].rstrip("/")
+        record["_source_id"] = source_id
+        record["_source_abi"] = source["abi"]
+        record["_source_priority"] = source["priority"]
+        packages.append(record)
+    if not packages:
+        raise CanaryError(f"{source_id}: signed index contains no {arch}/all packages")
+    verified.update({"index_url": index_url, "index_sha256": sha256_bytes(index), "packages": len(packages)})
+    return packages, verified
+
+
+def latest_package(packages: list[dict], package_name: str, arch: str) -> dict:
+    candidates = [package for package in packages if package["Package"] == package_name]
+    if not candidates:
+        raise CanaryError(f"package {package_name!r} is absent from its signed source")
+    selected = candidates[0]
+    for candidate in candidates[1:]:
+        if APT.debian_version_matches(candidate["Version"], ">>", selected["Version"]):
+            selected = candidate
+        elif APT.debian_version_matches(candidate["Version"], "=", selected["Version"]):
+            if candidate["Architecture"] == arch and selected["Architecture"] == "all":
+                selected = candidate
+            elif candidate["Architecture"] == selected["Architecture"] and candidate["SHA256"] != selected["SHA256"]:
+                raise CanaryError(f"ambiguous same-version copies of {package_name}")
+    return selected
+
+
+def allowed_dependency(source: dict, candidate: dict, package_name: str) -> bool:
+    """Whether an indexed package may satisfy a dependency from this source."""
+    source_id = candidate.get("_source_id", "")
+    if source_id not in source.get("allowed_dependencies", []):
+        return False
+    if candidate.get("_source_abi") == source.get("abi"):
+        return True
+    return (
+        source.get("cross_abi_policy") == "allowlist"
+        and package_name in source.get("cross_abi_allowlist", [])
+        and source.get("abi") == "glibc"
+        and candidate.get("_source_abi") == "bionic"
+    )
+
+
+def choose_dependency(source: dict, package_name: str, candidates: list[dict],
+                      operator: str = "", required_version: str = "") -> dict:
+    eligible = [candidate for candidate in candidates
+                if candidate["Package"] == package_name
+                and allowed_dependency(source, candidate, package_name)
+                and APT.debian_version_matches(candidate["Version"], operator, required_version)]
+    if not eligible:
+        raise CanaryError(f"no dependency candidate for {package_name} within ABI/source policy")
+    top_priority = max(candidate["_source_priority"] for candidate in eligible)
+    top = [candidate for candidate in eligible if candidate["_source_priority"] == top_priority]
+    identities = {(candidate["Version"], candidate["SHA256"]) for candidate in top}
+    if len(identities) != 1:
+        raise CanaryError(f"equal-priority version/checksum conflict for {package_name}")
+    return top[0]
+
+
+def source_conflicts(indexes: dict[str, list[dict]], sources: dict) -> list[dict]:
+    by_name: dict[str, list[tuple[str, dict]]] = {}
+    for sid, records in indexes.items():
+        for package in records:
+            by_name.setdefault(package["Package"], []).append((sid, package))
+    conflicts = []
+    for name, records in sorted(by_name.items()):
+        source_ids = {sid for sid, _ in records}
+        if len(records) < 2:
+            continue
+        ordered = sorted(records, key=lambda pair: (-sources[pair[0]]["priority"], pair[0]))
+        conflicts.append({
+            "name": name,
+            "cross_source": len(source_ids) > 1,
+            "candidates": [{"source": sid, "abi": sources[sid]["abi"],
+                            "priority": sources[sid]["priority"],
+                            "version": package["Version"], "sha256": package["SHA256"]}
+                           for sid, package in ordered],
+            "preferred_within_abi": {
+                abi: next(sid for sid, _ in ordered if sources[sid]["abi"] == abi)
+                for abi in dict.fromkeys(sources[sid]["abi"] for sid, _ in ordered)
+            },
+        })
+    return conflicts
+
+
+def run_canary(config_path: Path, plan_path: Path, arch: str,
+               work: Path, output: Path) -> dict:
+    config = json.loads(config_path.read_text())
+    plan = json.loads(plan_path.read_text())
+    sources = config["sources"]
+    requested = plan["packages"]
+    if plan.get("arch") and plan["arch"] != arch:
+        raise CanaryError(f"plan architecture {plan['arch']} does not match requested {arch}")
+    source_ids = list(dict.fromkeys([*plan.get("inventory_sources", []), *requested.keys()]))
+    if not source_ids:
+        raise CanaryError("canary plan has no sources")
+    if "termux-main" not in source_ids:
+        raise CanaryError("termux-main must be inventoried for priority/conflict comparison")
+    if set(source_ids) - set(sources):
+        raise CanaryError(f"unknown source IDs: {sorted(set(source_ids)-set(sources))}")
+    indexes: dict[str, list[dict]] = {}
+    verifications: dict[str, dict] = {}
+    for sid in source_ids:
+        indexes[sid], verifications[sid] = source_packages(
+            sid, sources[sid], arch, config_path.parent
+        )
+
+    selected: list[tuple[str, dict]] = []
+    for sid, names in requested.items():
+        if sid == "termux-main":
+            raise CanaryError("this canary slice intentionally converts optional sources only")
+        for name in names:
+            package = latest_package(indexes[sid], name, arch)
+            if package.get("Pre-Depends") or package.get("Depends"):
+                raise CanaryError(
+                    f"{sid}/{name} has dependencies; canary must stay dependency-free"
+                )
+            selected.append((sid, package))
+
+    conflicts = source_conflicts(indexes, sources)
+
+    output.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "schema": 1,
+        "arch": arch,
+        "source_registry": config.get("source_registry", ""),
+        "verified_sources": verifications,
+        "source_name_conflicts": conflicts,
+        "packages": [],
+    }
+    for source_id, package in selected:
+        source = sources[source_id]
+        package_work = work / "convert" / source_id
+        deb_path = package_work / "debs" / Path(package["Filename"]).name
+        deb_path.parent.mkdir(parents=True, exist_ok=True)
+        data = fetch(f"{source['base_url'].rstrip('/')}/{package['Filename']}")
+        digest = sha256_bytes(data)
+        if digest != package["SHA256"]:
+            raise CanaryError(f"{source_id}/{package['Package']}: DEB SHA256 mismatch")
+        deb_path.write_bytes(data)
+        source_output = output / source_id
+        source_output.mkdir(parents=True, exist_ok=True)
+        rpm_path = APT.write_rpm(package, deb_path, source_output, package_work, arch)
+        rpm_digest = APT.sha256(rpm_path)
+        manifest["packages"].append({
+            "source": source_id,
+            "abi": source["abi"],
+            "priority": source["priority"],
+            "trust": source["trust"],
+            "name": package["Package"],
+            "version": package["Version"],
+            "architecture": package["Architecture"],
+            "deb_sha256": digest,
+            "rpm_sha256": rpm_digest,
+            "rpm_filename": rpm_path.name,
+            "dependencies": [],
+        })
+    (output / "source-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    return manifest
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
+    parser.add_argument("--arch", choices=("aarch64", "x86_64"), default="aarch64")
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        report = run_canary(args.config, args.plan, args.arch, args.work, args.out)
+    except (CanaryError, APT.ConversionError, KeyError, OSError,
+            json.JSONDecodeError, subprocess.SubprocessError) as error:
+        print(f"source-canary: {error}", file=sys.stderr)
+        return 1
+    print(f"converted {len(report['packages'])} optional packages into separate source repos")
+    print(f"verified {len(report['verified_sources'])} signed source indexes; "
+          f"observed {len(report['source_name_conflicts'])} cross-source duplicate names")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

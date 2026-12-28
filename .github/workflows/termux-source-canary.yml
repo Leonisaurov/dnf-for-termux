@@ -1,0 +1,40 @@
+name: termux-source-canary
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install non-publishing conversion tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip
+      - name: Verify signed optional APT sources and convert canaries
+        run: |
+          set -euo pipefail
+          python3 scripts/termux-apt-source-canary.py \
+            --arch aarch64 --work source-canary-work --out source-canary-out
+          for source_dir in source-canary-out/termux-*; do
+            [ -d "$source_dir" ] || continue
+            bash scripts/mkrepo.sh "$source_dir"
+            test -s "$source_dir/repodata/repomd.xml"
+            rpm_file="$(find "$source_dir" -maxdepth 1 -type f -name '*.rpm' -print -quit)"
+            test -n "$rpm_file"
+            rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file"
+          done
+          zip -qr source-canary.zip source-canary-out
+          sha256sum source-canary.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-source-canary-aarch64
+          path: source-canary.zip
+          if-no-files-found: error
+          retention-days: 7
