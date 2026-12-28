@@ -99,6 +99,15 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn('download_project_rpms\n  apply_project_rpm_override\n  populate_rpmdb', script)
         self.assertIn('rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$PROJECT_RPM_OVERRIDE_KEY"', script)
 
+    def test_project_repo_key_is_imported_before_local_rpm_signature_checks(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        download = script.split("download_project_rpms() {", 1)[1].split("# Replace exactly one project RPM", 1)[0]
+        pin = download.index("scripts/verify-repo-keyring.py")
+        rpm_import = download.index('rpm --define "_dbpath $HOME/rpmdb" --import "$repo_state/termux-rpm.gpg"')
+        signature_check = download.index('rpm -K --define "_dbpath $HOME/rpmdb" "$WORK/rpms-project/"*.rpm')
+        self.assertLess(pin, rpm_import)
+        self.assertLess(rpm_import, signature_check)
+
 
 class PublishedRepodataTests(unittest.TestCase):
     def test_single_line_repomd_with_three_locations_and_mixed_href_forms(self):
