@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Convert a tiny, explicitly selected set from signed optional Termux APT sources.
 
-This is a non-publishing qualification entry point. It verifies each source's
-InRelease and Packages digest, then uses the existing DEB-to-RPM converter. It
-keeps output repositories separate by source/ABI and rejects dependency-bearing
-canaries until dependency closure can be resolved under that source's policy.
+This non-publishing qualification entry point verifies each source's InRelease
+and Packages digest, then resolves dependency closure under source/ABI policy
+before using the existing DEB-to-RPM converter.
 """
 from __future__ import annotations
 
@@ -13,6 +12,7 @@ import hashlib
 import importlib.machinery
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -153,7 +153,10 @@ def source_packages(source_id: str, source: dict, arch: str,
         package_arch = record.get("Architecture", "")
         if not name or package_arch not in {arch, "all"}:
             continue
-        if not record.get("Filename", "").startswith("pool/"):
+        filename = record.get("Filename", "")
+        if (not filename.startswith("pool/") or "\\" in filename
+                or posixpath.normpath(filename) != filename
+                or any(part in {"", ".", ".."} for part in filename.split("/"))):
             raise CanaryError(f"{source_id}: unsafe package path for {name}")
         if not re.fullmatch(r"[0-9a-fA-F]{64}", record.get("SHA256", "")):
             raise CanaryError(f"{source_id}: missing SHA256 for {name}")
@@ -215,6 +218,88 @@ def choose_dependency(source: dict, package_name: str, candidates: list[dict],
     return top[0]
 
 
+def _provider_matches(package: dict, name: str, operator: str, version: str) -> bool:
+    """Check a package name or Debian Provides entry without relaxing versions."""
+    if package["Package"] == name:
+        return APT.debian_version_matches(package["Version"], operator, version)
+    for item in APT.split_relation(package.get("Provides", ""), ","):
+        atom = APT.parse_atom(item)
+        if not atom or atom[0] != name:
+            continue
+        _, provided_operator, provided_version = atom
+        if operator and (provided_operator != "=" or not provided_version):
+            continue
+        if operator and not APT.debian_version_matches(provided_version, operator, version):
+            continue
+        return True
+    return False
+
+
+def _choose_atom(source: dict, atom: tuple[str, str, str], candidates: list[dict]) -> dict:
+    name, operator, version = atom
+    eligible = [candidate for candidate in candidates
+                if allowed_dependency(source, candidate, name)
+                and _provider_matches(candidate, name, operator, version)]
+    if not eligible:
+        raise CanaryError(f"no dependency candidate for {name} within ABI/source policy")
+    priority = max(item["_source_priority"] for item in eligible)
+    preferred = [item for item in eligible if item["_source_priority"] == priority]
+    top = preferred[0]
+    for item in preferred[1:]:
+        if APT.debian_version_matches(item["Version"], ">>", top["Version"]):
+            top = item
+        elif APT.debian_version_matches(item["Version"], "=", top["Version"]):
+            if item["SHA256"] != top["SHA256"] or item["_source_id"] != top["_source_id"]:
+                raise CanaryError(f"equal-priority version/checksum conflict for {name}")
+    return top
+
+
+def resolve_dependency_closure(seed_source: str, seed: dict,
+                               indexes: dict[str, list[dict]], sources: dict,
+                               arch: str) -> list[tuple[str, dict]]:
+    """Resolve one seed and its dependency closure, preserving source and ABI rules."""
+    pool = [package for records in indexes.values() for package in records]
+    selected: dict[tuple[str, str, str], tuple[str, dict]] = {}
+    pending = [(seed_source, seed)]
+    while pending:
+        source_id, package = pending.pop(0)
+        identity = (source_id, package["Package"], package["Version"])
+        if identity in selected:
+            continue
+        selected[identity] = (source_id, package)
+        source = sources[source_id]
+        for field in ("Pre-Depends", "Depends"):
+            for group in APT.split_relation(package.get(field, ""), ","):
+                choices = []
+                errors = []
+                for alternative in APT.split_relation(group, "|"):
+                    if not APT.relation_applies(alternative, arch):
+                        continue
+                    atom = APT.parse_atom(alternative)
+                    if atom is None:
+                        errors.append(alternative)
+                    else:
+                        choices.append(atom)
+                if errors:
+                    raise CanaryError(f"cannot parse {field} of {package['Package']}: "
+                                      + "; ".join(errors))
+                if not choices:
+                    # Every alternative was excluded by a Debian architecture restriction.
+                    continue
+                resolved = None
+                for atom in choices:
+                    try:
+                        resolved = _choose_atom(source, atom, pool)
+                        break
+                    except CanaryError as error:
+                        if "no dependency candidate" not in str(error):
+                            raise
+                if resolved is None:
+                    raise CanaryError(f"cannot resolve {field} of {package['Package']}: {group}")
+                pending.append((resolved["_source_id"], resolved))
+    return list(selected.values())
+
+
 def source_conflicts(indexes: dict[str, list[dict]], sources: dict) -> list[dict]:
     by_name: dict[str, list[tuple[str, dict]]] = {}
     for sid, records in indexes.items():
@@ -256,6 +341,17 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
     source_ids = list(dict.fromkeys([*plan.get("inventory_sources", []), *requested.keys()]))
     if not source_ids:
         raise CanaryError("canary plan has no sources")
+    # Load every source permitted to satisfy an edge from a requested source.
+    # Otherwise absence from the partial index set could silently change resolution.
+    pending_sources = list(source_ids)
+    while pending_sources:
+        sid = pending_sources.pop()
+        if sid not in sources:
+            raise CanaryError(f"unknown source ID: {sid}")
+        for dependency_source in sources[sid].get("allowed_dependencies", []):
+            if dependency_source not in source_ids:
+                source_ids.append(dependency_source)
+                pending_sources.append(dependency_source)
     if "termux-main" not in source_ids:
         raise CanaryError("termux-main must be inventoried for priority/conflict comparison")
     if set(source_ids) - set(sources):
@@ -273,11 +369,12 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
             raise CanaryError("this canary slice intentionally converts optional sources only")
         for name in names:
             package = latest_package(indexes[sid], name, arch)
-            if package.get("Pre-Depends") or package.get("Depends"):
-                raise CanaryError(
-                    f"{sid}/{name} has dependencies; canary must stay dependency-free"
-                )
-            selected.append((sid, package))
+            selected.extend(resolve_dependency_closure(sid, package, indexes, sources, arch))
+
+    unique_selected = {}
+    for source_id, package in selected:
+        unique_selected[(source_id, package["Package"], package["Version"])] = (source_id, package)
+    selected = list(unique_selected.values())
 
     conflicts = source_conflicts(indexes, sources)
 
@@ -315,7 +412,14 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
             "deb_sha256": digest,
             "rpm_sha256": rpm_digest,
             "rpm_filename": rpm_path.name,
-            "dependencies": [],
+            "dependencies": [
+                {"name": dependency["Package"], "version": dependency["Version"],
+                 "source": dependency_source}
+                for dependency_source, dependency in resolve_dependency_closure(
+                    source_id, package, indexes, sources, arch
+                ) if (dependency_source, dependency["Package"], dependency["Version"])
+                   != (source_id, package["Package"], package["Version"])
+            ],
         })
     (output / "source-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return manifest
@@ -337,7 +441,7 @@ def main() -> int:
         return 1
     print(f"converted {len(report['packages'])} optional packages into separate source repos")
     print(f"verified {len(report['verified_sources'])} signed source indexes; "
-          f"observed {len(report['source_name_conflicts'])} cross-source duplicate names")
+          f"observed {len(report['source_name_conflicts'])} duplicate-name groups")
     return 0
 
 

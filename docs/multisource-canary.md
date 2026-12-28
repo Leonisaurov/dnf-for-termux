@@ -47,10 +47,16 @@ into one package directory.
 
 ## Actual conversion slice
 
-The plan fetches the signed indexes for main, X11, root, TUR stable, and glibc,
-then verifies the signed SHA256 of each selected DEB before conversion. The
-four selected records currently have no `Depends` or `Pre-Depends`, so this
-small slice does not claim dependency-closure conversion:
+The follow-up plan fetches every signed index permitted by the selected
+sources' `allowed_dependencies`, then verifies the signed SHA256 of each DEB.
+The planner understands Debian alternatives, architecture restrictions,
+versioned `Provides`, and exact version operators. It chooses the highest
+priority eligible source, keeps Bionic and glibc dependencies isolated, and
+fails closed on unparseable relations, missing candidates, and equal-priority
+same-version checksum conflicts. It does not choose Pacman packages.
+
+The seed set includes the earlier X11, root, TUR stable, and glibc records plus
+one bounded candidate from each remaining TUR component:
 
 | Source | Package | Signed version | DEB size | ABI |
 | --- | --- | --- | ---: | --- |
@@ -58,11 +64,23 @@ small slice does not claim dependency-closure conversion:
 | `termux-root` | `authbind` | `2.2.0-1` | 14,456 B | Bionic, aarch64 |
 | `termux-tur` | `hello-tur` | `0.3` | 2,308 B | Bionic, aarch64 |
 | `termux-glibc` | `libltdl-glibc` | `2.6.2` | 824 B | glibc, aarch64 |
+| `termux-tur-continuous` | `hello-tur-continuous` | `0.1` | 2,240 B | Bionic, aarch64 |
+| `termux-tur-multilib` | `bin32-iconv` | `1.17` | 10,300 B | Bionic, aarch64 |
+| `termux-tur-on-device` | `hello-tur-on-device` | `1:0.1-2` | 2,260 B | Bionic, aarch64 |
+| `termux-tur-hacking` | `nbtscan` | `1.7.2` | 13,016 B | Bionic, aarch64 |
+| `termux-tur-nightly` | `hello-tur-nightly` | `0.1` | 2,328 B | Bionic, aarch64 |
+
+The multilib seed has the exact dependency `lib32-libiconv (= 1.17)`; the
+closure includes that same-source package (579,796 B from the signed index).
+The other four TUR subcomponent seeds are dependency-free smoke conversions.
+This is a source-coverage slice, not a complete conversion of any TUR catalog.
 
 `termux-apt-source-canary.py` creates one output directory per source; the
 canary workflow runs `mkrepo.sh` in each directory to create separate RPM
-repodata trees, then uploads only an ephemeral artifact. It
-does not sign with the production RPM key, publish Releases or Pages, or alter
+repodata trees, signs staged RPMs and detached `repomd.xml.asc` files with an
+ephemeral runner-only fixture key, verifies those signatures, then uploads
+only a short-lived artifact. It does not use production RPM secrets, publish
+Releases or Pages, or alter
 the scheduled main-only repo workflow. The normal entry point is:
 
 ```bash
@@ -71,16 +89,15 @@ python3 scripts/termux-apt-source-canary.py \
 ```
 
 Run `.github/workflows/termux-source-canary.yml` for the real conversion
-canary. It runs only on explicit workflow dispatch. The existing converter
+canary. It runs on the dedicated branch push or explicit workflow dispatch.
+The existing converter
 `termux-apt-to-rpm.py build` and scheduled repository producer remain main-only
 until a wider dependency and package-file collision audit passes.
 
 ## Remaining scope
 
-This proves signed index handling and conversion only for four dependency-free
-packages. It does not convert all X11, root, TUR subcomponents, glibc, or the
-Pacman mirrors; it does not establish an installable full multi-repo dependency
-closure or runtime behavior. TUR continuous, multilib, hacking, nightly, and
-on-device indexes were signature-verified and inventoried but not converted
-here. Pacman inputs remain excluded until they show supported coverage beyond
-the signed Debian sources.
+This qualifies one small dependency closure and one bounded conversion from
+each of the five TUR subcomponents. It does not convert the full X11, root,
+TUR, or glibc catalogs, establish a complete multi-repo transaction, or prove
+Termux runtime behavior. Pacman inputs remain excluded until they show
+supported coverage beyond the signed Debian sources.

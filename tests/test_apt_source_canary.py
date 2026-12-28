@@ -26,7 +26,85 @@ def candidate(source_id, abi, priority, version="1.0", digest="a" * 64):
     }
 
 
+def package(source_id, abi, priority, name, version="1.0", depends="", provides="",
+            digest="a" * 64):
+    return {
+        "Package": name, "Version": version, "Architecture": "aarch64",
+        "Depends": depends, "Pre-Depends": "", "Provides": provides,
+        "SHA256": digest, "_source_id": source_id, "_source_abi": abi,
+        "_source_priority": priority,
+    }
+
+
 class SourcePolicyTests(unittest.TestCase):
+    def test_dependency_closure_resolves_exact_version_and_alternative_provide(self):
+        source = dict(CONFIG["sources"]["termux-tur-multilib"])
+        seed = package("termux-tur-multilib", "bionic", 65, "bin32-iconv",
+                       depends="virtual-iconv (>= 1.17) | missing")
+        provider = package("termux-tur-multilib", "bionic", 65, "lib32-libiconv",
+                           "1.17", provides="virtual-iconv (= 1.17)")
+        closure = canary.resolve_dependency_closure(
+            "termux-tur-multilib", seed,
+            {"termux-tur-multilib": [seed, provider]},
+            {"termux-tur-multilib": source}, "aarch64")
+        self.assertEqual([item[1]["Package"] for item in closure],
+                         ["bin32-iconv", "lib32-libiconv"])
+
+    def test_dependency_closure_skips_excluded_architecture_group(self):
+        source = dict(CONFIG["sources"]["termux-tur-multilib"])
+        seed = package("termux-tur-multilib", "bionic", 65, "bin32-iconv",
+                       depends="virtual-iconv [amd64]")
+        closure = canary.resolve_dependency_closure(
+            "termux-tur-multilib", seed, {"termux-tur-multilib": [seed]},
+            {"termux-tur-multilib": source}, "aarch64")
+        self.assertEqual(len(closure), 1)
+
+    def test_dependency_closure_prefers_main_for_same_abi(self):
+        x11 = dict(CONFIG["sources"]["termux-x11"])
+        seed = package("termux-x11", "bionic", 90, "xorg-client", depends="libx11")
+        main = package("termux-main", "bionic", 100, "libx11", "1.0", digest="b" * 64)
+        x11_copy = package("termux-x11", "bionic", 90, "libx11", "2.0", digest="c" * 64)
+        closure = canary.resolve_dependency_closure(
+            "termux-x11", seed,
+            {"termux-x11": [seed, x11_copy], "termux-main": [main]},
+            CONFIG["sources"], "aarch64")
+        self.assertEqual(closure[1][1]["_source_id"], "termux-main")
+
+    def test_dependency_closure_rejects_unlisted_abi_and_version_fallback(self):
+        glibc = dict(CONFIG["sources"]["termux-glibc"])
+        seed = package("termux-glibc", "glibc", 85, "glibc-app", depends="libx11 (= 9)")
+        bionic = package("termux-main", "bionic", 100, "libx11", "1.0")
+        with self.assertRaisesRegex(canary.CanaryError, "cannot resolve"):
+            canary.resolve_dependency_closure(
+                "termux-glibc", seed,
+                {"termux-glibc": [seed], "termux-main": [bionic]},
+                CONFIG["sources"], "aarch64")
+
+    def test_source_index_rejects_traversal_filename_before_download(self):
+        record = ("Package: escape\nVersion: 1.0\nArchitecture: aarch64\n"
+                  "Filename: pool/../escape.deb\nSHA256: " + "a" * 64 + "\n\n")
+        verified = {"index_relative_path": "main/binary-aarch64/Packages",
+                    "index_size": len(record.encode()),
+                    "index_sha256": hashlib.sha256(record.encode()).hexdigest()}
+        with patch.object(canary, "verified_release", return_value=verified), \
+             patch.object(canary, "fetch", return_value=record.encode()):
+            with self.assertRaisesRegex(canary.CanaryError, "unsafe package path"):
+                canary.source_packages("termux-main", CONFIG["sources"]["termux-main"],
+                                        "aarch64", ROOT / "config")
+
+    def test_dependency_closure_fails_on_equal_priority_conflict(self):
+        source = dict(CONFIG["sources"]["termux-x11"])
+        source["allowed_dependencies"] = ["termux-x11", "termux-root"]
+        seed = package("termux-x11", "bionic", 90, "app", depends="libshared")
+        left = package("termux-x11", "bionic", 90, "libshared", "1.0", digest="b" * 64)
+        right = package("termux-root", "bionic", 90, "libshared", "1.0", digest="c" * 64)
+        sources = {"termux-x11": source, "termux-root": source}
+        with self.assertRaisesRegex(canary.CanaryError, "equal-priority"):
+            canary.resolve_dependency_closure(
+                "termux-x11", seed,
+                {"termux-x11": [seed, left], "termux-root": [right]},
+                sources, "aarch64")
+
     def test_main_priority_wins_same_abi_dependency_collision(self):
         source = CONFIG["sources"]["termux-x11"]
         picked = canary.choose_dependency(source, "shared-name", [
@@ -144,10 +222,12 @@ class SourcePolicyTests(unittest.TestCase):
             finally:
                 os.chdir(old_cwd)
 
-    def test_canary_plan_is_optional_and_dependency_free(self):
+    def test_canary_plan_is_optional_and_source_bounded(self):
         plan = json.loads((ROOT / "config/termux-source-canary.json").read_text())
         self.assertEqual(set(plan["packages"]), {
             "termux-x11", "termux-root", "termux-tur", "termux-glibc",
+            "termux-tur-continuous", "termux-tur-multilib", "termux-tur-on-device",
+            "termux-tur-hacking", "termux-tur-nightly",
         })
         self.assertIn("termux-main", plan["inventory_sources"])
         self.assertEqual(CONFIG["sources"]["termux-main"]["priority"], 100)

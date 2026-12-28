@@ -5,6 +5,11 @@
     "termux-x11": ["xorg-fonts-alias"],
     "termux-root": ["authbind"],
     "termux-tur": ["hello-tur"],
+    "termux-tur-continuous": ["hello-tur-continuous"],
+    "termux-tur-multilib": ["bin32-iconv"],
+    "termux-tur-on-device": ["hello-tur-on-device"],
+    "termux-tur-hacking": ["nbtscan"],
+    "termux-tur-nightly": ["hello-tur-nightly"],
     "termux-glibc": ["libltdl-glibc"]
   },
   "inventory_sources": ["termux-main"]

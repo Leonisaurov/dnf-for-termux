@@ -4,13 +4,14 @@ on:
   push:
     branches:
       - feat/termux-multisource-slice
+      - feat/multisource-closure-canary
     paths:
       - ".github/workflows/termux-source-canary.yml"
       - "scripts/termux-apt-source-canary.py"
       - "scripts/termux-apt-to-rpm.py"
       - "scripts/mkrepo.sh"
-      - "config/termux-apt-sources.json"
       - "config/termux-source-canary.json"
+      - "config/termux-apt-sources.json"
       - "config/termux-autobuilds.gpg"
       - "config/tur-autobuilds.gpg"
       - "tests/test_apt_source_canary.py"
@@ -37,12 +38,35 @@ jobs:
             --arch aarch64 --work source-canary-work --out source-canary-out
           for source_dir in source-canary-out/termux-*; do
             [ -d "$source_dir" ] || continue
-            bash scripts/mkrepo.sh "$source_dir"
-            test -s "$source_dir/repodata/repomd.xml"
             rpm_file="$(find "$source_dir" -maxdepth 1 -type f -name '*.rpm' -print -quit)"
             test -n "$rpm_file"
             rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file"
           done
+      - name: Sign canary RPMs and metadata with an ephemeral fixture key
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/ephemeral-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF Termux canary fixture <fixture@invalid>' rsa2048 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/canary-public.gpg"
+          rpm --import "$RUNNER_TEMP/canary-public.gpg"
+          gpg_bin="$(command -v gpg)"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$gpg_bin" > "$HOME/.rpmmacros"
+          find source-canary-out -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          for rpm_file in source-canary-out/termux-*/*.rpm; do
+            rpm -K "$rpm_file"
+            rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file"
+          done
+          for source_dir in source-canary-out/termux-*; do
+            bash scripts/mkrepo.sh "$source_dir"
+            test -s "$source_dir/repodata/repomd.xml"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+            gpg --batch --verify "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+          done
+          cp "$RUNNER_TEMP/canary-public.gpg" source-canary-out/fixture-public.gpg
           zip -qr source-canary.zip source-canary-out
           sha256sum source-canary.zip
       - uses: actions/upload-artifact@v4
