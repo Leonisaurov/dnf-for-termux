@@ -19,7 +19,11 @@ permissions:
 
 jobs:
   rebuild-and-stage:
-    runs-on: ubuntu-24.04
+    # DNF5 is packaged as aarch64 RPM; rpmbuild's target platform macros are
+    # only configured natively on an ARM64 runner (the repo's deploy workflow
+    # documents the same constraint). The Termux NDK build itself remains
+    # pinned to its official aarch64 builder image below.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     env:
       TERMUX_PACKAGES_COMMIT: 29937c5b2c9dd661ed4afd4b378b3efdcb80ade8
