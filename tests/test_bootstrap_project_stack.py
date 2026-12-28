@@ -77,6 +77,13 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn('scripts/verify-bootstrap-rpmdb.py', verify)
         self.assertLess(verify.index('scripts/verify-bootstrap-rpmdb.py'), verify.index('archive_count='))
 
+    def test_bootstrap_checks_project_fmt_abi_on_extracted_archive(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        verify = script.split("verify_outputs() {", 1)[1].split("# --- PASO 14:", 1)[0]
+        abi_check = 'scripts/verify-bootstrap-elf-abi.py' in verify
+        self.assertTrue(abi_check)
+        self.assertLess(verify.index('unzip -q "$zipfile"'), verify.index("verify-bootstrap-elf-abi.py"))
+
 
 class PublishedRepodataTests(unittest.TestCase):
     def test_single_line_repomd_with_three_locations_and_mixed_href_forms(self):
