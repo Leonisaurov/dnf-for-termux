@@ -1,0 +1,186 @@
+name: dnf-bionic-microvm
+
+on:
+  push:
+    branches: [qualify/dnf-bionic-microvm-c485888]
+    paths:
+      - ".github/workflows/dnf-bionic-microvm.yml"
+      - ".github/scripts/dnf-bionic-e2e.sh"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  dnf5-in-bionic-microvm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      DNF_ARCHIVE_SHA256: 48bafb986080ee3d95272a6d9fe90fcf36745676db3b79982c4226237a2dd8ca
+      DNF_ARTIFACT_RUN_ID: "52221967774"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Verify qualification inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c485888692e29b08681c48f1b340ff61f05d485f
+          test "$(uname -m)" = aarch64
+          printf 'Qualification base: %s\n' c485888692e29b08681c48f1b340ff61f05d485f
+          printf 'Runner architecture: %s\n' "$(uname -m)"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Download and verify the signed-bootstrap artifact
+        uses: actions/download-artifact@v4
+        with:
+          repository: Leonisaurov/dnf-for-termux
+          run-id: ${{ env.DNF_ARTIFACT_RUN_ID }}
+          github-token: ${{ github.token }}
+          name: bootstrap-qualification-aarch64
+          path: ${{ runner.temp }}/dnf-artifact
+
+      - name: Verify exact bootstrap and ARM64 Bionic entry point
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/dnf-artifact/bootstrap-aarch64.zip"
+          test -s "$archive"
+          printf '%s  %s\n' "$DNF_ARCHIVE_SHA256" "$archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/dnf-bootstrap"
+          unzip -q "$archive" -d "$RUNNER_TEMP/dnf-bootstrap"
+          dnf="$RUNNER_TEMP/dnf-bootstrap/bin/dnf5"
+          test -f "$dnf"
+          file "$dnf"
+          readelf -h "$dnf" | grep -E 'Machine:.*AArch64'
+          readelf -l "$dnf" | grep -E 'Requesting program interpreter:.*linker64'
+          test -s "$RUNNER_TEMP/dnf-bootstrap/SYMLINKS.txt"
+
+      - name: Install pinned microVM build dependencies
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft* /etc/apt/sources.list.d/azure* || true
+          sudo apt-get update
+          sudo apt-get install --yes build-essential flex bison bc libssl-dev \
+            libelf-dev m4 pkg-config libtalloc-dev jq curl ca-certificates \
+            xz-utils openssl qemu-system-arm qemu-utils e2fsprogs fakeroot clang lld
+
+      - name: Install pinned Android NDK and build the Bionic shim
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          test -x "$SDKMANAGER"
+          yes | timeout 300 "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          timeout 1800 "$SDKMANAGER" --install "ndk;29.0.14206865"
+          NDK="$SDK/ndk/29.0.14206865"
+          test -f "$NDK/source.properties"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
+          bash proot-termux/termux-runtime/scripts/build-bionic-compat.sh
+          test -s proot-termux/termux-runtime/src/libbionic-compat-aarch64.so
+
+      - name: Build the pinned Termux Runtime MicroVM and provision its Bionic rootfs
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/termux-runtime/microvm/build-microvm.sh \
+            --arch aarch64 --out "$RUNNER_TEMP/microvm-image" --jobs 4
+          python3 proot-termux/proot/scripts/build-native.sh --skip-package
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            SELINUX_SOURCE_CACHE="$GITHUB_WORKSPACE/.ci/selinux-src-cache" \
+            bash proot-termux/termux-runtime/scripts/build-selinux-tools.sh
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            bash proot-termux/termux-runtime/build.sh
+          bash proot-termux/termux-runtime/termux setup --arch aarch64
+          rootfs="$HOME/.termux-runtime/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$RUNNER_TEMP/dnf-bootstrap/." "$prefix/"
+          python3 - "$prefix" <<'PY'
+          import os, sys
+          prefix = sys.argv[1]
+          manifest = os.path.join(prefix, "SYMLINKS.txt")
+          with open(manifest, encoding="utf-8") as fh:
+              rows = [line.rstrip("\n") for line in fh if line.strip()]
+          for row in rows:
+              target, sep, relpath = row.partition("←")
+              if not sep or not relpath or os.path.isabs(relpath):
+                  raise SystemExit(f"invalid Termux SYMLINKS.txt row: {row!r}")
+              link = os.path.join(prefix, relpath)
+              if os.path.commonpath([prefix, os.path.abspath(link)]) != prefix:
+                  raise SystemExit(f"symlink escapes Termux prefix: {relpath!r}")
+              os.makedirs(os.path.dirname(link), exist_ok=True)
+              if os.path.lexists(link):
+                  if os.path.isdir(link) and not os.path.islink(link):
+                      raise SystemExit(f"unexpected directory at symlink path: {relpath}")
+                  os.unlink(link)
+              os.symlink(target, link)
+          print(f"Recreated {len(rows)} Termux bootstrap symlinks in the isolated guest rootfs")
+          PY
+          install -m 0755 .github/scripts/dnf-bionic-e2e.sh \
+            "$prefix/bin/dnf-bionic-e2e.sh"
+
+      - name: Build and boot the enforcing Android ARM64 microVM
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          clang -fuse-ld=lld -nostdlib -static -ffreestanding -fno-builtin \
+            -fno-stack-protector -fno-pie -no-pie -O2 \
+            -o "$RUNNER_TEMP/seccomp-probe" \
+            proot-termux/termux-runtime/tests/android_compat/probe.c
+          python3 proot-termux/termux-runtime/microvm/build-rootfs-image.py \
+            --rootfs "$HOME/.termux-runtime/rootfs" \
+            --out "$RUNNER_TEMP/dnf-rootfs.img" \
+            --init "$RUNNER_TEMP/microvm-image/microvm-init" \
+            --contexts proot-termux/termux-runtime/policies/selinux/aosp-android13-plat-vendor-ts28/contexts.bin \
+            --resolver proot-termux/termux-runtime/src/termux-context \
+            --seccomp-dir proot-termux/termux-runtime/policies/seccomp \
+            --extra "$RUNNER_TEMP/seccomp-probe:/data/data/com.termux/files/usr/bin/tr-seccomp-probe"
+          set -o pipefail
+          python3 proot-termux/termux-runtime/microvm/run-microvm.py \
+            --image "$RUNNER_TEMP/microvm-image" --arch aarch64 \
+            --rootfs-image "$RUNNER_TEMP/dnf-rootfs.img" \
+            --persistent-overlay "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" \
+            --mode auto --timeout 1800 --network \
+            --json-out "$RUNNER_TEMP/dnf-microvm-e2e.json" \
+            -- bash /data/data/com.termux/files/usr/bin/dnf-bionic-e2e.sh \
+            2>&1 | tee "$RUNNER_TEMP/dnf5-e2e.log"
+          cat "$RUNNER_TEMP/dnf-microvm-e2e.json"
+          python3 - "$RUNNER_TEMP/dnf-microvm-e2e.json" <<'PY'
+          import json, sys
+          result = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert result.get("ok") is True, result
+          assert result.get("arch") == "aarch64", result
+          assert str(result.get("enforce_boot")) == "1", result
+          print("Verified dnf5 execution in the AArch64 Android/Bionic microVM with SELinux enforcing")
+          PY
+
+      - name: Preserve secret-free execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf5-bionic-microvm-evidence
+          path: |
+            ${{ runner.temp }}/dnf5-e2e.log
+            ${{ runner.temp }}/dnf-microvm-e2e.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Clean up disposable runtime and transaction overlay
+        if: always()
+        run: |
+          set -euo pipefail
+          case "$RUNNER_TEMP/" in
+            "$GITHUB_WORKSPACE/"*) echo "Refusing cleanup because runner temp is inside the checkout" >&2; exit 1;;
+          esac
+          rm -f "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" "$RUNNER_TEMP/dnf-rootfs.img"
+          rm -rf "$RUNNER_TEMP/dnf-artifact" "$RUNNER_TEMP/dnf-bootstrap" \
+            "$RUNNER_TEMP/microvm-image" "$HOME/.termux-runtime"
+          echo "Cleaned only the disposable runner temp files and HOME/.termux-runtime"
