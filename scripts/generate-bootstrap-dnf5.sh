@@ -58,7 +58,7 @@
 #
 # Dependencias (runner Ubuntu 24.04 — rpm 4.18.2, esquema sqlite compatible con
 # el rpm del dispositivo 4.18.1-4; M6):
-#   python3 dpkg dpkg-deb curl zip unzip rpm rpmbuild sudo sqlite3
+#   python3 python3-rpm dpkg dpkg-deb curl zip unzip rpm rpmbuild sudo sqlite3
 #   binutils(readelf) gpg file sha256sum gzip
 #
 # Estilo: $TMPDIR nunca /tmp en Termux; mensajes en español; set -euo pipefail.
@@ -83,7 +83,6 @@ SUDO="${SUDO:-}"
 
 # Clave pública del repo dnf-for-termux (fingerprint fijo, m5).
 GPG_KEY_FINGERPRINT="E4AC7735BD60196E19123DB6247EEE5F6AA25EC9"
-GPG_KEY_NAME="dnf-for-termux"
 # Optional signing identity override for isolated qualification runs. The
 # repository metadata trust key above remains pinned and is never overridden.
 RPM_SIGNING_FINGERPRINT="${RPM_SIGNING_FINGERPRINT:-$GPG_KEY_FINGERPRINT}"
@@ -261,7 +260,7 @@ sign_rpms() {
   #    shell).
   local gpg_bin
   gpg_bin="$(command -v gpg)"
-  printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$GPG_KEY_NAME" "$gpg_bin" > "$HOME/.rpmmacros"
+  printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$RPM_SIGNING_FINGERPRINT" "$gpg_bin" > "$HOME/.rpmmacros"
   # 3. clave pública en la rpmdb LOCAL ($HOME/rpmdb) ANTES de rpm -K (C4):
   #    rpm -K valida contra su propio keyring, no contra ~/.gnupg.
   #    --sign-key acepta un .gpg (se importa) o el propio $HOME/rpmdb (en CI la
@@ -355,6 +354,9 @@ populate_rpmdb() {
   # también con --root).
   $SUDO rpm --initdb --root "$ROOTFS" --dbpath "$DBREL" \
     || die "rpm --initdb falló"
+  python3 "$SCRIPT_DIR/scripts/check-rpm-file-conflicts.py" \
+        "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
+    || die "el preflight detectó colisiones RPM no permitidas"
   $SUDO rpm -ivh --root "$ROOTFS" --dbpath "$DBREL" \
         --ignorearch --nodeps --noscripts --replacefiles \
         "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
@@ -632,6 +634,8 @@ main() {
   [ -f "$APT_SEEDS" ] || die "no existe la lista de semillas APT: $APT_SEEDS"
   [ -f "$SCRIPT_DIR/config/termux-autobuilds.gpg" ] || die "falta la clave oficial de Termux APT"
   require python3 dpkg dpkg-deb curl zip unzip rpm rpmbuild sqlite3 readelf gpg file sha256sum gunzip
+  python3 -c 'import rpm' >/dev/null 2>&1 \
+    || die "falta python3-rpm para el preflight de conflictos RPM"
   [ -n "$SUDO" ] && require sudo
 
   prepare_dirs

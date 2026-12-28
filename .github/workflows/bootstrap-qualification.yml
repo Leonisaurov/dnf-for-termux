@@ -9,6 +9,7 @@ on:
       - "scripts/resolve-project-stack.py"
       - "scripts/rpm_repo_paths.py"
       - "scripts/verify-repo-keyring.py"
+      - "scripts/check-rpm-file-conflicts.py"
       - "packages/**"
       - "config/**"
       - "tests/test_bootstrap_project_stack.py"
@@ -23,12 +24,24 @@ jobs:
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
+      - name: Check for a genuine Termux Runtime
+        run: |
+          set -euo pipefail
+          uname -a
+          if command -v termux-runtime >/dev/null 2>&1 && [ -e /system/bin/linker64 ]; then
+            echo "A genuine Termux Runtime and Bionic linker are present."
+          else
+            echo "No genuine Termux Runtime/Bionic system image is available; archive qualification only."
+            command -v termux-runtime || true
+            test -e /system/bin/linker64 && ls -l /system/bin/linker64 || true
+            test -c /dev/kvm && echo "/dev/kvm present but no Android system image/runtime is configured." || true
+          fi
       - name: Install qualification tools
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y rpm jq zip unzip sqlite3 binutils curl gpg \
-            libarchive-tools file gzip python3 dpkg
+            libarchive-tools file gzip python3 python3-rpm dpkg
       - name: Create ephemeral signing key and import public verification keys
         run: |
           set -euo pipefail
@@ -51,7 +64,7 @@ jobs:
             --homedir "$RUNNER_TEMP/repo-keyring" \
             --fingerprint E4AC7735BD60196E19123DB6247EEE5F6AA25EC9
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/termux-rpm.gpg"
-          printf '%%_gpg_name dnf-for-termux\n%%__gpg_sign_cmd %%{__gpg} gpg --batch --no-verbose --no-armor --output %%{__signature_filename} --local-user %%{_gpg_name} %%{__plaintext_filename}\n' > "$HOME/.rpmmacros"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %%{__gpg} gpg --batch --no-verbose --no-armor --output %%{__signature_filename} --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" > "$HOME/.rpmmacros"
       - name: Generate and verify bootstrap archive
         env:
           SUDO: sudo

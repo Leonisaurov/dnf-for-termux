@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 def load_module(name, relative_path):
     spec = importlib.util.spec_from_file_location(name, ROOT / relative_path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -28,6 +29,7 @@ fetch_state = load_module("fetch_rpm_repo_state", "scripts/fetch-rpm-repo-state.
 resolve_stack = load_module("resolve_project_stack", "scripts/resolve-project-stack.py")
 repo_paths = load_module("rpm_repo_paths", "scripts/rpm_repo_paths.py")
 verify_keyring = load_module("verify_repo_keyring", "scripts/verify-repo-keyring.py")
+file_conflicts = load_module("check_rpm_file_conflicts", "scripts/check-rpm-file-conflicts.py")
 
 
 class BootstrapWiringTests(unittest.TestCase):
@@ -53,6 +55,14 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn("actions/upload-artifact@v4", workflow)
         self.assertNotIn("secrets.", workflow)
         self.assertNotIn("gh release", workflow)
+
+    def test_preflight_precedes_scoped_replacefiles_and_signing_uses_fingerprint(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        preflight = script.index('scripts/check-rpm-file-conflicts.py')
+        install = script.index('rpm -ivh --root "$ROOTFS"')
+        self.assertLess(preflight, install)
+        self.assertIn("--replacefiles", script[install:install + 250])
+        self.assertIn('"$RPM_SIGNING_FINGERPRINT" "$gpg_bin"', script)
 
 
 class PublishedRepodataTests(unittest.TestCase):
@@ -311,6 +321,42 @@ class PinnedKeyringTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "expected exactly pinned primary key"):
                 verify_keyring.verify(str(mixed_home), pinned_fpr)
             verify_keyring.verify(str(pinned_only_home), pinned_fpr)
+
+
+class RPMFileConflictTests(unittest.TestCase):
+    @staticmethod
+    def file(path, mode, digest="", linkto="", user="u", group="g"):
+        return file_conflicts.FileEntry(path, mode, digest, 8 if digest else 0, linkto, user, group)
+
+    def test_shared_directories_allow_metadata_differences(self):
+        dirs, identical = file_conflicts.check_conflicts((
+            ("one", [self.file("/prefix", 0o40755, user="root")]),
+            ("two", [self.file("/prefix", 0o40700, user="builder")]),
+        ))
+        self.assertEqual((len(dirs), identical), (1, 0))
+
+    def test_identical_regular_file_is_allowed(self):
+        left = self.file("/prefix/lib/shared.so", 0o100644, digest="abc")
+        right = self.file("/prefix/lib/shared.so", 0o100644, digest="abc")
+        self.assertEqual(file_conflicts.check_conflicts((("one", [left]), ("two", [right]))), ([], 1))
+
+    def test_different_regular_file_payload_is_rejected(self):
+        left = self.file("/prefix/bin/tool", 0o100755, digest="abc")
+        right = self.file("/prefix/bin/tool", 0o100755, digest="def")
+        with self.assertRaisesRegex(file_conflicts.ConflictError, "non-identical file collision"):
+            file_conflicts.check_conflicts((("one", [left]), ("two", [right])))
+
+    def test_directory_file_type_mismatch_is_rejected(self):
+        directory = self.file("/prefix/lib", 0o40755)
+        regular = self.file("/prefix/lib", 0o100644, digest="abc")
+        with self.assertRaisesRegex(file_conflicts.ConflictError, "path type collision"):
+            file_conflicts.check_conflicts((("one", [directory]), ("two", [regular])))
+
+    def test_different_symlink_payload_is_rejected(self):
+        left = self.file("/prefix/bin/pkg", 0o120777, linkto="tool-a")
+        right = self.file("/prefix/bin/pkg", 0o120777, linkto="tool-b")
+        with self.assertRaisesRegex(file_conflicts.ConflictError, "non-identical file collision"):
+            file_conflicts.check_conflicts((("one", [left]), ("two", [right])))
 
 
 if __name__ == "__main__":
