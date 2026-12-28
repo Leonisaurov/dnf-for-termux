@@ -45,6 +45,15 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertNotIn("--require-complete-catalog", workflow)
         self.assertEqual(len(resolve_stack.STACK), 9)
 
+    def test_qualification_workflow_is_read_only_secret_free_and_artifact_only(self):
+        workflow = (ROOT / ".github/workflows/bootstrap-qualification.yml").read_text()
+        self.assertIn("pull_request:", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertIn("actions/upload-artifact@v4", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("gh release", workflow)
+
 
 class PublishedRepodataTests(unittest.TestCase):
     def test_single_line_repomd_with_three_locations_and_mixed_href_forms(self):
