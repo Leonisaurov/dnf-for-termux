@@ -71,6 +71,61 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def select_project_href(
+    root: ET.Element,
+    name: str,
+    arch: str,
+    expected_sha: str,
+    version: str,
+    release: str,
+    use_published_catalog: bool,
+) -> str:
+    matches: list[str] = []
+    for package in root:
+        if localname(package.tag) != "package":
+            continue
+        package_name = next(
+            (item.text or "" for item in package if localname(item.tag) == "name"), ""
+        )
+        if package_name != name:
+            continue
+        package_arch = next(
+            (item.text or "" for item in package if localname(item.tag) == "arch"), ""
+        )
+        rpm_version = next(
+            (item for item in package if localname(item.tag) == "version"), None
+        )
+        location = next(
+            (item for item in package if localname(item.tag) == "location"), None
+        )
+        checksum_node = next(
+            (item for item in package if localname(item.tag) == "checksum"), None
+        )
+        checksum = checksum_node.text.strip() if checksum_node is not None and checksum_node.text else ""
+        checksum_is_sha256 = checksum_node is not None and checksum_node.get("type") == "sha256"
+        identity_matches = (
+            checksum_is_sha256 and checksum == expected_sha
+            if use_published_catalog
+            else rpm_version is not None
+            and rpm_version.get("ver") == version
+            and rpm_version.get("rel") == release
+        )
+        if (
+            rpm_version is not None
+            and package_arch == arch
+            and identity_matches
+            and location is not None
+            and location.get("href")
+        ):
+            matches.append(location.get("href", ""))
+    if len(matches) != 1:
+        expected = f"SHA256 {expected_sha}" if use_published_catalog else f"{version}-{release}"
+        raise StackError(
+            f"expected one {name} project RPM ({expected}) in the current repo, found {len(matches)}"
+        )
+    return matches[0]
+
+
 def resolve(args: argparse.Namespace) -> None:
     base = args.baseurl.rstrip("/") + "/"
     repodata_dir = Path(args.repodata_dir)
@@ -100,65 +155,32 @@ def resolve(args: argparse.Namespace) -> None:
     catalog_path = Path(args.catalog) if args.catalog else None
     catalog = json.loads(catalog_path.read_text()) if catalog_path and catalog_path.is_file() else {}
     published_projects = catalog.get("project_packages", {})
-    use_published_catalog = all(name in published_projects for name in STACK)
+    stack = tuple(args.stack)
+    use_published_catalog = bool(catalog_path and catalog_path.is_file())
+    if not isinstance(published_projects, dict):
+        raise StackError("published project catalog has an invalid project_packages mapping")
+    if use_published_catalog and not all(name in published_projects for name in stack):
+        missing = sorted(set(stack) - set(published_projects))
+        raise StackError(f"published project catalog lacks stack packages: {missing}")
 
     recipes = Path(args.recipes)
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     count = 0
-    for name in STACK:
+    for name in stack:
         expected_sha = ""
         version = ""
         release = ""
         if use_published_catalog:
-            expected_sha = published_projects[name].get("rpm_sha256", "")
-            if len(expected_sha) != 64:
+            project_entry = published_projects[name]
+            expected_sha = project_entry.get("rpm_sha256", "") if isinstance(project_entry, dict) else ""
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
                 raise StackError(f"published project catalog has no valid RPM SHA256 for {name}")
         else:
             version, release = package_recipe(recipes / name / "build.sh")
-        matches = []
-        for package in root:
-            if localname(package.tag) != "package":
-                continue
-            package_name = next(
-                (item.text or "" for item in package if localname(item.tag) == "name"), ""
-            )
-            if package_name != name:
-                continue
-            package_arch = next(
-                (item.text or "" for item in package if localname(item.tag) == "arch"), ""
-            )
-            rpm_version = next(
-                (item for item in package if localname(item.tag) == "version"), None
-            )
-            location = next(
-                (item for item in package if localname(item.tag) == "location"), None
-            )
-            checksum = next(
-                (item.text or "" for item in package.iter() if localname(item.tag) == "checksum"),
-                "",
-            )
-            identity_matches = (
-                checksum == expected_sha
-                if use_published_catalog
-                else rpm_version is not None
-                and rpm_version.get("ver") == version
-                and rpm_version.get("rel") == release
-            )
-            if (
-                rpm_version is not None
-                and package_arch == "aarch64"
-                and identity_matches
-                and location is not None
-                and location.get("href")
-            ):
-                matches.append(location.get("href", ""))
-        if len(matches) != 1:
-            expected = f"SHA256 {expected_sha}" if use_published_catalog else f"{version}-{release}"
-            raise StackError(
-                f"expected one {name} project RPM ({expected}) in the current repo, found {len(matches)}"
-            )
-        href = matches[0]
+        href = select_project_href(
+            root, name, args.arch, expected_sha, version, release, use_published_catalog
+        )
         url = urllib.parse.urljoin(base, href)
         target = output / Path(urllib.parse.urlparse(href).path).name
         download(url, target)
@@ -177,6 +199,8 @@ def main() -> int:
     parser.add_argument("--catalog")
     parser.add_argument("--recipes", default="packages")
     parser.add_argument("--output", required=True)
+    parser.add_argument("--arch", default="aarch64")
+    parser.add_argument("--stack", nargs="+", default=STACK)
     args = parser.parse_args()
     try:
         resolve(args)

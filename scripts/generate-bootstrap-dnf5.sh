@@ -12,7 +12,7 @@
 #   3.  Descargar los .deb oficiales, validar SHA256 y convertirlos a RPM,
 #       conservando dependencias, conflictos, provides y conffiles.
 #   4.  Firmar los RPM con la clave del repositorio.
-#   5.  Descargar los 8 .rpm del proyecto desde gh-pages (grep anclado, M8).
+#   5.  Verificar metadata/catalog firmado y descargar los 8 RPMs por SHA256.
 #   6.  Poblar la rpmdb sqlite con rpm --root (cada comando con $SUDO).
 #   7.  Verificar conffiles de dnf5 (termux.repo → gh-pages; dnf.conf) y
 #       sobrescribir bin/pkg con el wrapper dnf5 (config/pkg.dnf5).
@@ -297,38 +297,49 @@ convert_pkgs() {
 # --- PASO 5: RPMs del proyecto (gh-pages) -------------------------------------
 download_project_rpms() {
   log "PASO 5/14 — descargando 8 .rpm del proyecto desde gh-pages"
-  curl -fL "$PROJECT_RPM_URL/repodata/repomd.xml" -o "$WORK/repomd.xml" \
-    || die "no se pudo descargar repomd.xml de $PROJECT_RPM_URL"
-  # href del primary.xml desde repomd (bloque <data type="primary">)
-  local primary_href
-  primary_href="$(sed -n '/<data type="primary">/,/<\/data>/p' "$WORK/repomd.xml" \
-    | grep -oP '<location href="\K[^"]+')"
-  [ -n "$primary_href" ] || die "repomd.xml sin <data type=\"primary\">"
-  curl -fL "$PROJECT_RPM_URL/$primary_href" -o "$WORK/primary.xml.gz"
-  gunzip -f "$WORK/primary.xml.gz"
+  local repo_state="$WORK/project-repo"
+  local repo_base="${PROJECT_RPM_URL%/}"
+  mkdir -p "$repo_state"
+  curl -fL "$repo_base/termux-rpm.gpg" -o "$repo_state/termux-rpm.gpg" \
+    || die "no se pudo descargar termux-rpm.gpg desde $repo_base"
+  [ -s "$repo_state/termux-rpm.gpg" ] || die "termux-rpm.gpg descargado pero vacío"
+  local verify_home="$repo_state/gnupg" signer_fingerprints
+  mkdir -m 700 "$verify_home"
+  gpg --homedir "$verify_home" --batch --import "$repo_state/termux-rpm.gpg" \
+    || die "no se pudo importar la clave pública del repositorio"
+  signer_fingerprints="$(gpg --homedir "$verify_home" --batch --with-colons --fingerprint --list-keys \
+    | awk -F: '$1 == "fpr" {print $10}')"
+  printf '%s\n' "$signer_fingerprints" | grep -Fxq "$GPG_KEY_FINGERPRINT" \
+    || die "termux-rpm.gpg no contiene la clave fijada $GPG_KEY_FINGERPRINT"
+  cp "$repo_state/termux-rpm.gpg" "$WORK/termux-rpm.gpg"
+  # La verificación GPG usa una keyring aislada con el fingerprint fijado.
+  GNUPGHOME="$verify_home" python3 "$SCRIPT_DIR/scripts/fetch-rpm-repo-state.py" \
+    --baseurl "$repo_base" --output "$repo_state" \
+    || die "no se pudo descargar y verificar la metadata firmada del repositorio"
+  curl -fL "$repo_base/catalog.json" -o "$repo_state/catalog.json" \
+    || die "no se pudo descargar catalog.json del repositorio"
+  curl -fL "$repo_base/catalog.json.asc" -o "$repo_state/catalog.json.asc" \
+    || die "no se pudo descargar la firma de catalog.json"
+  gpg --homedir "$verify_home" --batch --verify "$repo_state/catalog.json.asc" "$repo_state/catalog.json" \
+    || die "la firma de catalog.json no es válida"
+  python3 "$SCRIPT_DIR/scripts/resolve-project-stack.py" \
+    --baseurl "$repo_base" --repodata-dir "$repo_state" \
+    --catalog "$repo_state/catalog.json" --recipes "$SCRIPT_DIR/packages" \
+    --output "$WORK/rpms-project" --arch "$ARCH" --stack "${PROJECT_STACK[@]}" \
+    || die "no se pudo resolver y verificar el stack RPM publicado"
+
+  local total ok
+  total="$(find "$WORK/rpms-project/" -maxdepth 1 -name '*.rpm' | wc -l)"
+  ok="$(rpm -K --define "_dbpath $HOME/rpmdb" "$WORK/rpms-project/"*.rpm | grep -c 'signatures OK' || true)"
+  [ "$ok" -eq "$total" ] || die "solo $ok/$total RPMs del proyecto tienen firmas válidas"
 
   local name n=0
   for name in "${PROJECT_STACK[@]}"; do
-    local href b h
-    href=""
-    # grep ANCLADO (M8): los <location href=...> de gh-pages NO llevan barra
-    # inicial ("dnf5-5.4.2.1-1.aarch64.rpm"), así que se ancla por basename con
-    # "$name"-<dígito> (evita casar dnf-hello/libdnf5); además se filtra por
-    # basename que empiece por "$name-".
-    while IFS= read -r h; do
-      b="$(basename "$h")"
-      case "$b" in
-        "$name"-[0-9]*) href="$h"; break ;;
-      esac
-    done < <(grep -oP 'href="\K[^"]*'"$name"'-'"[0-9]"'[^"]*\.rpm' "$WORK/primary.xml")
-    [ -n "$href" ] || die "no se encontró el .rpm de '$name' en primary.xml (gh-pages)"
     n=$((n+1))
-    log "  [${n}] $name → $(basename "$href")"
-    curl -fL "$PROJECT_RPM_URL${href#/}" -o "$WORK/rpms-project/$(basename "$href")" \
-      || die "falló la descarga de $href"
+    log "  [${n}] $name descargado y validado contra el catálogo firmado"
   done
   local nr
-  nr="$(ls "$WORK/rpms-project/"*.rpm | wc -l)"
+  nr="$(find "$WORK/rpms-project/" -maxdepth 1 -name '*.rpm' | wc -l)"
   [ "$nr" -eq "${#PROJECT_STACK[@]}" ] || die "se esperaban ${#PROJECT_STACK[@]} .rpm del proyecto, hay $nr"
   log "  OK: $nr .rpm del proyecto descargados"
 }
