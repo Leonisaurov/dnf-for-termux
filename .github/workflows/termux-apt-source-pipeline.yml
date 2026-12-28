@@ -68,7 +68,7 @@ jobs:
           for out in "$RUNNER_TEMP/source-out"; do
             for rpm_file in "$out"/termux-*/*.rpm; do [ -f "$rpm_file" ] && rpm -K "$rpm_file"; done
           done
-          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/x86-out"; do
+          for out in "$RUNNER_TEMP/source-out"; do
             python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$out"
             gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
               --output "$out/source-manifest.json.asc" "$out/source-manifest.json"
