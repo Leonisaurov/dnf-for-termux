@@ -151,6 +151,7 @@ class ResumablePipelineTests(unittest.TestCase):
             second = self.execute_batch("two")
         self.assertEqual(first["converted"], 1)
         self.assertEqual((second["converted"], second["prerequisites"]), (1, 1))
+        self.assertTrue(any((self.out / "main").glob("first-*.aarch64.rpm")))
 
         checkpoint = json.loads(self.checkpoint.read_text())
         row = next(row for row in checkpoint["packages"].values() if row["name"] == "first")
@@ -191,6 +192,26 @@ class ResumablePipelineTests(unittest.TestCase):
                 PIPELINE.run_batch(self.config, self.plan, "one", "aarch64",
                                    self.work, self.out, self.checkpoint)
         self.assertEqual(self.convert_calls, [])
+
+    def test_global_schedule_exact_identity_is_consumed(self):
+        package = self.records["first"]
+        converter = {
+            "apt_converter": PIPELINE.sha256(ROOT / "scripts/termux-apt-to-rpm.py"),
+            "source_verifier": PIPELINE.sha256(ROOT / "scripts/termux-apt-source-canary.py"),
+            "pipeline": PIPELINE.sha256(ROOT / "scripts/resume-apt-source-pipeline.py"),
+        }
+        identity = {"source": "main", "name": package["Package"],
+                    "version": package["Version"], "architecture": package["Architecture"],
+                    "sha256": package["SHA256"], "deb_size": package["Size"],
+                    "converter_sha256": PIPELINE.canonical_hash(converter)}
+        request = {"source": "main", "name": "first", "version": package["Version"],
+                   "architecture": package["Architecture"], "sha256": package["SHA256"],
+                   "conversion_key": PIPELINE.canonical_hash(identity)}
+        plan = json.loads(self.plan.read_text())
+        plan["batches"][0]["packages"] = [request]
+        self.plan.write_text(json.dumps(plan))
+        result = self.execute_batch("one")
+        self.assertEqual((result["converted"], result["package_count"]), (1, 1))
 
     def test_duplicate_requests_and_batch_cap_fail_closed(self):
         plan = json.loads(self.plan.read_text())

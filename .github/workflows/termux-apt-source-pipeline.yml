@@ -7,6 +7,8 @@ on:
       - ".github/workflows/termux-apt-source-pipeline.yml"
       - "scripts/resume-apt-source-pipeline.py"
       - "scripts/plan-apt-source-inventory.py"
+      - "scripts/build-apt-source-global-schedule.py"
+      - "scripts/stage-apt-source-job.py"
       - "scripts/termux-apt-source-canary.py"
       - "scripts/termux-apt-to-rpm.py"
       - "scripts/mkrepo.sh"
@@ -19,6 +21,7 @@ on:
       - "config/tur-autobuilds.gpg"
       - "tests/test_apt_source_pipeline.py"
       - "tests/test_apt_source_inventory_planner.py"
+      - "tests/test_apt_source_global_schedule.py"
 
 permissions:
   contents: read
@@ -35,7 +38,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core python3-rpm
       - name: Run source pipeline regression tests
-        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary -v
+        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary tests.test_apt_source_global_schedule -v
       - name: Verify signed sources and perform two incremental batches
         run: |
           set -euo pipefail
@@ -46,6 +49,15 @@ jobs:
             --max-job-deb-bytes 67108864 \
             --out "$RUNNER_TEMP/aarch64-inventory-plan.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["verified_sources"]) == 10; assert sum(x["indexed"] for x in d["source_counts"].values()) == d["totals"]["indexed_records"]; assert d["totals"]["eligible_pending"] + d["totals"]["already_identical"] + d["totals"]["blocked"] + d["totals"]["deferred"] == d["totals"]["indexed_records"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]' "$RUNNER_TEMP/aarch64-inventory-plan.json"
+          python3 scripts/build-apt-source-global-schedule.py \
+            --inventory-plan "$RUNNER_TEMP/aarch64-inventory-plan.json" \
+            --out "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["new_unique_conversions"] <= t["root_package_references_before_dedup"]; assert t["new_unique_deb_bytes"] <= t["root_deb_bytes_before_dedup"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          global_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["batches"][0]["id"])' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json")"
+          global_result="$(python3 scripts/stage-apt-source-job.py --arch aarch64 \
+            --batch-id "$global_batch" --work "$RUNNER_TEMP/global-work" \
+            --out "$RUNNER_TEMP/global-out" --checkpoint "$RUNNER_TEMP/global-checkpoint.json")"
+          printf '%s\n' "$global_result"
           common=(--arch aarch64 --work "$RUNNER_TEMP/source-work" \
             --out "$RUNNER_TEMP/source-out" --checkpoint "$RUNNER_TEMP/source-checkpoint.json")
           first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
@@ -115,10 +127,11 @@ jobs:
           find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
           find "$RUNNER_TEMP/split-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
           find "$RUNNER_TEMP/tiered-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
-          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out"; do
+          find "$RUNNER_TEMP/global-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out" "$RUNNER_TEMP/global-out"; do
             for rpm_file in "$out"/termux-*/*.rpm; do [ -f "$rpm_file" ] && rpm -K "$rpm_file"; done
           done
-          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out"; do
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out" "$RUNNER_TEMP/global-out"; do
             python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$out"
             gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
               --output "$out/source-manifest.json.asc" "$out/source-manifest.json"
@@ -217,7 +230,7 @@ jobs:
           expected_tiered="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["closure_count"])' "$RUNNER_TEMP/tiered-candidate.json")"
           test "${#tiered_downloads[@]}" -eq "$expected_tiered"
           for rpm_file in "${tiered_downloads[@]}"; do rpm -K "$rpm_file"; done
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json global-work/global-schedule-aarch64.json global-out global-checkpoint.json global-work/rpm-cache split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -242,6 +255,9 @@ jobs:
             --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
             --max-job-deb-bytes 67108864 \
             --out "$RUNNER_TEMP/x86-inventory-plan.json"
+          python3 scripts/build-apt-source-global-schedule.py \
+            --inventory-plan "$RUNNER_TEMP/x86-inventory-plan.json" \
+            --out "$RUNNER_TEMP/x86-global-schedule.json"
           result="$(python3 scripts/resume-apt-source-pipeline.py \
             --plan config/termux-source-pipeline-x86_64.json --arch x86_64 \
             --batch x86-optional-smoke --work "$RUNNER_TEMP/x86-work" \
@@ -274,7 +290,7 @@ jobs:
             --setopt="cachedir=$RUNNER_TEMP/x86-cache" --disablerepo='*' --enablerepo=termux-x11 \
             install --downloadonly --downloaddir="$RUNNER_TEMP/x86-downloads" -y xcape
           find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache x86-inventory-plan.json)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache x86-inventory-plan.json x86-global-schedule.json)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline-x86_64.zip"
       - uses: actions/upload-artifact@v4
         with:

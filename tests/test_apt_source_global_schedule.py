@@ -1,0 +1,76 @@
+import importlib.util
+import hashlib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "apt_global_schedule", ROOT / "scripts/build-apt-source-global-schedule.py"
+)
+GLOBAL = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(GLOBAL)
+
+
+class GlobalScheduleTests(unittest.TestCase):
+    def test_shared_dependency_is_one_conversion_with_exact_root_edges(self):
+        converter = {"apt_converter": "a" * 64, "source_verifier": "b" * 64,
+                     "pipeline": "c" * 64}
+        converter_hash = GLOBAL.PIPELINE.canonical_hash(converter)
+
+        def package(name, version, size):
+            row = {"source": "main", "name": name, "version": version,
+                   "architecture": "aarch64", "sha256": hashlib.sha256(name.encode()).hexdigest(),
+                   "deb_size": size, "converter_sha256": converter_hash}
+            row["conversion_key"] = GLOBAL.PIPELINE.canonical_hash(row)
+            return row
+
+        shared = package("shared-lib", "1-1", 10)
+        root_a = package("root-a", "1-1", 10)
+        root_b = package("root-b", "1-1", 10)
+        roots = []
+        for root in (root_a, root_b):
+            roots.append({"root": root,
+                          "package_identities": [root, shared],
+                          "dependency_edges": [{"parent": root["conversion_key"],
+                                                "dependency": shared["conversion_key"]}],
+                          "status": "pending"})
+        inventory = {
+            "arch": "aarch64", "source_registry": "fixture@sha",
+            "source_ids": ["main"], "verified_sources": {}, "source_snapshots": {},
+            "converter_identity": converter, "root_closures": roots,
+            "verified_prior_conversion_keys": [],
+            "limits": {"packages": 4, "deb_bytes": 10,
+                       "single_package_bytes": 10, "job_deb_bytes": 20},
+        }
+
+        schedule = GLOBAL.build_global_schedule(inventory)
+        self.assertEqual(schedule["totals"]["root_package_references_before_dedup"], 4)
+        self.assertEqual(schedule["totals"]["new_unique_conversions"], 3)
+        self.assertEqual(schedule["totals"]["new_unique_deb_bytes"], 30)
+        self.assertEqual(schedule["totals"]["scheduled_jobs"], 2)
+        self.assertEqual(len(schedule["batches"]), 3)
+        shared_batches = [batch for batch in schedule["batches"]
+                          if any(row["conversion_key"] == shared["conversion_key"]
+                                 for row in batch["packages"])]
+        self.assertEqual(len(shared_batches), 1)
+        roots_by_key = {root["root"]: root for root in schedule["root_closures"]}
+        for root in (root_a, root_b):
+            closure = roots_by_key[root["conversion_key"]]
+            self.assertIn(shared["conversion_key"], closure["package_keys"])
+            self.assertEqual(closure["dependency_edges"], [{
+                "parent": root["conversion_key"], "dependency": shared["conversion_key"]
+            }])
+
+        inventory["verified_prior_conversion_keys"] = [shared["conversion_key"]]
+        resumed = GLOBAL.build_global_schedule(inventory)
+        self.assertEqual(resumed["totals"]["verified_prior_reuse"], 1)
+        self.assertEqual(resumed["totals"]["new_unique_conversions"], 2)
+        self.assertFalse(any(shared["conversion_key"] in batch["package_keys"]
+                             for batch in resumed["batches"]))
+        self.assertTrue(all(any(row["conversion_key"] == shared["conversion_key"]
+                                for row in batch["prerequisites"])
+                            for batch in resumed["batches"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -138,7 +138,8 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         }
 
     batch = batches[batch_id]
-    request_keys = [(request.get("source"), request.get("name"))
+    request_keys = [(request.get("source"), request.get("name"), request.get("version"),
+                     request.get("architecture"), request.get("sha256"))
                     for request in batch.get("packages", [])]
     if len(set(request_keys)) != len(request_keys):
         raise PipelineError(f"batch {batch_id} contains duplicate package requests")
@@ -148,7 +149,26 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         source_id, name = request["source"], request["name"]
         if source_id not in indexes:
             raise PipelineError(f"batch references unknown source {source_id}")
-        seed = CANARY.latest_package(indexes[source_id], name, arch)
+        if request.get("version") is not None:
+            matches = [package for package in indexes[source_id]
+                       if package["Package"] == name
+                       and package["Version"] == request["version"]
+                       and package["Architecture"] == request.get("architecture", arch)
+                       and package["SHA256"] == request.get("sha256")]
+            if len(matches) != 1:
+                raise PipelineError(f"batch exact identity does not match one signed package: {source_id}/{name}")
+            seed = matches[0]
+            conversion_identity = {
+                "source": source_id, "name": seed["Package"], "version": seed["Version"],
+                "architecture": seed["Architecture"], "sha256": seed["SHA256"],
+                "deb_size": int(seed["Size"]),
+                "converter_sha256": canonical_hash(converter_hashes),
+            }
+            if (request.get("conversion_key")
+                    and canonical_hash(conversion_identity) != request["conversion_key"]):
+                raise PipelineError(f"batch conversion key differs from current signed input: {source_id}/{name}")
+        else:
+            seed = CANARY.latest_package(indexes[source_id], name, arch)
         closure = CANARY.resolve_dependency_closure(source_id, seed, indexes, sources, arch)
         selected.extend(closure)
         for package_source, package in closure:
@@ -167,7 +187,8 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
                       if source_id == required["source"]
                       and package["Package"] == required["name"]
                       and package["Architecture"] == required["architecture"]
-                      and ("version" not in required or package["Version"] == required["version"])), None)
+                      and ("version" not in required or package["Version"] == required["version"])
+                      and ("sha256" not in required or package["SHA256"] == required["sha256"])), None)
         required_key = package_key(*found) if found else "/".join((required["source"], required["name"],
                                                                     required.get("version", "unknown"),
                                                                     required["architecture"]))
@@ -180,6 +201,8 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         if (row.get("converter_sha256") != converter_hashes or not cached.is_file()
                 or cached.is_symlink() or sha256(cached) != row.get("rpm_sha256_unsigned")):
             raise PipelineError(f"batch prerequisite has no verified unsigned RPM cache: {required_key}")
+        stage_unsigned(cached, output / required["source"] / row["rpm_filename"],
+                       row["rpm_sha256_unsigned"])
         prerequisite_keys.add(required_key)
     unique = {}
     for source_id, package in selected:

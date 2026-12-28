@@ -8,6 +8,7 @@ import hashlib
 import importlib.machinery
 import json
 from pathlib import Path
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CANARY = importlib.machinery.SourceFileLoader(
@@ -21,6 +22,13 @@ PIPELINE = importlib.machinery.SourceFileLoader(
 def identity(source: str, package: dict) -> dict:
     return {"source": source, "name": package["Package"], "version": package["Version"],
             "architecture": package["Architecture"], "sha256": package["SHA256"]}
+
+
+def conversion_identity(source: str, package: dict, converter_hash: str) -> dict:
+    record = {**identity(source, package), "deb_size": int(package["Size"]),
+              "converter_sha256": converter_hash}
+    record["conversion_key"] = PIPELINE.canonical_hash(record)
+    return record
 
 
 def indexed_resolver(indexes: dict[str, list[dict]], sources: dict, arch: str):
@@ -86,10 +94,15 @@ def indexed_resolver(indexes: dict[str, list[dict]], sources: dict, arch: str):
 
 def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[str, str]],
                             max_packages: int, max_deb_bytes: int,
-                            max_single_package_bytes: int | None = None) -> list[dict]:
+                            max_single_package_bytes: int | None = None,
+                            key_function=None, initially_satisfied: set[str] | None = None,
+                            pack_components: bool = True) -> list[dict]:
     """Collapse dependency cycles, then pack SCCs dependency-first under hard caps."""
     max_single_package_bytes = max_single_package_bytes or max_deb_bytes
-    by_key = {PIPELINE.package_key(source, package): (source, package) for source, package in closure}
+    key_function = key_function or PIPELINE.package_key
+    initially_satisfied = initially_satisfied or set()
+    by_key = {key_function(source, package): (source, package) for source, package in closure}
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), len(by_key) * 2 + 100))
     graph = {key: [] for key in by_key}
     for parent, dependency in edges:
         if parent in graph and dependency in graph:
@@ -148,7 +161,9 @@ def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[s
     current: list[str] = []
     current_bytes = 0
     for component in ordered:
-        keys = components[component]
+        keys = [key for key in components[component] if key not in initially_satisfied]
+        if not keys:
+            continue
         size = sum(int(by_key[key][1]["Size"]) for key in keys)
         if len(keys) > max_packages:
             raise CANARY.CanaryError(f"cycle-over-package-cap: {len(keys)} packages")
@@ -162,6 +177,10 @@ def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[s
                 continue
             reason = "single-package-over-hard-cap" if len(keys) == 1 else "cycle-over-byte-cap"
             raise CANARY.CanaryError(f"{reason}: {len(keys)} packages/{size} bytes")
+        if not pack_components:
+            stages.append({"package_keys": keys, "deb_download_bytes": size,
+                           "scc_size": len(components[component])})
+            continue
         if current and (len(current) + len(keys) > max_packages or current_bytes + size > max_deb_bytes):
             stages.append({"package_keys": current, "deb_download_bytes": current_bytes})
             current, current_bytes = [], 0
@@ -169,7 +188,7 @@ def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[s
         current_bytes += size
     if current:
         stages.append({"package_keys": current, "deb_download_bytes": current_bytes})
-    seen: set[str] = set()
+    seen: set[str] = set(initially_satisfied)
     for stage in stages:
         reachable: set[str] = set()
         todo = list(stage["package_keys"])
@@ -224,6 +243,24 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
     deferred: list[dict] = []
     batches: list[dict] = []
     split_closures: list[dict] = []
+    root_closures: list[dict] = []
+    converter_hash = PIPELINE.canonical_hash(converter)
+    current_by_key = {PIPELINE.package_key(source_id, package): package
+                      for source_id, records in indexes.items() for package in records}
+    verified_prior_conversion_keys = set()
+    for prior_key, row in previous_rows.items():
+        source_id = row.get("source")
+        package = current_by_key.get(prior_key)
+        if not source_id or source_id not in snapshots or not package:
+            continue
+        cached = (cache_root / source_id / row.get("rpm_filename", "")) if cache_root else None
+        if (row.get("snapshot_id") == snapshots[source_id]
+                and row.get("deb_sha256") == package.get("SHA256")
+                and row.get("converter_sha256") == converter
+                and cached and cached.is_file() and not cached.is_symlink()
+                and PIPELINE.sha256(cached) == row.get("rpm_sha256_unsigned")):
+            verified_prior_conversion_keys.add(
+                conversion_identity(source_id, package, converter_hash)["conversion_key"])
 
     for source_id in sorted(indexes):
         records = indexes[source_id]
@@ -261,17 +298,23 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                                   and prior.get("converter_sha256", {}).get("pipeline") == converter["pipeline"])
             valid_cache = bool(cached and cached.is_file() and not cached.is_symlink()
                                and PIPELINE.sha256(cached) == prev.get("rpm_sha256_unsigned"))
-            if (prev and prev.get("deb_sha256") == record["SHA256"] and same_snapshot
-                    and same_converter and valid_cache):
-                already.append(item)
-                count["already_identical"] += 1
-                continue
             try:
                 closure, edges = resolve_indexed(source_id, record)
                 CANARY.validate_selection_consistency(closure, sources)
                 closure_bytes = sum(int(package["Size"]) for _, package in closure)
+                stages = dependency_first_stages(closure, edges, max_packages, max_deb_bytes,
+                                                 max_single_package_bytes)
             except CANARY.CanaryError as error:
                 message = str(error)
+                reason = message.split(":", 1)[0] if ":" in message else "unsplittable-cycle"
+                if reason == "single-package-over-hard-cap":
+                    deferred.append({**item, "reason": "hard-package-size-cap", "detail": message})
+                    count["deferred"] += 1
+                    continue
+                if reason.startswith("cycle-over-"):
+                    blocked.append({**item, "reason": reason, "detail": message})
+                    count["blocked"] += 1
+                    continue
                 if "ambiguous" in message or "conflict" in message:
                     reason = "source-or-provider-collision"
                 elif "ABI" in message or "source policy" in message:
@@ -280,6 +323,26 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                     reason = "missing-or-versioned-provider"
                 blocked.append({**item, "reason": reason, "detail": message})
                 count["blocked"] += 1
+                continue
+            closure_identities = {
+                PIPELINE.package_key(sid, package): conversion_identity(sid, package, converter_hash)
+                for sid, package in closure
+            }
+            root_closures.append({
+                "root": closure_identities[PIPELINE.package_key(source_id, record)],
+                "package_identities": sorted(closure_identities.values(), key=lambda row: row["conversion_key"]),
+                "dependency_edges": sorted([
+                    {"parent": closure_identities[parent]["conversion_key"],
+                     "dependency": closure_identities[dependency]["conversion_key"]}
+                    for parent, dependency in edges
+                ], key=lambda edge: (edge["parent"], edge["dependency"])),
+                "status": "verified-prior" if (prev and prev.get("deb_sha256") == record["SHA256"]
+                        and same_snapshot and same_converter and valid_cache) else "pending",
+            })
+            if (prev and prev.get("deb_sha256") == record["SHA256"] and same_snapshot
+                    and same_converter and valid_cache):
+                already.append(item)
+                count["already_identical"] += 1
                 continue
             eligible.append(item)
             count["eligible"] += 1
@@ -295,24 +358,6 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                                          "architecture": record["Architecture"]},
                                 "packages": [{"source": source_id, "name": record["Package"]}],
                                 "closure_count": len(closure), "deb_download_bytes": closure_bytes})
-                continue
-            try:
-                stages = dependency_first_stages(closure, edges, max_packages, max_deb_bytes,
-                                                 max_single_package_bytes)
-            except CANARY.CanaryError as error:
-                message = str(error)
-                reason = message.split(":", 1)[0] if ":" in message else "unsplittable-cycle"
-                if reason == "single-package-over-hard-cap":
-                    deferred.append({**item, "reason": "hard-package-size-cap", "detail": message})
-                    count["deferred"] += 1
-                    count["pending"] -= 1
-                    eligible.pop()
-                    continue
-                blocked.append({**item, "reason": reason, "detail": message})
-                count["blocked"] += 1
-                count["eligible"] -= 1
-                count["pending"] -= 1
-                eligible.pop()
                 continue
             for stage_index, stage in enumerate(stages, 1):
                 stage_packages = [closure_key_map[key] for key in stage["package_keys"]]
@@ -388,10 +433,12 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         "source_ids": sorted(sources),
         "verified_sources": verified, "source_snapshots": snapshots,
         "converter_identity": converter, "source_counts": source_records,
+        "verified_prior_conversion_keys": sorted(verified_prior_conversion_keys),
         "eligible_pending": eligible, "already_identical": already,
         "blocked": blocked, "deferred": deferred, "stale_checkpoint_rows": stale,
         "source_name_collisions": conflicts, "batches": batches, "jobs": jobs,
         "split_closures": split_closures,
+        "root_closures": root_closures,
         "limits": {"packages": max_packages, "deb_bytes": max_deb_bytes,
                    "single_package_bytes": max_single_package_bytes,
                    "job_deb_bytes": max_job_deb_bytes},

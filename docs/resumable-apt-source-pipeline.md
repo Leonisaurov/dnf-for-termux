@@ -81,3 +81,30 @@ caps. It selects the smallest real signed two-stage closure with a large
 singleton and small prerequisite stage, converts both stages, signs staged
 RPMs and metadata with an ephemeral fixture key, and asks DNF to download the
 exact closure from those signed local repositories.
+
+The signed inventory also preserves every successfully resolved root closure
+with exact source, architecture, version, DEB hash, converter identity, and
+dependency edges. `scripts/build-apt-source-global-schedule.py` merges those
+closures by that full conversion identity, keeps each root's dependency edges,
+and emits deterministic SCC batches and bounded jobs. Exact verified checkpoint
+cache entries are treated as already satisfied; package names alone never
+deduplicate work. Conflicting SCC contexts and any dependent root are explicitly
+deferred.
+
+For manual secret-free staging, first list the saved schedule, then stage one
+bounded job or one batch. Keep the same work directory and checkpoint for
+resume; each conversion rechecks the current signed source indexes and package
+hashes.
+
+```sh
+python3 scripts/stage-apt-source-job.py --arch aarch64 --list \
+  --work /tmp/dnf-stage --out /tmp/dnf-stage/out \
+  --checkpoint /tmp/dnf-stage/checkpoint.json
+python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id job-0001 \
+  --work /tmp/dnf-stage --out /tmp/dnf-stage/out \
+  --checkpoint /tmp/dnf-stage/checkpoint.json
+```
+
+The entry point writes and reuses `global-schedule-aarch64.json` under the work
+directory. Run jobs in schedule order when a later job cites an earlier
+checkpoint prerequisite. It only stages RPMs; it does not sign or publish them.
