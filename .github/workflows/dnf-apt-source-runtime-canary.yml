@@ -107,13 +107,14 @@ jobs:
           test -x "$RUNNER_TEMP/hello-tur-payload/data/data/com.termux/files/usr/bin/hello-tur"
           strings "$RUNNER_TEMP/hello-tur-payload/data/data/com.termux/files/usr/bin/hello-tur" \
             | tee "$RUNNER_TEMP/hello-tur-strings.txt"
-          grep -qi 'hello' "$RUNNER_TEMP/hello-tur-strings.txt"
+          grep -Fx 'Hello TUR.' "$RUNNER_TEMP/hello-tur-strings.txt"
           python3 - "$manifest" "$canary" <<'PY'
           import hashlib, json, pathlib, sys
           manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
           rows = [r for r in manifest["packages"]
                   if r.get("source") == "termux-tur" and r.get("name") == "hello-tur"
-                  and r.get("version") == "0.3-0" and r.get("architecture") == "aarch64"]
+                  and r.get("architecture") == "aarch64"
+                  and r.get("rpm_filename") == "hello-tur-0.3-0.aarch64.rpm"]
           if len(rows) != 1:
               raise SystemExit(f"expected one signed manifest row, got {len(rows)}")
           actual = hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()
@@ -290,7 +291,7 @@ jobs:
           run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-installed.txt"
           grep -Fx 'hello-tur-0.3-0.aarch64' "$out/rpmdb-installed.txt"
           run_guest "$prefix/bin/hello-tur" | tee "$out/hello-tur-output.txt"
-          grep -qi 'hello' "$out/hello-tur-output.txt"
+          grep -Fx 'Hello TUR.' "$out/hello-tur-output.txt"
           run_guest "$prefix/bin/sh" -c 'set -eu
           cached=$(find /data/data/com.termux/files/usr/var/cache/dnf-apt-source-runtime-canary -type f -name "hello-tur-0.3-0.aarch64.rpm" -print -quit)
           [ -n "$cached" ] || { echo "signed source RPM was not retained" >&2; exit 1; }
