@@ -28,8 +28,9 @@ approves those production operations.
 The isolated `dnf-integration-handoff` workflow runs focused resolver/ABI
 regressions and shell syntax checks with read-only repository permissions. The
 separate `dnf-fmt12-package-staging` workflow builds DNF5 with the pinned
-Termux NDK/toolchain and fmt inputs, checks for revision 2 and all fmt imports,
-then creates a disposable-key signed RPM staging artifact. Neither workflow
+Termux NDK/toolchain and fmt inputs on x86, checks for revision 2 and all fmt
+imports, then converts and signs the RPM on a native ARM64 staging runner with
+a disposable key. Neither workflow
 uses production secrets, publishes releases, or launches a MicroVM.
 
 ## Runtime evidence wording and signature checks
