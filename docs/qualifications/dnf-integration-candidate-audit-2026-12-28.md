@@ -105,6 +105,17 @@ compares sorted installed NEVRA inventories. These checks remain unverified
 until that one retry completes. This qualification is not evidence of
 physical Android behavior.
 
+The retry run 52399269315, job 162083279446, passed prerequisite checks,
+artifact wrapper and inner hashes, GPG manifest/repository verification,
+RPM signature verification, executable-path metadata, and binary inspection
+showing the expected Hello TUR. string. It stopped before DNF dependency
+preflight and before the MicroVM build because the manifest guard matched the
+source version string to the RPM version-release string and found no row.
+The signed package identity itself was present and verified. The next
+qualification change binds the manifest row by its exact RPM filename and
+signed RPM SHA-256, while checking the RPM NEVRA separately. No MicroVM was
+built by this run.
+
 ## Remaining work
 
 The source planner accounts for the full inventory, but it has not converted
