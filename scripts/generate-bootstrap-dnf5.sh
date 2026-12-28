@@ -329,6 +329,11 @@ download_project_rpms() {
   python3 "$SCRIPT_DIR/scripts/verify-repo-keyring.py" \
     --homedir "$verify_home" --fingerprint "$GPG_KEY_FINGERPRINT" \
     || die "termux-rpm.gpg debe contener solo la clave fijada $GPG_KEY_FINGERPRINT"
+  # rpm -K reads its own local keyring rather than the isolated GPG home. The
+  # fingerprint was pinned above, so import the verified project repository
+  # key here before checking the published stack RPM signatures.
+  rpm --define "_dbpath $HOME/rpmdb" --import "$repo_state/termux-rpm.gpg" \
+    || die "no se pudo importar la clave fijada del repositorio RPM en la keyring local"
   cp "$repo_state/termux-rpm.gpg" "$WORK/termux-rpm.gpg"
   # La verificación GPG usa una keyring aislada con el fingerprint fijado.
   GNUPGHOME="$verify_home" python3 "$SCRIPT_DIR/scripts/fetch-rpm-repo-state.py" \
