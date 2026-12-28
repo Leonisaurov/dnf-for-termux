@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 9029)
-Total output lines: 713
-
 #!/usr/bin/env bash
 # ============================================================================
 # generate-bootstrap-dnf5.sh — genera un bootstrap de Termux con dnf5 como
@@ -73,6 +70,9 @@ ARCH="aarch64"
 OUT_DIR="bootstrap-out"
 WORK=""
 SIGN_KEY=""
+PROJECT_RPM_OVERRIDE=""
+PROJECT_RPM_OVERRIDE_KEY=""
+PROJECT_RPM_OVERRIDE_SHA256=""
 # Modo de ejecución: bootstrap (flujo completo de 14 pasos) | repo (pasos 1-4
 # + salida temprana con .rpm firmados + manifest + pkg-table para repo-full.yml).
 MODE="bootstrap"
@@ -173,6 +173,9 @@ parse_args() {
       --out)         OUT_DIR="${2:?--out necesita un valor}"; shift 2 ;;
       --work)        WORK="${2:?--work necesita un valor}"; shift 2 ;;
       --sign-key)    SIGN_KEY="${2:?--sign-key necesita un valor}"; shift 2 ;;
+      --project-rpm-override) PROJECT_RPM_OVERRIDE="${2:?--project-rpm-override necesita un valor}"; shift 2 ;;
+      --project-rpm-override-key) PROJECT_RPM_OVERRIDE_KEY="${2:?--project-rpm-override-key necesita un valor}"; shift 2 ;;
+      --project-rpm-override-sha256) PROJECT_RPM_OVERRIDE_SHA256="${2:?--project-rpm-override-sha256 necesita un valor}"; shift 2 ;;
       --mode)        MODE="${2:?--mode necesita un valor}"; shift 2 ;;
       --no-project)  NO_PROJECT=1; shift ;;
       --help | -h)   usage; exit 0 ;;
@@ -182,6 +185,16 @@ parse_args() {
   [ "$MODE" = bootstrap ] || [ "$MODE" = repo ] \
     || die "modo inválido: '$MODE' (usa --mode bootstrap|repo)"
   [ "$ARCH" = "aarch64" ] || die "solo se soporta --arch aarch64 (se pidió '$ARCH')"
+  if [ -n "$PROJECT_RPM_OVERRIDE" ] || [ -n "$PROJECT_RPM_OVERRIDE_KEY" ] || [ -n "$PROJECT_RPM_OVERRIDE_SHA256" ]; then
+    [ "$MODE" = bootstrap ] || die "project RPM overrides are only allowed in bootstrap mode"
+    [ -n "$PROJECT_RPM_OVERRIDE" ] && [ -n "$PROJECT_RPM_OVERRIDE_KEY" ] \
+      && [ -n "$PROJECT_RPM_OVERRIDE_SHA256" ] \
+      || die "project RPM override requires RPM path, public key, and expected SHA256"
+    [ -f "$PROJECT_RPM_OVERRIDE" ] || die "project RPM override not found: $PROJECT_RPM_OVERRIDE"
+    [ -f "$PROJECT_RPM_OVERRIDE_KEY" ] || die "project RPM override key not found: $PROJECT_RPM_OVERRIDE_KEY"
+    [[ "$PROJECT_RPM_OVERRIDE_SHA256" =~ ^[0-9a-f]{64}$ ]] \
+      || die "project RPM override SHA256 must be 64 lowercase hex characters"
+  fi
   [ -n "$WORK" ] || WORK="${TMPDIR:-$HOME/tmp}/bootstrap-work"
   mkdir -p "$OUT_DIR"
   # Absolutizar tras mkdir (C6): con --out relativo, zipfile="$OUT_DIR/bootstrap-..."
@@ -251,7 +264,256 @@ download_pkgs() {
 
 # --- firma (paso 4, C4/M9) ---------------------------------------------------
 sign_rpms() {
-  log "  firmando …3029 tokens truncated… need; do
+  log "  firmando RPMs convertidos (siempre; no existe --no-sign — M9)"
+  # 1. clave privada en ~/.gnupg con identidad fija, o la identidad efímera
+  # explícita del workflow de qualification. La confianza del repo sigue fijada.
+  if ! gpg --batch --list-secret-keys --with-colons "$RPM_SIGNING_FINGERPRINT" >/dev/null 2>&1; then
+    die "falta la clave privada '$RPM_SIGNING_FINGERPRINT' en ~/.gnupg (impórtala: gpg --batch --import <clave.asc>)"
+  fi
+  # 2. macros de firma (patrón probado de deploy.yml, C4): %__gpg_sign_cmd en
+  #    ~/.rpmmacros (escape %% en el printf para expansión DIFERIDA), gpg con
+  #    ruta ABSOLUTA resuelta en runtime (rpm --addsign NO hereda el PATH del
+  #    shell).
+  local gpg_bin
+  gpg_bin="$(command -v gpg)"
+  printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$RPM_SIGNING_FINGERPRINT" "$gpg_bin" > "$HOME/.rpmmacros"
+  # 3. clave pública en la rpmdb LOCAL ($HOME/rpmdb) ANTES de rpm -K (C4):
+  #    rpm -K valida contra su propio keyring, no contra ~/.gnupg.
+  #    --sign-key acepta un .gpg (se importa) o el propio $HOME/rpmdb (en CI la
+  #    clave ya se importó antes con: gpg --export | rpm --import).
+  if [ -n "$SIGN_KEY" ]; then
+    if [ -f "$SIGN_KEY" ]; then
+      mkdir -p "$HOME/rpmdb"
+      rpm --define "_dbpath $HOME/rpmdb" --import "$SIGN_KEY"
+      log "  clave pública importada en $HOME/rpmdb desde $SIGN_KEY"
+    elif [ -d "$SIGN_KEY" ]; then
+      log "  clave pública ya presente en la rpmdb $SIGN_KEY"
+    else
+      die "--sign-key: no existe $SIGN_KEY"
+    fi
+  elif [ ! -d "$HOME/rpmdb" ]; then
+    die "no hay clave pública en $HOME/rpmdb y no se pasó --sign-key (pasa --sign-key <termux-rpm.gpg>)"
+  fi
+  # 4. firmar todos los convertidos
+  rpm --addsign "$WORK/rpms/"*.rpm
+  # 5. verificar con rpm -K (usa la rpmdb local)
+  local total ok
+  total="$(ls "$WORK/rpms/"*.rpm | wc -l)"
+  ok="$(rpm -K --define "_dbpath $HOME/rpmdb" "$WORK/rpms/"*.rpm | grep -c 'signatures OK' || true)"
+  [ "$ok" -eq "$total" ] || die "solo $ok/$total RPMs convertidos con 'signatures OK'"
+  log "  OK: $ok/$total RPMs convertidos firmados y verificados"
+}
+
+# --- PASO 4: conversión .deb → .rpm + firma ----------------------------------
+convert_pkgs() {
+  log "PASO 4/14 — convirtiendo los .deb oficiales a .rpm"
+  python3 "$APT_CONVERTER" convert --arch "$ARCH" --work "$WORK" --out "$WORK/rpms" \
+    || die "falló la conversión de los .deb oficiales a RPM"
+  log "  conversión completa: $(find "$WORK/rpms" -maxdepth 1 -name '*.rpm' | wc -l) RPM"
+  sign_rpms
+}
+
+# --- PASO 5: RPMs del proyecto (gh-pages) -------------------------------------
+download_project_rpms() {
+  log "PASO 5/14 — descargando 8 .rpm del proyecto desde gh-pages"
+  local repo_state="$WORK/project-repo"
+  local repo_base="${PROJECT_RPM_URL%/}"
+  mkdir -p "$repo_state"
+  curl -fL "$repo_base/termux-rpm.gpg" -o "$repo_state/termux-rpm.gpg" \
+    || die "no se pudo descargar termux-rpm.gpg desde $repo_base"
+  [ -s "$repo_state/termux-rpm.gpg" ] || die "termux-rpm.gpg descargado pero vacío"
+  local verify_home="$repo_state/gnupg"
+  mkdir -m 700 "$verify_home"
+  gpg --homedir "$verify_home" --batch --import "$repo_state/termux-rpm.gpg" \
+    || die "no se pudo importar la clave pública del repositorio"
+  python3 "$SCRIPT_DIR/scripts/verify-repo-keyring.py" \
+    --homedir "$verify_home" --fingerprint "$GPG_KEY_FINGERPRINT" \
+    || die "termux-rpm.gpg debe contener solo la clave fijada $GPG_KEY_FINGERPRINT"
+  cp "$repo_state/termux-rpm.gpg" "$WORK/termux-rpm.gpg"
+  # La verificación GPG usa una keyring aislada con el fingerprint fijado.
+  GNUPGHOME="$verify_home" python3 "$SCRIPT_DIR/scripts/fetch-rpm-repo-state.py" \
+    --baseurl "$repo_base" --output "$repo_state" \
+    || die "no se pudo descargar y verificar la metadata firmada del repositorio"
+  curl -fL "$repo_base/catalog.json" -o "$repo_state/catalog.json" \
+    || die "no se pudo descargar catalog.json del repositorio"
+  curl -fL "$repo_base/catalog.json.asc" -o "$repo_state/catalog.json.asc" \
+    || die "no se pudo descargar la firma de catalog.json"
+  gpg --homedir "$verify_home" --batch --verify "$repo_state/catalog.json.asc" "$repo_state/catalog.json" \
+    || die "la firma de catalog.json no es válida"
+  python3 "$SCRIPT_DIR/scripts/resolve-project-stack.py" \
+    --baseurl "$repo_base" --repodata-dir "$repo_state" \
+    --catalog "$repo_state/catalog.json" --recipes "$SCRIPT_DIR/packages" \
+    --output "$WORK/rpms-project" --arch "$ARCH" --stack "${PROJECT_STACK[@]}" \
+    --require-complete-catalog \
+    || die "no se pudo resolver y verificar el stack RPM publicado"
+
+  local total ok
+  total="$(find "$WORK/rpms-project/" -maxdepth 1 -name '*.rpm' | wc -l)"
+  ok="$(rpm -K --define "_dbpath $HOME/rpmdb" "$WORK/rpms-project/"*.rpm | grep -c 'signatures OK' || true)"
+  [ "$ok" -eq "$total" ] || die "solo $ok/$total RPMs del proyecto tienen firmas válidas"
+
+  local name n=0
+  for name in "${PROJECT_STACK[@]}"; do
+    n=$((n+1))
+    log "  [${n}] $name descargado y validado contra el catálogo firmado"
+  done
+  local nr
+  nr="$(find "$WORK/rpms-project/" -maxdepth 1 -name '*.rpm' | wc -l)"
+  [ "$nr" -eq "${#PROJECT_STACK[@]}" ] || die "se esperaban ${#PROJECT_STACK[@]} .rpm del proyecto, hay $nr"
+  log "  OK: $nr .rpm del proyecto descargados"
+}
+
+# Replace exactly one project RPM only after both the signed repository stack
+# and the qualification-built replacement have independently passed checks.
+apply_project_rpm_override() {
+  [ -n "$PROJECT_RPM_OVERRIDE" ] || return 0
+  local actual_sha identity sig_ok
+  actual_sha="$(sha256sum "$PROJECT_RPM_OVERRIDE" | awk '{print $1}')"
+  [ "$actual_sha" = "$PROJECT_RPM_OVERRIDE_SHA256" ] \
+    || die "project RPM override SHA256 mismatch: $actual_sha"
+  identity="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$PROJECT_RPM_OVERRIDE")"
+  [[ "$identity" == dnf5-*.aarch64 ]] \
+    || die "project RPM override must be an aarch64 dnf5 package; got $identity"
+  rpm --define "_dbpath $HOME/rpmdb" --import "$PROJECT_RPM_OVERRIDE_KEY" \
+    || die "could not import qualification public key for local RPM signature check"
+  sig_ok="$(rpm -K --define "_dbpath $HOME/rpmdb" "$PROJECT_RPM_OVERRIDE" | grep -c 'signatures OK' || true)"
+  [ "$sig_ok" -eq 1 ] || die "project RPM override does not have a valid signature in the local RPM keyring"
+  rm -f "$WORK/rpms-project/dnf5-"*.rpm
+  cp "$PROJECT_RPM_OVERRIDE" "$WORK/rpms-project/"
+  log "  dnf5 project RPM replaced by signed, hash-pinned qualification build: $identity"
+}
+
+# --- PASO 6: población de la rpmdb ---------------------------------------------
+populate_rpmdb() {
+  log "PASO 6/14 — poblando la rpmdb sqlite con rpm --root ($SUDO)"
+  # dbpath RELATIVO al root (rpm >= 4.16 lo une a --root; M1: verificación final
+  # también con --root).
+  $SUDO rpm --initdb --root "$ROOTFS" --dbpath "$DBREL" \
+    || die "rpm --initdb falló"
+  python3 "$SCRIPT_DIR/scripts/check-rpm-file-conflicts.py" \
+        "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
+    || die "el preflight detectó colisiones RPM no permitidas"
+  $SUDO rpm -ivh --root "$ROOTFS" --dbpath "$DBREL" \
+        --ignorearch --nodeps --noscripts --replacefiles \
+        "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
+    || die "rpm -ivh (población) falló"
+  # Importar en la rpmdb del rootfs los mismos bytes cuya huella se fijó antes
+  # de verificar repomd/catalog (gpgcheck sin prompt en el dispositivo).
+  [ -s "$WORK/termux-rpm.gpg" ] \
+    || die "falta la clave pública fijada y verificada en $WORK/termux-rpm.gpg"
+  $SUDO rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$WORK/termux-rpm.gpg" \
+    || die "importación de la clave pública fijada en la rpmdb falló"
+  if [ -n "$PROJECT_RPM_OVERRIDE" ]; then
+    $SUDO rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$PROJECT_RPM_OVERRIDE_KEY" \
+      || die "importación de la clave pública efímera del dnf5 override en la rpmdb falló"
+  fi
+  # El rootfs queda con ficheros propiedad de root; se normaliza al usuario del
+  # runner para poder leer/zipear (la propiedad no importa en el dispositivo).
+  $SUDO chown -R "$(id -u):$(id -g)" "$ROOTFS"
+  log "  rpmdb poblada"
+}
+
+# --- PASO 7: conffiles de dnf5 (verificar, no reescribir) -----------------------
+# verify_termux_repo <path>: greps de verificación comunes (conffile o fallback).
+verify_termux_repo() {
+  local repo="$1"
+  grep -q "Leonisaurov.github.io/dnf-for-termux/rpm/" "$repo" \
+    || die "termux.repo no apunta a gh-pages (Leonisaurov.github.io/dnf-for-termux/rpm/)"
+  grep -q 'gpgcheck=1' "$repo" || die "termux.repo sin gpgcheck=1"
+  grep -q 'repo_gpgcheck=1' "$repo" || die "termux.repo sin repo_gpgcheck=1"
+  grep -q 'termux-rpm.gpg' "$repo" || die "termux.repo sin gpgkey termux-rpm.gpg"
+}
+
+configure_dnf5() {
+  log "PASO 7/14 — verificando conffiles de dnf5"
+  local repo="$USR/etc/yum.repos.d/termux.repo"
+  local conf="$USR/etc/dnf/dnf.conf"
+  local pkg_src="$SCRIPT_DIR/$PKG_WRAPPER_SRC"
+
+  # termux.repo lo instala el .rpm de dnf5: SOLO se verifica que exista y apunte
+  # a gh-pages con gpgcheck=1 repo_gpgcheck=1 y la gpgkey de termux-rpm.gpg.
+  if [ -f "$repo" ]; then
+    verify_termux_repo "$repo"
+    log "  $repo OK (gh-pages, gpgcheck=1 repo_gpgcheck=1, gpgkey termux-rpm.gpg)"
+  else
+    warn "  $repo NO existe (el .rpm de dnf5 debería haberlo instalado) — generando termux.repo correcto"
+    mkdir -p "$USR/etc/yum.repos.d"
+    # Red de seguridad SOLO: el .rpm de dnf5 YA instala un termux.repo correcto
+    # (gh-pages, gpgcheck=1 repo_gpgcheck=1, gpgkey termux-rpm.gpg); este fallback
+    # escribe el mismo contenido por si el conffile no llegara al rootfs.
+    printf '# termux.repo - repositorio dnf-for-termux (gh-pages)\n[termux]\nname=Termux RPM Repository\nbaseurl=https://Leonisaurov.github.io/dnf-for-termux/rpm/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://Leonisaurov.github.io/dnf-for-termux/rpm/termux-rpm.gpg\n' > "$repo"
+    # re-ejecutar las mismas verificaciones tras escribirlo
+    verify_termux_repo "$repo"
+    log "  $repo generado OK (gh-pages, gpgcheck=1 repo_gpgcheck=1, gpgkey termux-rpm.gpg)"
+  fi
+
+  if [ -f "$conf" ]; then
+    log "  $conf OK"
+  else
+    warn "  $conf NO existe — copiando de config/ con @PREFIX@"
+    mkdir -p "$USR/etc/dnf"
+    sed "s#@PREFIX@#/data/data/com.termux/files/usr#g" \
+      "$SCRIPT_DIR/config/dnf/dnf.conf" > "$conf"
+  fi
+
+  # bin/pkg → wrapper dnf5 (m1): el bin/pkg de termux-tools despacha a pacman
+  # (inexistente aquí) vía termux-setup-package-manager (que valida solo
+  # apt|pacman y hace exit 1 con cualquier otro valor). Se sobrescribe con el
+  # wrapper self-contained config/pkg.dnf5 ANTES del empaquetado (PASO 12).
+  # NOTA (comportamiento conocido): sobrescribir bin/pkg deja la rpmdb con el
+  # hash del pkg ORIGINAL de termux-tools → `rpm -V`/`verify` reportará bin/pkg
+  # como modificado; además, un reinstall de termux-tools (`pkg install -r`)
+  # devolvería el pkg-pacman roto.
+  [ -f "$pkg_src" ] || die "no existe el wrapper de pkg: $pkg_src"
+  rm -f "$USR/bin/pkg"
+  cp "$pkg_src" "$USR/bin/pkg"
+  chmod 0755 "$USR/bin/pkg"
+  grep -q '^#!/usr/bin/env bash' "$USR/bin/pkg" \
+    || die "bin/pkg instalado no es el wrapper esperado (config/pkg.dnf5)"
+  log "  bin/pkg sobrescrito: wrapper dnf5 ($pkg_src)"
+}
+
+# --- PASO 8: limpieza de la rpmdb (M2) -----------------------------------------
+cleanup_rpmdb() {
+  log "PASO 8/14 — checkpoint e integridad de la rpmdb sqlite"
+  local dbdir="$USR/var/lib/rpm"
+  local db="$dbdir/rpmdb.sqlite" checkpoint busy out
+  # RPM 4.18.2 (runner) and 4.18.1-4 (Termux target) use rpmdb.sqlite.
+  # Never unlink a WAL: checkpoint it after all RPM processes have exited, then
+  # let SQLite close normally so it removes its own empty sidecars.
+  [ -s "$db" ] || die "rpmdb sqlite real ausente o vacía: $db"
+  checkpoint="$(sqlite3 "$db" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1)" \
+    || die "no se pudo checkpointar rpmdb.sqlite: $checkpoint"
+  busy="${checkpoint%%|*}"
+  [ "$busy" = "0" ] || die "wal_checkpoint(TRUNCATE) ocupado: $checkpoint"
+  out="$(sqlite3 "$db" "PRAGMA integrity_check;" 2>&1)" \
+    || die "no se pudo comprobar rpmdb.sqlite: $out"
+  [ "$out" = "ok" ] || die "PRAGMA integrity_check falló en rpmdb.sqlite: $out"
+  log "  rpmdb.sqlite: checkpoint limpio; integrity_check=ok"
+}
+
+# --- PASO 9: auditoría DT_NEEDED estática (C6) ----------------------------------
+dt_needed_audit() {
+  log "PASO 9/14 — auditoría DT_NEEDED con readelf (estático; no se ejecuta ningún ELF)"
+  : > "$WORK/dt-needed-audit.txt"
+  local libdir="$USR/lib" libexecdir="$USR/libexec"
+  local -A have=()
+  local f elf need fail=0 nelf=0 nneed=0
+  # sonames disponibles en lib/ y libexec/: los paquetes Termux instalan la lib
+  # real con sufijo de versión (libz.so.1.3.2) MÁS un symlink soname
+  # (libz.so.1), y los DT_NEEDED apuntan al SONAME (el symlink). Con -type f
+  # solo, el symlink quedaba fuera del mapa → ~250 falsos MISS. Se incluyen los
+  # symlinks (sin -L: el basename de la ruta del symlink ES el SONAME buscado).
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    have[$(basename "$f")]=1
+  done < <(find "$libdir" "$libexecdir" -maxdepth 1 \( -type f -o -type l \) -name '*.so*' 2>/dev/null)
+
+  # ELF en bin/, lib/, libexec/ (file los identifica aunque sean aarch64)
+  while IFS= read -r elf; do
+    [ -n "$elf" ] || continue
+    nelf=$((nelf+1))
+    while IFS= read -r need; do
       [ -n "$need" ] || continue
       nneed=$((nneed+1))
       if [ -n "${have[$need]:-}" ]; then
@@ -477,6 +739,7 @@ main() {
     exit 0
   fi
   download_project_rpms
+  apply_project_rpm_override
   populate_rpmdb
   configure_dnf5
   cleanup_rpmdb

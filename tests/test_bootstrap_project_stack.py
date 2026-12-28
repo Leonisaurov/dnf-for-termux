@@ -84,6 +84,21 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertTrue(abi_check)
         self.assertLess(verify.index('unzip -q "$zipfile"'), verify.index("verify-bootstrap-elf-abi.py"))
 
+    def test_dnf5_build_pins_exact_termux_fmt_header_and_library(self):
+        recipe = (ROOT / "packages/dnf5/build.sh").read_text()
+        self.assertIn('fmt_version" = "120201"', recipe)
+        self.assertIn("69af049b3bdb13b1c233970398660a149f2792f17e3d436f36a5d1cc4315345b", recipe)
+        self.assertIn("997f94d81413e5ec382902944f09661814a5d5b1d9b8a5549c06130ef5645c66", recipe)
+
+    def test_dnf_project_rpm_override_is_hash_and_signature_checked(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        override = script.split("apply_project_rpm_override() {", 1)[1].split("# --- PASO 6:", 1)[0]
+        self.assertIn('sha256sum "$PROJECT_RPM_OVERRIDE"', override)
+        self.assertIn('rpm -K --define "_dbpath $HOME/rpmdb" "$PROJECT_RPM_OVERRIDE"', override)
+        self.assertIn("dnf5-*.aarch64", override)
+        self.assertIn('download_project_rpms\n  apply_project_rpm_override\n  populate_rpmdb', script)
+        self.assertIn('rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$PROJECT_RPM_OVERRIDE_KEY"', script)
+
 
 class PublishedRepodataTests(unittest.TestCase):
     def test_single_line_repomd_with_three_locations_and_mixed_href_forms(self):

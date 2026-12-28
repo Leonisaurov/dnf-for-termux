@@ -1,0 +1,309 @@
+name: dnf-fmt12-rebuild-qualification
+
+on:
+  push:
+    branches: [qualify/dnf-fmt-rebuild-c485888]
+    paths:
+      - ".github/workflows/dnf-fmt12-rebuild-qualification.yml"
+      - ".github/scripts/dnf-bionic-e2e.sh"
+      - "config/termux-autobuilds.gpg"
+      - "packages/dnf5/build.sh"
+      - "scripts/generate-bootstrap-dnf5.sh"
+      - "scripts/verify-bootstrap-elf-abi.py"
+      - "scripts/verify-termux-apt-package.py"
+      - "tests/**"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  rebuild-and-stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      TERMUX_PACKAGES_COMMIT: 29937c5b2c9dd661ed4afd4b378b3efdcb80ade8
+      TERMUX_BUILDER_IMAGE: ghcr.io/termux/package-builder@sha256:670ab362bcc1d35872370544e2df3d413fb227c9ac15bbb28caa88eb65938dd8
+      FMT_DEB_SHA256: 562111c110ef5b8ebdfd0688c8d63c890aa255e0091567d2fabbe86f49a0b537
+      FMT_HEADER_SHA256: 69af049b3bdb13b1c233970398660a149f2792f17e3d436f36a5d1cc4315345b
+      FMT_LIBRARY_SHA256: 997f94d81413e5ec382902944f09661814a5d5b1d9b8a5549c06130ef5645c66
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host packaging and verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes binutils curl dpkg-dev file gpg rpm xz-utils zstd zip unzip
+
+      - name: Verify the exact fmt 12.2.1 package from signed Termux APT metadata
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fmt-input"
+          mkdir -p "$work"
+          printf '%s  %s\n' 21c385d5a30107453bd60582d64e2f6e5f5ce11e340ac05e57f943f9c0235420 config/termux-autobuilds.gpg | sha256sum --check
+          base=https://packages.termux.dev/apt/termux-main
+          curl --fail --location --silent --show-error "$base/dists/stable/InRelease" -o "$work/InRelease"
+          curl --fail --location --silent --show-error "$base/dists/stable/main/binary-aarch64/Packages.gz" -o "$work/Packages.gz"
+          curl --fail --location --silent --show-error "$base/pool/main/f/fmt/fmt_1:12.2.1_aarch64.deb" -o "$work/fmt_1:12.2.1_aarch64.deb"
+          gnupghome="$RUNNER_TEMP/termux-apt-gnupg"
+          install -d -m 700 "$gnupghome"
+          status="$(GNUPGHOME="$gnupghome" gpg --batch --no-default-keyring \
+            --keyring "$GITHUB_WORKSPACE/config/termux-autobuilds.gpg" --status-fd 1 \
+            --verify "$work/InRelease" 2>"$work/gpg-verify.log")"
+          cat "$work/gpg-verify.log"
+          printf '%s\n' "$status" | grep -F '[GNUPG:] VALIDSIG CC72CF8BA7DBFA0182877D045A897D96E57CF20C' >/dev/null
+          python3 scripts/verify-termux-apt-package.py \
+            --inrelease "$work/InRelease" --packages-gz "$work/Packages.gz" \
+            --deb "$work/fmt_1:12.2.1_aarch64.deb" --expected-sha256 "$FMT_DEB_SHA256"
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_aarch64.deb" Package)" = fmt
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_aarch64.deb" Version)" = 1:12.2.1
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_aarch64.deb" Architecture)" = aarch64
+          dpkg-deb -x "$work/fmt_1:12.2.1_aarch64.deb" "$work/extracted"
+          printf '%s  %s\n' "$FMT_HEADER_SHA256" "$work/extracted/data/data/com.termux/files/usr/include/fmt/base.h" | sha256sum --check
+          printf '%s  %s\n' "$FMT_LIBRARY_SHA256" "$work/extracted/data/data/com.termux/files/usr/lib/libfmt.so" | sha256sum --check
+
+      - name: Checkout pinned official Termux build system and overlay project recipes
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE/termux-packages"
+          git init "$repo"
+          git -C "$repo" remote add origin https://github.com/termux/termux-packages.git
+          git -C "$repo" fetch --depth=1 origin "$TERMUX_PACKAGES_COMMIT"
+          git -C "$repo" checkout --detach FETCH_HEAD
+          test "$(git -C "$repo" rev-parse HEAD)" = "$TERMUX_PACKAGES_COMMIT"
+          grep -F 'TERMUX_PKG_VERSION="1:12.2.1"' "$repo/packages/fmt/build.sh"
+          grep -F 'TERMUX_PKG_SHA256=449374d74f31b67796dece454d59b93e6f1538efcce0e9ac78000c98142c139e' "$repo/packages/fmt/build.sh"
+          for recipe in packages/*/; do
+            name="${recipe%/}"
+            destination="$repo/packages/${name##*/}"
+            rm -rf -- "$destination"
+            cp -a -- "$recipe" "$destination"
+          done
+          # Match the established Termux CI workaround for a nonessential NDK
+          # header cleanup on read-only Docker layers; target toolchain sources
+          # and the pinned builder image remain unchanged.
+          toolchain_script="$repo/scripts/build/toolchain/termux_setup_toolchain_29.sh"
+          if [ -f "$toolchain_script" ]; then
+            python3 - "$toolchain_script" <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          pattern = re.compile(r"(grep -lrw \$TERMUX_STANDALONE_TOOLCHAIN/sysroot/usr/include/c\+\+/v1[^\n]*)")
+          s2, n = pattern.subn(lambda m: m.group(1) + " || true", s)
+          if n:
+              p.write_text(s2)
+              print(f"Made only the known nonessential NDK header cleanup nonfatal ({n} match)")
+          else:
+              print("No legacy NDK cleanup workaround needed")
+          PY
+          fi
+          echo "Termux packages commit: $(git -C "$repo" rev-parse HEAD)"
+          echo "Termux builder image: $TERMUX_BUILDER_IMAGE"
+
+      - name: Build ARM64 libsolv dependency and DNF5 project package with pinned fmt
+        working-directory: ${{ github.workspace }}/termux-packages
+        run: |
+          set -euo pipefail
+          TERMUX_BUILDER_IMAGE_NAME="$TERMUX_BUILDER_IMAGE" \
+            TERMUX_DOCKER_EXEC_EXTRA_ARGS="--env TERMUX_PACKAGE_FORMAT=pacman" \
+            ./scripts/run-docker.sh -d ./build-package.sh -a aarch64 libsolv
+          TERMUX_BUILDER_IMAGE_NAME="$TERMUX_BUILDER_IMAGE" \
+            TERMUX_DOCKER_EXEC_EXTRA_ARGS="--env TERMUX_PACKAGE_FORMAT=pacman" \
+            ./scripts/run-docker.sh -d ./build-package.sh -I -C -a aarch64 dnf5
+          pkg="$(find output -type f -name 'dnf5-*.pkg.tar.*' -print -quit)"
+          test -n "$pkg"
+          tar -xOf "$pkg" .PKGINFO > "$RUNNER_TEMP/dnf5.PKGINFO"
+          grep -Fx 'pkgname = dnf5' "$RUNNER_TEMP/dnf5.PKGINFO"
+          grep -Fx 'pkgver = 5.4.2.1-1' "$RUNNER_TEMP/dnf5.PKGINFO"
+          grep -Fx 'arch = aarch64' "$RUNNER_TEMP/dnf5.PKGINFO"
+          echo "DNF5 package source tag SHA256: 6b3f23275a99c66c4b416d4d312f22da779e90f29c881be73eabfc459fca4fef"
+          echo "DNF5 pacman package: $pkg"
+          echo "DNF5 pacman SHA256: $(sha256sum "$pkg" | awk '{print $1}')"
+
+      - name: Convert and ephemeral-sign the rebuilt ARM64 DNF5 RPM
+        run: |
+          set -euo pipefail
+          pkg="$(find termux-packages/output -type f -name 'dnf5-*.pkg.tar.*' -print -quit)"
+          mkdir -p "$RUNNER_TEMP/rebuilt-rpm" "$HOME/rpmdb"
+          bash scripts/pkg2rpm.sh "$pkg" "$RUNNER_TEMP/rebuilt-rpm"
+          rpm_file="$RUNNER_TEMP/rebuilt-rpm/dnf5-5.4.2.1-1.aarch64.rpm"
+          test -s "$rpm_file"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file")" = dnf5-5.4.2.1-1.aarch64
+          gpg --batch --passphrase '' --quick-generate-key 'DNF5 fmt ABI qualification' rsa2048 sign 0
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
+          test -n "$key_fpr"
+          echo "RPM_SIGNING_FINGERPRINT=$key_fpr" >> "$GITHUB_ENV"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/rebuild-rpm-public.asc"
+          rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/rebuild-rpm-public.asc"
+          gpg_bin="$(command -v gpg)"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$gpg_bin" > "$HOME/.rpmmacros"
+          rpm --addsign "$rpm_file"
+          rpm -K --define "_dbpath $HOME/rpmdb" "$rpm_file" | tee "$RUNNER_TEMP/rebuilt-rpm-signature.txt"
+          grep -F 'signatures OK' "$RUNNER_TEMP/rebuilt-rpm-signature.txt"
+          sha256sum "$rpm_file" | awk '{print $1}' > "$RUNNER_TEMP/rebuilt-rpm.sha256"
+
+      - name: Generate staged signed bootstrap with the rebuilt RPM and ABI guard
+        env:
+          SUDO: sudo
+        run: |
+          set -euo pipefail
+          rpm_file="$RUNNER_TEMP/rebuilt-rpm/dnf5-5.4.2.1-1.aarch64.rpm"
+          rpm_sha="$(cat "$RUNNER_TEMP/rebuilt-rpm.sha256")"
+          ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 \
+            --out "$RUNNER_TEMP/bootstrap-out" --work "$RUNNER_TEMP/bootstrap-work" \
+            --sign-key "$HOME/rpmdb" \
+            --project-rpm-override "$rpm_file" \
+            --project-rpm-override-key "$RUNNER_TEMP/rebuild-rpm-public.asc" \
+            --project-rpm-override-sha256 "$rpm_sha"
+
+      - name: Require positive rebuilt fmt ABI before scheduling MicroVM work
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/bootstrap-out/bootstrap-aarch64.zip"
+          mkdir -p "$RUNNER_TEMP/rebuilt-prefix"
+          unzip -q "$zip" -d "$RUNNER_TEMP/rebuilt-prefix"
+          python3 scripts/verify-bootstrap-elf-abi.py "$RUNNER_TEMP/rebuilt-prefix"
+          mkdir -p "$RUNNER_TEMP/rebuild-payload"
+          cp "$zip" "$RUNNER_TEMP/rebuild-payload/bootstrap-aarch64.zip"
+          (cd "$RUNNER_TEMP/rebuild-payload" && sha256sum bootstrap-aarch64.zip > bootstrap-aarch64.zip.sha256)
+          cp "$RUNNER_TEMP/rebuilt-rpm/dnf5-5.4.2.1-1.aarch64.rpm" "$RUNNER_TEMP/rebuild-payload/"
+          cp "$RUNNER_TEMP/rebuilt-rpm.sha256" "$RUNNER_TEMP/rebuild-payload/dnf5-rpm.sha256"
+          cp "$RUNNER_TEMP/rebuilt-rpm-signature.txt" "$RUNNER_TEMP/rebuild-payload/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dnf-fmt12-rebuilt-bootstrap
+          path: ${{ runner.temp }}/rebuild-payload/
+          if-no-files-found: error
+          retention-days: 7
+
+  bionic-microvm-e2e:
+    needs: [rebuild-and-stage]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dnf-fmt12-rebuilt-bootstrap
+          path: ${{ runner.temp }}/rebuilt-artifact
+
+      - name: Verify staged bootstrap artifact hash and rebuilt RPM signature evidence
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/rebuilt-artifact"
+          sha256sum --check bootstrap-aarch64.zip.sha256
+          grep -F 'signatures OK' rebuilt-rpm-signature.txt
+          test "$(uname -m)" = aarch64
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Install pinned MicroVM build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes build-essential flex bison bc libssl-dev \
+            libelf-dev m4 pkg-config libtalloc-dev jq curl ca-certificates \
+            xz-utils openssl qemu-system-arm qemu-utils e2fsprogs fakeroot clang lld
+
+      - name: Provision Bionic rootfs with preserved runtime system tree and shims
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            SELINUX_SOURCE_CACHE="$GITHUB_WORKSPACE/.ci/selinux-src-cache" \
+            bash proot-termux/termux-runtime/scripts/build-selinux-tools.sh
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            bash proot-termux/termux-runtime/build.sh
+          bash proot-termux/termux-runtime/termux setup --arch aarch64
+          rootfs="$HOME/.termux-runtime/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          bootstrap="$RUNNER_TEMP/rebuilt-bootstrap"
+          mkdir -p "$bootstrap"
+          unzip -q "$RUNNER_TEMP/rebuilt-artifact/bootstrap-aarch64.zip" -d "$bootstrap"
+          runtime_prefix="$rootfs/data/data/com.termux/files/usr"
+          if [ -d "$runtime_prefix/opt/aosp" ] && [ ! -e "$bootstrap/opt/aosp" ]; then
+            mkdir -p "$bootstrap/opt"
+            cp -a "$runtime_prefix/opt/aosp" "$bootstrap/opt/aosp"
+          fi
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$runtime_prefix/lib/$lib" ] && [ ! -e "$bootstrap/lib/$lib" ]; then
+              mkdir -p "$bootstrap/lib"
+              cp -a "$runtime_prefix/lib/$lib" "$bootstrap/lib/$lib"
+            fi
+          done
+          test -x "$bootstrap/opt/aosp/bin/linker64"
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$bootstrap/." "$prefix/"
+          test -f "$prefix/bin/dnf5"
+          test -x "$rootfs/system/bin/linker64"
+          echo "Guest /system linker resolves to $(readlink -e "$rootfs/system/bin/linker64")"
+          python3 - "$prefix" <<'PY'
+          import os, shutil, sys
+          prefix = sys.argv[1]
+          manifest = os.path.join(prefix, "SYMLINKS.txt")
+          with open(manifest, encoding="utf-8") as fh:
+              rows = [line.rstrip("\n") for line in fh if line.strip()]
+          for row in rows:
+              target, sep, relpath = row.partition("←")
+              if not sep or not relpath or os.path.isabs(relpath):
+                  raise SystemExit(f"invalid Termux symlink row: {row!r}")
+              link = os.path.join(prefix, relpath)
+              if os.path.commonpath([prefix, os.path.abspath(link)]) != prefix:
+                  raise SystemExit(f"symlink escapes Termux prefix: {relpath!r}")
+              os.makedirs(os.path.dirname(link), exist_ok=True)
+              if os.path.lexists(link):
+                  if os.path.isdir(link) and not os.path.islink(link): shutil.rmtree(link)
+                  else: os.unlink(link)
+              os.symlink(target, link)
+          print(f"Recreated {len(rows)} bootstrap symlinks")
+          PY
+
+      - name: Build the enforcing ARM64 MicroVM after static ABI success
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/termux-runtime/microvm/build-microvm.sh \
+            --arch aarch64 --out "$RUNNER_TEMP/microvm-image" --jobs 4
+          python3 proot-termux/termux-runtime/microvm/build-rootfs-image.py \
+            --rootfs "$HOME/.termux-runtime/rootfs" \
+            --out "$RUNNER_TEMP/dnf-rootfs.img" \
+            --init "$RUNNER_TEMP/microvm-image/microvm-init" \
+            --contexts proot-termux/termux-runtime/policies/selinux/aosp-android13-plat-vendor-ts28/contexts.bin \
+            --resolver proot-termux/termux-runtime/src/termux-context \
+            --seccomp-dir proot-termux/termux-runtime/policies/seccomp
+
+      - name: Execute dnf5, install signed dnf-hello, and verify history undo
+        run: |
+          set -euo pipefail
+          bash .github/scripts/dnf-bionic-e2e.sh \
+            "$RUNNER_TEMP/microvm-image" "$RUNNER_TEMP/dnf-rootfs.img" \
+            "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" "$RUNNER_TEMP/dnf-e2e" \
+            2>&1 | tee "$RUNNER_TEMP/dnf5-e2e.log"
+
+      - name: Preserve secret-free MicroVM evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-fmt12-bionic-evidence
+          path: |
+            ${{ runner.temp }}/dnf5-e2e.log
+            ${{ runner.temp }}/dnf-e2e/*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Clean up disposable runtime and transaction overlay
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" "$RUNNER_TEMP/dnf-rootfs.img"
+          rm -rf "$RUNNER_TEMP/rebuilt-artifact" "$RUNNER_TEMP/rebuilt-bootstrap" \
+            "$RUNNER_TEMP/dnf-e2e" "$RUNNER_TEMP/microvm-image" "$HOME/.termux-runtime"

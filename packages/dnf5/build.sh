@@ -86,6 +86,21 @@ termux_step_post_get_source() {
 # todas las variables del framework ya estan definidas, asi que aqui se
 # anade la ruta de toml11 y el resto de ajustes de enlazado.
 termux_step_pre_configure() {
+	# Qualification pin: compile against the exact Termux fmt 12.2.1 ABI whose
+	# signed aarch64 package is recorded in the build workflow. fmt's inline
+	# namespace is part of the C++ ABI; a matching libfmt.so SONAME is not enough.
+	local fmt_header="$TERMUX_PREFIX/include/fmt/base.h"
+	local fmt_library="$TERMUX_PREFIX/lib/libfmt.so"
+	local fmt_version
+	[ -f "$fmt_header" ] || { echo "ERROR: missing pinned fmt header: $fmt_header" >&2; exit 1; }
+	[ -f "$fmt_library" ] || { echo "ERROR: missing pinned fmt library: $fmt_library" >&2; exit 1; }
+	fmt_version="$(awk '$1 == "#define" && $2 == "FMT_VERSION" { print $3; exit }' "$fmt_header")"
+	[ "$fmt_version" = "120201" ] || { echo "ERROR: expected fmt FMT_VERSION=120201, found ${fmt_version:-missing}" >&2; exit 1; }
+	echo "69af049b3bdb13b1c233970398660a149f2792f17e3d436f36a5d1cc4315345b  $fmt_header" | sha256sum --check --status \
+		|| { echo "ERROR: fmt header bytes differ from signed Termux fmt 1:12.2.1" >&2; exit 1; }
+	echo "997f94d81413e5ec382902944f09661814a5d5b1d9b8a5549c06130ef5645c66  $fmt_library" | sha256sum --check --status \
+		|| { echo "ERROR: fmt runtime library bytes differ from signed Termux fmt 1:12.2.1" >&2; exit 1; }
+	echo "Verified pinned Termux fmt 1:12.2.1 headers and runtime library before configuring dnf5"
 	LDFLAGS+=" -landroid-glob"
 	TERMUX_PKG_EXTRA_CONFIGURE_ARGS+=" -Dtoml11_DIR=${TERMUX_PKG_TMPDIR}/toml11"
 	# libandroid-glob provee glob()/globfree() (ausentes en bionic). El framework
