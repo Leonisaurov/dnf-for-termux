@@ -87,9 +87,23 @@ ERROR: libtalloc headers/library are missing; install libtalloc-dev (Linux) or l
 
 The workflow did not execute the figlet transaction, command, tamper check,
 or history undo. No runtime evidence artifact was produced. The first
-reproducible fix is to install the pinned runtime build prerequisites,
-including libtalloc-dev, before invoking build-native.sh. This qualification
-attempt was not repeated. It is not evidence of physical Android behavior.
+reproducible fix is to install the same pinned runtime build prerequisites
+used by the previously successful revision-2 MicroVM job, including
+libtalloc-dev, and verify pkg-config can locate talloc before invoking
+build-native.sh.
+
+The parent then authorized one bounded retry on this same isolated branch.
+That retry selects the signed non-main package hello-tur-0.3-0.aarch64 from
+termux-tur, rather than the termux-main figlet package. Its preflight binds
+the RPM to the signed source manifest, checks the signed repository metadata
+and RPM signature, verifies the executable path from RPM file metadata,
+records RPM dependency metadata, and uses DNF download-only against the exact
+bootstrap and isolated signed TUR repository before spending time on the
+MicroVM build. The retry's intended guest gate installs hello-tur, runs its
+executable, rejects a tampered cached RPM, undoes the transaction, and
+compares sorted installed NEVRA inventories. These checks remain unverified
+until that one retry completes. This qualification is not evidence of
+physical Android behavior.
 
 ## Remaining work
 
