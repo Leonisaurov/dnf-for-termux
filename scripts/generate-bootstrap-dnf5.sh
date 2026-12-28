@@ -303,14 +303,13 @@ download_project_rpms() {
   curl -fL "$repo_base/termux-rpm.gpg" -o "$repo_state/termux-rpm.gpg" \
     || die "no se pudo descargar termux-rpm.gpg desde $repo_base"
   [ -s "$repo_state/termux-rpm.gpg" ] || die "termux-rpm.gpg descargado pero vacío"
-  local verify_home="$repo_state/gnupg" signer_fingerprints
+  local verify_home="$repo_state/gnupg"
   mkdir -m 700 "$verify_home"
   gpg --homedir "$verify_home" --batch --import "$repo_state/termux-rpm.gpg" \
     || die "no se pudo importar la clave pública del repositorio"
-  signer_fingerprints="$(gpg --homedir "$verify_home" --batch --with-colons --fingerprint --list-keys \
-    | awk -F: '$1 == "fpr" {print $10}')"
-  printf '%s\n' "$signer_fingerprints" | grep -Fxq "$GPG_KEY_FINGERPRINT" \
-    || die "termux-rpm.gpg no contiene la clave fijada $GPG_KEY_FINGERPRINT"
+  python3 "$SCRIPT_DIR/scripts/verify-repo-keyring.py" \
+    --homedir "$verify_home" --fingerprint "$GPG_KEY_FINGERPRINT" \
+    || die "termux-rpm.gpg debe contener solo la clave fijada $GPG_KEY_FINGERPRINT"
   cp "$repo_state/termux-rpm.gpg" "$WORK/termux-rpm.gpg"
   # La verificación GPG usa una keyring aislada con el fingerprint fijado.
   GNUPGHOME="$verify_home" python3 "$SCRIPT_DIR/scripts/fetch-rpm-repo-state.py" \
@@ -326,6 +325,7 @@ download_project_rpms() {
     --baseurl "$repo_base" --repodata-dir "$repo_state" \
     --catalog "$repo_state/catalog.json" --recipes "$SCRIPT_DIR/packages" \
     --output "$WORK/rpms-project" --arch "$ARCH" --stack "${PROJECT_STACK[@]}" \
+    --require-complete-catalog \
     || die "no se pudo resolver y verificar el stack RPM publicado"
 
   local total ok
@@ -355,17 +355,12 @@ populate_rpmdb() {
         --ignorearch --nodeps --noscripts \
         "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
     || die "rpm -ivh (población) falló"
-  # Clave pública del repo en la rpmdb del rootfs (gpgcheck sin prompt en el
-  # dispositivo). Se descarga de gh-pages junto con los rpms del proyecto;
-  # termux.repo exige gpgcheck=1 → fallo de descarga es FATAL.
-  curl -fL "$PROJECT_RPM_URL/termux-rpm.gpg" -o "$WORK/termux-rpm.gpg" \
-    || die "no se pudo descargar termux-rpm.gpg desde $PROJECT_RPM_URL (requerido: gpgcheck=1)"
-  if [ -s "$WORK/termux-rpm.gpg" ]; then
-    $SUDO rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$WORK/termux-rpm.gpg" \
-      || die "importación de la clave pública en la rpmdb falló"
-  else
-    die "termux-rpm.gpg descargado pero vacío desde $PROJECT_RPM_URL"
-  fi
+  # Importar en la rpmdb del rootfs los mismos bytes cuya huella se fijó antes
+  # de verificar repomd/catalog (gpgcheck sin prompt en el dispositivo).
+  [ -s "$WORK/termux-rpm.gpg" ] \
+    || die "falta la clave pública fijada y verificada en $WORK/termux-rpm.gpg"
+  $SUDO rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$WORK/termux-rpm.gpg" \
+    || die "importación de la clave pública fijada en la rpmdb falló"
   # El rootfs queda con ficheros propiedad de root; se normaliza al usuario del
   # runner para poder leer/zipear (la propiedad no importa en el dispositivo).
   $SUDO chown -R "$(id -u):$(id -g)" "$ROOTFS"

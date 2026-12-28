@@ -1,6 +1,9 @@
 import gzip
 import hashlib
 import importlib.util
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 def load_module(name, relative_path):
@@ -22,6 +26,24 @@ def load_module(name, relative_path):
 
 fetch_state = load_module("fetch_rpm_repo_state", "scripts/fetch-rpm-repo-state.py")
 resolve_stack = load_module("resolve_project_stack", "scripts/resolve-project-stack.py")
+repo_paths = load_module("rpm_repo_paths", "scripts/rpm_repo_paths.py")
+verify_keyring = load_module("verify_repo_keyring", "scripts/verify-repo-keyring.py")
+
+
+class BootstrapWiringTests(unittest.TestCase):
+    def test_bootstrap_reuses_only_pinned_key_bytes_and_requires_catalog(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        self.assertEqual(script.count('curl -fL "$repo_base/termux-rpm.gpg"'), 1)
+        self.assertIn('--require-complete-catalog \\', script)
+        populate = script.split("populate_rpmdb() {", 1)[1].split("# --- PASO 7:", 1)[0]
+        self.assertNotIn("curl", populate)
+        self.assertIn('$SUDO rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$WORK/termux-rpm.gpg"', populate)
+
+    def test_repo_full_keeps_legacy_catalog_fallback_and_default_nine_stack(self):
+        workflow = (ROOT / ".github/workflows/repo-full.yml").read_text()
+        self.assertIn("--catalog previous/catalog.json", workflow)
+        self.assertNotIn("--require-complete-catalog", workflow)
+        self.assertEqual(len(resolve_stack.STACK), 9)
 
 
 class PublishedRepodataTests(unittest.TestCase):
@@ -72,6 +94,12 @@ class PublishedRepodataTests(unittest.TestCase):
             fetch_state.fetch(args)
             self.assertEqual(len(downloaded), 5)
             self.assertTrue((Path(args.output) / "repodata/repomd.xml").is_file())
+
+    def test_metadata_traversal_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for href in ("../outside.xml", "/repodata/../../outside.xml", "https://cdn.test/../outside.xml"):
+                with self.assertRaises(repo_paths.RepoPathError):
+                    repo_paths.local_metadata_path(Path(temp), href)
 
     def test_malformed_repomd_fails_closed(self):
         args = SimpleNamespace(baseurl="https://repo.example.test", output="unused")
@@ -127,6 +155,153 @@ class ProjectStackSelectionTests(unittest.TestCase):
         root = ET.fromstring(f"<metadata>{self.package('rpm', self.expected, 'project/rpm.rpm').replace('type=\"sha256\"', 'type=\"sha1\"')}</metadata>")
         with self.assertRaisesRegex(resolve_stack.StackError, "found 0"):
             resolve_stack.select_project_href(root, "rpm", "aarch64", self.expected, "", "", True)
+
+    def test_resolve_handles_root_relative_and_absolute_primary_href_end_to_end(self):
+        rpm_payload = b"fixture rpm bytes"
+        rpm_digest = hashlib.sha256(rpm_payload).hexdigest()
+        primary = ET.fromstring(self.package("rpm", rpm_digest, "/rpm/rpm-5.rpm"))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            (repo / "repodata").mkdir(parents=True)
+            primary_doc = ET.Element("metadata")
+            primary_doc.append(primary)
+            primary_bytes = gzip.compress(ET.tostring(primary_doc))
+            (repo / "repodata" / "primary.xml.gz").write_bytes(primary_bytes)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({"project_packages": {"rpm": {"rpm_sha256": rpm_digest}}}))
+
+            for href in (
+                "repodata/primary.xml.gz",
+                "/repodata/primary.xml.gz",
+                "https://cdn.example.test/repodata/primary.xml.gz",
+            ):
+                repomd = ET.Element("repomd")
+                data = ET.SubElement(repomd, "data", {"type": "primary"})
+                ET.SubElement(data, "location", {"href": href})
+                (repo / "repodata" / "repomd.xml").write_bytes(ET.tostring(repomd))
+                args = SimpleNamespace(
+                    baseurl="https://repo.example.test/rpm",
+                    repodata_dir=str(repo),
+                    catalog=str(catalog),
+                    recipes="unused",
+                    output=str(root / "out"),
+                    arch="aarch64",
+                    stack=("rpm",),
+                    require_complete_catalog=True,
+                )
+
+                def fake_download(url, target):
+                    self.assertTrue(url.endswith("/rpm/rpm-5.rpm"))
+                    target.write_bytes(rpm_payload)
+
+                with patch.object(resolve_stack, "download", fake_download):
+                    resolve_stack.resolve(args)
+                self.assertEqual((root / "out" / "rpm-5.rpm").read_bytes(), rpm_payload)
+                (root / "out" / "rpm-5.rpm").unlink()
+
+            repomd = ET.Element("repomd")
+            data = ET.SubElement(repomd, "data", {"type": "primary"})
+            ET.SubElement(data, "location", {"href": "../../outside.xml"})
+            (repo / "repodata" / "repomd.xml").write_bytes(ET.tostring(repomd))
+            with self.assertRaisesRegex(resolve_stack.StackError, "unsafe RPM metadata location"):
+                resolve_stack.resolve(args)
+
+    def test_empty_legacy_catalog_uses_recipes_unless_required(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            (repo / "repodata").mkdir(parents=True)
+            (repo / "repodata" / "repomd.xml").write_text(
+                '<repomd><data type="primary"><location href="repodata/primary.xml"/></data></repomd>'
+            )
+            digest = hashlib.sha256(b"rpm").hexdigest()
+            (repo / "repodata" / "primary.xml").write_text(
+                f"<metadata>{self.package('rpm', digest, 'rpm.rpm')}</metadata>"
+            )
+            recipes = root / "packages" / "rpm"
+            recipes.mkdir(parents=True)
+            (recipes / "build.sh").write_text('TERMUX_PKG_VERSION=5\nTERMUX_PKG_REVISION=1\n')
+            catalog = root / "catalog.json"
+            catalog.write_text('{"schema":1,"packages":{},"project_packages":{}}')
+            args = SimpleNamespace(
+                baseurl="https://repo.example.test/rpm",
+                repodata_dir=str(repo),
+                catalog=str(catalog),
+                recipes=str(root / "packages"),
+                output=str(root / "out"),
+                arch="aarch64",
+                stack=("rpm",),
+                require_complete_catalog=False,
+            )
+            with patch.object(resolve_stack, "download", lambda url, target: target.write_bytes(b"rpm")):
+                resolve_stack.resolve(args)
+            args.require_complete_catalog = True
+            with self.assertRaisesRegex(resolve_stack.StackError, "lacks stack packages"):
+                resolve_stack.resolve(args)
+        self.assertEqual(len(resolve_stack.STACK), 9)
+
+
+class PinnedKeyringTests(unittest.TestCase):
+    def test_wrong_signer_is_rejected_when_bundle_also_contains_pinned_key(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            pinned_home, extra_home, mixed_home, pinned_only_home = (
+                base / name for name in ("pinned", "extra", "mixed", "pinned-only")
+            )
+            for home in (pinned_home, extra_home, mixed_home, pinned_only_home):
+                home.mkdir(mode=0o700)
+
+            def generate(home, uid):
+                subprocess.run(
+                    ["gpg", "--homedir", str(home), "--batch", "--pinentry-mode", "loopback",
+                     "--passphrase", "", "--quick-generate-key", uid, "rsa2048", "sign", "0"],
+                    check=True, capture_output=True, text=True,
+                )
+                return verify_keyring.primary_fingerprints(str(home))[0]
+
+            pinned_fpr = generate(pinned_home, "Pinned Fixture <pinned@example.test>")
+            subprocess.run(
+                ["gpg", "--homedir", str(pinned_home), "--batch", "--pinentry-mode", "loopback",
+                 "--passphrase", "", "--quick-add-key", pinned_fpr, "ed25519", "sign", "0"],
+                check=True, capture_output=True, text=True,
+            )
+            generate(extra_home, "Extra Fixture <extra@example.test>")
+            pinned_public = subprocess.run(
+                ["gpg", "--homedir", str(pinned_home), "--batch", "--armor", "--export"],
+                check=True, capture_output=True,
+            ).stdout
+            extra_public = subprocess.run(
+                ["gpg", "--homedir", str(extra_home), "--batch", "--armor", "--export"],
+                check=True, capture_output=True,
+            ).stdout
+            bundle = base / "bundle.asc"
+            bundle.write_bytes(pinned_public + extra_public)
+            (base / "pinned.asc").write_bytes(pinned_public)
+            subprocess.run(
+                ["gpg", "--homedir", str(mixed_home), "--batch", "--import", str(bundle)],
+                check=True, capture_output=True, text=True,
+            )
+            subprocess.run(
+                ["gpg", "--homedir", str(pinned_only_home), "--batch", "--import", str(base / "pinned.asc")],
+                check=True, capture_output=True, text=True,
+            )
+            payload = base / "message"
+            payload.write_text("fixture signature input")
+            signature = base / "message.asc"
+            subprocess.run(
+                ["gpg", "--homedir", str(extra_home), "--batch", "--pinentry-mode", "loopback",
+                 "--passphrase", "", "--detach-sign", "--output", str(signature), str(payload)],
+                check=True, capture_output=True, text=True,
+            )
+            accepted_by_mixed_keyring = subprocess.run(
+                ["gpg", "--homedir", str(mixed_home), "--batch", "--verify", str(signature), str(payload)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(accepted_by_mixed_keyring.returncode, 0)
+            with self.assertRaisesRegex(ValueError, "expected exactly pinned primary key"):
+                verify_keyring.verify(str(mixed_home), pinned_fpr)
+            verify_keyring.verify(str(pinned_only_home), pinned_fpr)
 
 
 if __name__ == "__main__":

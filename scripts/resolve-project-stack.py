@@ -15,6 +15,7 @@ import subprocess
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
+from rpm_repo_paths import local_metadata_path
 
 
 STACK = (
@@ -142,7 +143,10 @@ def resolve(args: argparse.Namespace) -> None:
             break
     if not primary_href:
         raise StackError("published RPM repository has no primary metadata")
-    primary_path = repodata_dir / primary_href
+    try:
+        primary_path = local_metadata_path(repodata_dir, primary_href)
+    except ValueError as error:
+        raise StackError(str(error)) from error
     primary_bytes = primary_path.read_bytes()
     if primary_href.endswith(".gz"):
         primary_bytes = gzip.decompress(primary_bytes)
@@ -156,12 +160,13 @@ def resolve(args: argparse.Namespace) -> None:
     catalog = json.loads(catalog_path.read_text()) if catalog_path and catalog_path.is_file() else {}
     published_projects = catalog.get("project_packages", {})
     stack = tuple(args.stack)
-    use_published_catalog = bool(catalog_path and catalog_path.is_file())
     if not isinstance(published_projects, dict):
         raise StackError("published project catalog has an invalid project_packages mapping")
-    if use_published_catalog and not all(name in published_projects for name in stack):
+    catalog_complete = all(name in published_projects for name in stack)
+    if args.require_complete_catalog and not catalog_complete:
         missing = sorted(set(stack) - set(published_projects))
         raise StackError(f"published project catalog lacks stack packages: {missing}")
+    use_published_catalog = bool(args.require_complete_catalog or catalog_complete)
 
     recipes = Path(args.recipes)
     output = Path(args.output)
@@ -201,6 +206,7 @@ def main() -> int:
     parser.add_argument("--output", required=True)
     parser.add_argument("--arch", default="aarch64")
     parser.add_argument("--stack", nargs="+", default=STACK)
+    parser.add_argument("--require-complete-catalog", action="store_true")
     args = parser.parse_args()
     try:
         resolve(args)

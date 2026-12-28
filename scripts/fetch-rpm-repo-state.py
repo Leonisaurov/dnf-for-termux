@@ -14,6 +14,7 @@ import subprocess
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
+from rpm_repo_paths import RepoPathError, local_metadata_path
 
 
 class FetchError(RuntimeError):
@@ -94,10 +95,10 @@ def fetch(args: argparse.Namespace) -> None:
         if location is None or not location.get("href") or checksum is None or not checksum.text:
             raise FetchError(f"published repomd.xml has incomplete {kind} metadata")
         href = location.get("href", "")
-        relative_path = Path(urllib.parse.urlparse(href).path.lstrip("/"))
-        if not relative_path.parts or ".." in relative_path.parts:
-            raise FetchError(f"published {kind} metadata has an unsafe location: {href}")
-        target = output / relative_path
+        try:
+            target = local_metadata_path(output, href)
+        except RepoPathError as error:
+            raise FetchError(str(error)) from error
         download(urllib.parse.urljoin(base, href), target)
         if sha256(target) != checksum.text.strip():
             raise FetchError(f"published {kind} metadata fails its SHA256")
