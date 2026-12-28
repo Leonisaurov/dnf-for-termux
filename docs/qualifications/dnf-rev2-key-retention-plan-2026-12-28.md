@@ -39,6 +39,12 @@ execution, the pinned repository key, signed `dnf-hello` install and execution,
 history undo, restored sorted installed-NEVRA inventory, and cached RPM
 tamper rejection. This MicroVM is not a physical Android device.
 
+While generating the test bootstrap, the disposable runner temporarily uses
+revision 1 metadata only to validate the currently published baseline RPM
+stack. The generator then replaces that baseline `dnf5` RPM with the
+hash-pinned, signed revision-2 test RPM. This change exists only in the runner
+workspace and does not alter the branch recipe or published repository.
+
 The resulting RPM has the same NEVRA as the old artifact and is a separate
 test artifact with a different signature. It is evidence for the immutable
 compiled revision-2 payload only. It is not a production RPM or release.

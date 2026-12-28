@@ -127,6 +127,12 @@ jobs:
           mkdir -p "$HOME/rpmdb"
           rpm --define "_dbpath $HOME/rpmdb" --initdb
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/stage-rpm-public.asc"
+          # The published baseline stack is still dnf5 revision 1. Let the
+          # resolver validate that baseline, then the generator replaces it
+          # with the signed revision-2 test RPM via its explicit override.
+          grep -Fx 'TERMUX_PKG_REVISION=2' packages/dnf5/build.sh
+          sed -i 's/^TERMUX_PKG_REVISION=2$/TERMUX_PKG_REVISION=1/' packages/dnf5/build.sh
+          grep -Fx 'TERMUX_PKG_REVISION=1' packages/dnf5/build.sh
           ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 \
             --out "$RUNNER_TEMP/bootstrap-out" --work "$RUNNER_TEMP/bootstrap-work" \
             --sign-key "$HOME/rpmdb" \
