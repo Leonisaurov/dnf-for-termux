@@ -46,11 +46,13 @@ run_guest "$prefix/bin/rpm" -qa 'gpg-pubkey*' --qf '%{NAME}-%{VERSION}-%{RELEASE
   | tee "$out/guest-initial-pinned-keys.txt"
 grep -E '^gpg-pubkey-6aa25ec9-' "$out/guest-initial-pinned-keys.txt"
 
-run_guest "$prefix/bin/dnf5" --setopt=keepcache=True --assumeyes install dnf-hello
+cache_dir="$prefix/var/cache/dnf-rev2-e2e"
+run_guest "$prefix/bin/dnf5" --setopt=keepcache=True \
+  --setopt="cachedir=$cache_dir" --assumeyes install dnf-hello
 run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-installed.txt"
 grep -Eq '^dnf-hello-[^[:space:]]+$' "$out/rpmdb-installed.txt"
 run_guest "$prefix/bin/sh" -c 'set -eu
-cached=$(find /data/data/com.termux/files/usr/var/cache/dnf -type f -name "dnf-hello*.rpm" -print -quit)
+cached=$(find /data/data/com.termux/files/usr/var/cache/dnf-rev2-e2e -type f -name "dnf-hello*.rpm" -print -quit)
 [ -n "$cached" ] || { echo "FAIL: signed dnf-hello RPM not retained in cache" >&2; exit 1; }
 tampered=/data/data/com.termux/files/usr/tmp/dnf-hello-tampered.rpm
 cp "$cached" "$tampered"
