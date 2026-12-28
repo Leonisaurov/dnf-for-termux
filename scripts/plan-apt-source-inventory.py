@@ -148,8 +148,11 @@ def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[s
     for component in ordered:
         keys = components[component]
         size = sum(int(by_key[key][1]["Size"]) for key in keys)
-        if len(keys) > max_packages or size > max_deb_bytes:
-            raise CANARY.CanaryError(f"dependency cycle/package exceeds cap: {len(keys)} packages/{size} bytes")
+        if len(keys) > max_packages:
+            raise CANARY.CanaryError(f"cycle-over-package-cap: {len(keys)} packages")
+        if size > max_deb_bytes:
+            reason = "single-package-over-byte-cap" if len(keys) == 1 else "cycle-over-byte-cap"
+            raise CANARY.CanaryError(f"{reason}: {len(keys)} packages/{size} bytes")
         if current and (len(current) + len(keys) > max_packages or current_bytes + size > max_deb_bytes):
             stages.append({"package_keys": current, "deb_download_bytes": current_bytes})
             current, current_bytes = [], 0
@@ -275,7 +278,9 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
             try:
                 stages = dependency_first_stages(closure, edges, max_packages, max_deb_bytes)
             except CANARY.CanaryError as error:
-                blocked.append({**item, "reason": "single-package-or-cycle-over-cap", "detail": str(error)})
+                message = str(error)
+                reason = message.split(":", 1)[0] if ":" in message else "unsplittable-cycle"
+                blocked.append({**item, "reason": reason, "detail": message})
                 count["blocked"] += 1
                 count["eligible"] -= 1
                 count["pending"] -= 1

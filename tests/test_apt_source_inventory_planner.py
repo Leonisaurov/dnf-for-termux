@@ -97,7 +97,7 @@ class InventoryPlannerTests(unittest.TestCase):
         closure = [("main", left), ("main", right)]
         edges = [("main/left/1-1/aarch64", "main/right/1-1/aarch64"),
                  ("main/right/1-1/aarch64", "main/left/1-1/aarch64")]
-        with self.assertRaisesRegex(PLANNER.CANARY.CanaryError, "dependency cycle/package exceeds cap"):
+        with self.assertRaisesRegex(PLANNER.CANARY.CanaryError, "cycle-over-package-cap"):
             PLANNER.dependency_first_stages(closure, edges, 1, 20)
 
 

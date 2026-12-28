@@ -7,7 +7,7 @@
     "termux-tur", "termux-tur-continuous", "termux-tur-multilib",
     "termux-tur-on-device", "termux-tur-hacking", "termux-tur-nightly"
   ],
-  "limits": {"packages": 1, "deb_bytes": 131072},
+  "limits": {"packages": 1, "deb_bytes": 1048576},
   "batches": [
     {"id": "multilib-dependency-first", "packages": [
       {"source": "termux-tur-multilib", "name": "lib32-libiconv"}
