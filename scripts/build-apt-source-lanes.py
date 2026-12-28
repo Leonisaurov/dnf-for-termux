@@ -160,11 +160,23 @@ def build_lanes(inventory: dict) -> dict:
         for root in lane["schedule"]["root_closures"]
         if not root.get("deferred")
     }
-    hard_cap_keys = {
-        item["conversion_key"]
+    hard_cap_items = {
+        item["conversion_key"]: item
         for row in inventory.get("deferred", [])
         for item in row.get("hard_cap_packages", [])
     }
+    hard_cap_keys = set(hard_cap_items)
+    size_buckets = (("<8MiB", 0, 8), ("8-16MiB", 8, 16), ("16-32MiB", 16, 32),
+                    ("32-64MiB", 32, 64), ("64-128MiB", 64, 128),
+                    (">=128MiB", 128, None))
+    hard_cap_histogram = {}
+    for label, lower_mib, upper_mib in size_buckets:
+        lower = lower_mib * 1024 * 1024
+        upper = upper_mib * 1024 * 1024 if upper_mib is not None else None
+        sizes = [int(item["deb_size"]) for item in hard_cap_items.values()
+                 if int(item["deb_size"]) >= lower
+                 and (upper is None or int(item["deb_size"]) < upper)]
+        hard_cap_histogram[label] = {"packages": len(sizes), "deb_bytes": sum(sizes)}
     inventory_blocked = inventory.get("blocked", [])
     inventory_deferred = inventory.get("deferred", [])
 
@@ -223,6 +235,13 @@ def build_lanes(inventory: dict) -> dict:
             "scheduled_jobs": sum(lane["schedule"]["totals"]["scheduled_jobs"]
                                   for lane in result_lanes),
             "hard_cap_deferred_unique_packages": len(hard_cap_keys),
+            "hard_cap_deferred_total_deb_bytes": sum(
+                int(item["deb_size"]) for item in hard_cap_items.values()
+            ),
+            "hard_cap_deferred_max_deb_bytes": max(
+                (int(item["deb_size"]) for item in hard_cap_items.values()), default=0
+            ),
+            "hard_cap_deferred_size_histogram": hard_cap_histogram,
             "inventory_blocked_roots": len(inventory_blocked),
             "inventory_deferred_roots": len(inventory_deferred),
             "lane_deferred_unique_conversions": sum(
