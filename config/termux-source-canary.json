@@ -1,6 +1,8 @@
 {
   "schema": 1,
   "arch": "aarch64",
+  "max_packages": 12,
+  "max_deb_bytes": 1048576,
   "packages": {
     "termux-x11": ["xorg-fonts-alias"],
     "termux-root": ["authbind"],

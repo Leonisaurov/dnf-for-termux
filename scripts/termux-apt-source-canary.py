@@ -235,7 +235,8 @@ def _provider_matches(package: dict, name: str, operator: str, version: str) -> 
     return False
 
 
-def _choose_atom(source: dict, atom: tuple[str, str, str], candidates: list[dict]) -> dict:
+def _choose_atom(source: dict, atom: tuple[str, str, str], candidates: list[dict],
+                 arch: str) -> dict:
     name, operator, version = atom
     eligible = [candidate for candidate in candidates
                 if allowed_dependency(source, candidate, name)
@@ -244,6 +245,9 @@ def _choose_atom(source: dict, atom: tuple[str, str, str], candidates: list[dict
         raise CanaryError(f"no dependency candidate for {name} within ABI/source policy")
     priority = max(item["_source_priority"] for item in eligible)
     preferred = [item for item in eligible if item["_source_priority"] == priority]
+    native = [item for item in preferred if item.get("Architecture") == arch]
+    if native:
+        preferred = native
     top = preferred[0]
     for item in preferred[1:]:
         if APT.debian_version_matches(item["Version"], ">>", top["Version"]):
@@ -289,7 +293,7 @@ def resolve_dependency_closure(seed_source: str, seed: dict,
                 resolved = None
                 for atom in choices:
                     try:
-                        resolved = _choose_atom(source, atom, pool)
+                        resolved = _choose_atom(source, atom, pool, arch)
                         break
                     except CanaryError as error:
                         if "no dependency candidate" not in str(error):
@@ -298,6 +302,88 @@ def resolve_dependency_closure(seed_source: str, seed: dict,
                     raise CanaryError(f"cannot resolve {field} of {package['Package']}: {group}")
                 pending.append((resolved["_source_id"], resolved))
     return list(selected.values())
+
+
+def validate_selection_consistency(selected: list[tuple[str, dict]], sources: dict) -> None:
+    """Reject a bounded selection that cannot represent one installable package identity."""
+    by_name: dict[str, list[tuple[str, dict]]] = {}
+    for source_id, package in selected:
+        by_name.setdefault(package["Package"], []).append((source_id, package))
+    for name, records in by_name.items():
+        rpms = {(APT.rpm_version(package["Version"]), package.get("Architecture", ""))
+                for _, package in records}
+        if len(rpms) > 1:
+            raise CanaryError(f"incompatible selected versions or architectures for {name}")
+        abis = {sources[source_id]["abi"] for source_id, _ in records}
+        if len(abis) > 1:
+            raise CanaryError(f"selected package {name} crosses ABI boundaries")
+        identities = {(source_id, package["SHA256"]) for source_id, package in records}
+        if len(identities) > 1:
+            raise CanaryError(f"ambiguous selected source/checksum identity for {name}")
+
+
+def finalize_signed_manifest(output: Path) -> dict:
+    """Record post-rpmsign bytes and verify every staged RPM against that manifest."""
+    output = output.resolve()
+    manifest_path = output / "source-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    packages = manifest.get("packages")
+    if not isinstance(packages, list) or not packages:
+        raise CanaryError("source manifest has no packages")
+    for record in packages:
+        source = record.get("source", "")
+        filename = record.get("rpm_filename", "")
+        if (not re.fullmatch(r"[a-z0-9-]+", source) or not filename
+                or Path(filename).name != filename or "\\" in filename
+                or not filename.endswith(".rpm")):
+            raise CanaryError("source manifest contains an unsafe RPM path")
+        rpm_path = output / source / filename
+        if rpm_path.is_symlink() or not rpm_path.is_file():
+            raise CanaryError(f"staged RPM is missing or not a regular file: {source}/{filename}")
+        resolved = rpm_path.resolve()
+        try:
+            resolved.relative_to(output)
+        except ValueError as error:
+            raise CanaryError(f"staged RPM escapes output directory: {source}/{filename}") from error
+        if "rpm_sha256_unsigned" not in record:
+            record["rpm_sha256_unsigned"] = record.pop("rpm_sha256", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", record["rpm_sha256_unsigned"]):
+            raise CanaryError(f"manifest lacks pre-sign RPM checksum: {source}/{filename}")
+        record["rpm_sha256_signed"] = APT.sha256(resolved)
+    manifest["artifact_state"] = "rpms-signed-and-hashed"
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                             encoding="utf-8")
+    verify_signed_manifest(output)
+    return manifest
+
+
+def verify_signed_manifest(output: Path) -> dict:
+    output = output.resolve()
+    manifest = json.loads((output / "source-manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("artifact_state") != "rpms-signed-and-hashed":
+        raise CanaryError("source manifest is not finalized after RPM signing")
+    packages = manifest.get("packages", [])
+    if (not isinstance(packages, list) or not packages
+            or manifest.get("package_count") != len(packages)):
+        raise CanaryError("final source manifest package count does not match its rows")
+    seen_paths = set()
+    for record in packages:
+        source = record.get("source", "")
+        filename = record.get("rpm_filename", "")
+        if (not re.fullmatch(r"[a-z0-9-]+", source) or not filename
+                or Path(filename).name != filename or "\\" in filename
+                or not filename.endswith(".rpm")):
+            raise CanaryError("source manifest contains an unsafe RPM path")
+        if (source, filename) in seen_paths:
+            raise CanaryError(f"source manifest repeats RPM path: {source}/{filename}")
+        seen_paths.add((source, filename))
+        rpm_path = output / source / filename
+        if rpm_path.is_symlink() or not rpm_path.is_file():
+            raise CanaryError(f"staged RPM is missing or not a regular file: {source}/{filename}")
+        expected = record.get("rpm_sha256_signed", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", expected) or APT.sha256(rpm_path) != expected:
+            raise CanaryError(f"final signed RPM checksum mismatch: {source}/{filename}")
+    return manifest
 
 
 def source_conflicts(indexes: dict[str, list[dict]], sources: dict) -> list[dict]:
@@ -373,8 +459,34 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
 
     unique_selected = {}
     for source_id, package in selected:
-        unique_selected[(source_id, package["Package"], package["Version"])] = (source_id, package)
+        unique_selected[(source_id, package["Package"], package["Version"],
+                         package.get("Architecture", ""), package.get("SHA256", ""))] = (
+                             source_id, package
+                         )
     selected = list(unique_selected.values())
+    validate_selection_consistency(selected, sources)
+    max_packages = plan.get("max_packages", 32)
+    max_deb_bytes = plan.get("max_deb_bytes", 10 * 1024 * 1024)
+    if (not isinstance(max_packages, int) or isinstance(max_packages, bool) or max_packages < 1
+            or not isinstance(max_deb_bytes, int) or isinstance(max_deb_bytes, bool)
+            or max_deb_bytes < 1):
+        raise CanaryError("plan package and byte limits must be positive integers")
+    if len(selected) > max_packages:
+        raise CanaryError(f"dependency closure has {len(selected)} packages; limit is {max_packages}")
+    sizes = []
+    for _, package in selected:
+        try:
+            size = int(package["Size"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise CanaryError("selected signed package has an invalid Size") from error
+        if size <= 0:
+            raise CanaryError(f"selected signed package has a non-positive Size: {package['Package']}")
+        sizes.append(size)
+    total_deb_bytes = sum(sizes)
+    if total_deb_bytes > max_deb_bytes:
+        raise CanaryError(
+            f"dependency closure is {total_deb_bytes} bytes; limit is {max_deb_bytes}"
+        )
 
     conflicts = source_conflicts(indexes, sources)
 
@@ -385,6 +497,8 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
         "source_registry": config.get("source_registry", ""),
         "verified_sources": verifications,
         "source_name_conflicts": conflicts,
+        "package_count": len(selected),
+        "deb_download_bytes": total_deb_bytes,
         "packages": [],
     }
     for source_id, package in selected:
@@ -410,7 +524,7 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
             "version": package["Version"],
             "architecture": package["Architecture"],
             "deb_sha256": digest,
-            "rpm_sha256": rpm_digest,
+            "rpm_sha256_unsigned": rpm_digest,
             "rpm_filename": rpm_path.name,
             "dependencies": [
                 {"name": dependency["Package"], "version": dependency["Version"],
@@ -430,16 +544,25 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN)
     parser.add_argument("--arch", choices=("aarch64", "x86_64"), default="aarch64")
-    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--work", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--finalize-signed-manifest", action="store_true",
+                        help="hash the staged RPMs after rpm --addsign and verify manifest hashes")
     args = parser.parse_args()
     try:
+        if args.finalize_signed_manifest:
+            report = finalize_signed_manifest(args.out)
+            print(f"verified final signed RPM bytes for {len(report['packages'])} manifest rows")
+            return 0
+        if args.work is None:
+            parser.error("--work is required unless --finalize-signed-manifest is used")
         report = run_canary(args.config, args.plan, args.arch, args.work, args.out)
     except (CanaryError, APT.ConversionError, KeyError, OSError,
             json.JSONDecodeError, subprocess.SubprocessError) as error:
         print(f"source-canary: {error}", file=sys.stderr)
         return 1
-    print(f"converted {len(report['packages'])} optional packages into separate source repos")
+    print(f"converted {len(report['packages'])} optional packages into separate source repos; "
+          f"selected {report['deb_download_bytes']} signed DEB bytes")
     print(f"verified {len(report['verified_sources'])} signed source indexes; "
           f"observed {len(report['source_name_conflicts'])} duplicate-name groups")
     return 0

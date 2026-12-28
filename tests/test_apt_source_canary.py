@@ -30,6 +30,7 @@ def package(source_id, abi, priority, name, version="1.0", depends="", provides=
             digest="a" * 64):
     return {
         "Package": name, "Version": version, "Architecture": "aarch64",
+        "Size": "1",
         "Depends": depends, "Pre-Depends": "", "Provides": provides,
         "SHA256": digest, "_source_id": source_id, "_source_abi": abi,
         "_source_priority": priority,
@@ -49,6 +50,91 @@ class SourcePolicyTests(unittest.TestCase):
             {"termux-tur-multilib": source}, "aarch64")
         self.assertEqual([item[1]["Package"] for item in closure],
                          ["bin32-iconv", "lib32-libiconv"])
+
+    def test_dependency_closure_rejects_ambiguous_providers(self):
+        source = dict(CONFIG["sources"]["termux-tur-multilib"])
+        seed = package("termux-tur-multilib", "bionic", 65, "consumer",
+                       depends="virtual-iconv (= 1.17)")
+        first = package("termux-tur-multilib", "bionic", 65, "provider-a", "1.17",
+                        provides="virtual-iconv (= 1.17)", digest="b" * 64)
+        second = package("termux-tur-multilib", "bionic", 65, "provider-b", "1.17",
+                         provides="virtual-iconv (= 1.17)", digest="c" * 64)
+        with self.assertRaisesRegex(canary.CanaryError, "equal-priority"):
+            canary.resolve_dependency_closure(
+                "termux-tur-multilib", seed,
+                {"termux-tur-multilib": [seed, first, second]},
+                {"termux-tur-multilib": source}, "aarch64")
+
+    def test_dependency_closure_prefers_native_over_all_multiarc_copy(self):
+        source = dict(CONFIG["sources"]["termux-tur-multilib"])
+        seed = package("termux-tur-multilib", "bionic", 65, "consumer", depends="libiconv")
+        all_copy = package("termux-tur-multilib", "bionic", 65, "libiconv", "1.17",
+                           digest="b" * 64)
+        all_copy["Architecture"] = "all"
+        native_copy = package("termux-tur-multilib", "bionic", 65, "libiconv", "1.17",
+                              digest="c" * 64)
+        closure = canary.resolve_dependency_closure(
+            "termux-tur-multilib", seed,
+            {"termux-tur-multilib": [seed, all_copy, native_copy]},
+            {"termux-tur-multilib": source}, "aarch64")
+        self.assertEqual(closure[1][1]["Architecture"], "aarch64")
+
+    def test_debian_epoch_is_preserved_in_exact_rpm_requirement(self):
+        self.assertEqual(canary.APT.rpm_relation(("epochpkg", "=", "1:0.1-2")),
+                         "epochpkg = 1:0.1-2")
+        source = dict(CONFIG["sources"]["termux-tur-multilib"])
+        seed = package("termux-tur-multilib", "bionic", 65, "consumer",
+                       depends="epochpkg (= 1:0.1-2)")
+        exact = package("termux-tur-multilib", "bionic", 65, "epochpkg", "1:0.1-2")
+        no_epoch = package("termux-tur-multilib", "bionic", 65, "epochpkg", "0.1-2",
+                           digest="c" * 64)
+        closure = canary.resolve_dependency_closure(
+            "termux-tur-multilib", seed,
+            {"termux-tur-multilib": [seed, exact, no_epoch]},
+            {"termux-tur-multilib": source}, "aarch64")
+        self.assertEqual(closure[1][1]["Version"], "1:0.1-2")
+
+    def test_selection_consistency_rejects_conflicting_versions_and_abis(self):
+        bionic = package("termux-x11", "bionic", 90, "shared", "1.0", digest="b" * 64)
+        newer = package("termux-root", "bionic", 80, "shared", "2.0", digest="c" * 64)
+        with self.assertRaisesRegex(canary.CanaryError, "incompatible selected versions"):
+            canary.validate_selection_consistency(
+                [("termux-x11", bionic), ("termux-root", newer)], CONFIG["sources"])
+        glibc = package("termux-glibc", "glibc", 85, "shared", "1.0", digest="b" * 64)
+        with self.assertRaisesRegex(canary.CanaryError, "crosses ABI"):
+            canary.validate_selection_consistency(
+                [("termux-x11", bionic), ("termux-glibc", glibc)], CONFIG["sources"])
+
+    def test_selection_consistency_rejects_multiarch_identity_union(self):
+        native = package("termux-tur-multilib", "bionic", 65, "same", "1.0")
+        noarch = package("termux-tur-multilib", "bionic", 65, "same", "1.0")
+        noarch["Architecture"] = "all"
+        with self.assertRaisesRegex(canary.CanaryError, "architectures"):
+            canary.validate_selection_consistency(
+                [("termux-tur-multilib", native), ("termux-tur-multilib", noarch)],
+                CONFIG["sources"])
+
+    def test_final_manifest_records_signed_rpm_digest_and_checks_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rpm_dir = root / "termux-tur-multilib"
+            rpm_dir.mkdir()
+            rpm_path = rpm_dir / "bin32-iconv-1.17-0.aarch64.rpm"
+            rpm_path.write_bytes(b"rpm bytes after rpmsign")
+            (root / "source-manifest.json").write_text(json.dumps({
+                "schema": 1, "package_count": 1,
+                "packages": [{"source": "termux-tur-multilib", "name": "bin32-iconv",
+                              "version": "1.17", "rpm_filename": rpm_path.name,
+                              "rpm_sha256_unsigned": hashlib.sha256(b"unsigned rpm").hexdigest()}],
+            }))
+            manifest = canary.finalize_signed_manifest(root)
+            record = manifest["packages"][0]
+            self.assertEqual(record["rpm_sha256_unsigned"], hashlib.sha256(b"unsigned rpm").hexdigest())
+            self.assertEqual(record["rpm_sha256_signed"], hashlib.sha256(rpm_path.read_bytes()).hexdigest())
+            canary.verify_signed_manifest(root)
+            rpm_path.write_bytes(b"tampered")
+            with self.assertRaisesRegex(canary.CanaryError, "checksum mismatch"):
+                canary.verify_signed_manifest(root)
 
     def test_dependency_closure_skips_excluded_architecture_group(self):
         source = dict(CONFIG["sources"]["termux-tur-multilib"])
@@ -191,6 +277,7 @@ class SourcePolicyTests(unittest.TestCase):
             package = {
                 "Package": "xorg-fonts-alias", "Version": "1.0.6",
                 "Architecture": "all", "Filename": "pool/xorg-fonts-alias.deb",
+                "Size": "17",
                 "SHA256": hashlib.sha256(package_bytes).hexdigest(),
                 "Depends": "", "Pre-Depends": "", "_source_id": "termux-x11",
                 "_source_abi": "bionic", "_source_priority": 90,
@@ -217,7 +304,24 @@ class SourcePolicyTests(unittest.TestCase):
                         Path("config/sources.json"), Path("config/plan.json"),
                         "aarch64", Path("work"), Path("out"),
                     )
+                    plan["max_packages"] = 0
+                    (root / "config" / "plan.json").write_text(json.dumps(plan))
+                    with self.assertRaisesRegex(canary.CanaryError, "positive integers"):
+                        canary.run_canary(
+                            Path("config/sources.json"), Path("config/plan.json"),
+                            "aarch64", Path("work"), Path("out"),
+                        )
+                    plan["max_packages"] = 2
+                    package["Size"] = "-1"
+                    (root / "config" / "plan.json").write_text(json.dumps(plan))
+                    with self.assertRaisesRegex(canary.CanaryError, "non-positive Size"):
+                        canary.run_canary(
+                            Path("config/sources.json"), Path("config/plan.json"),
+                            "aarch64", Path("work"), Path("out"),
+                        )
                 self.assertEqual(report["packages"][0]["source"], "termux-x11")
+                self.assertEqual(report["package_count"], 1)
+                self.assertEqual(report["deb_download_bytes"], 17)
                 self.assertTrue((root / "out/termux-x11/fixture.rpm").is_file())
             finally:
                 os.chdir(old_cwd)

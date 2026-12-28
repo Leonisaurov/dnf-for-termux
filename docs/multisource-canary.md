@@ -74,6 +74,14 @@ The multilib seed has the exact dependency `lib32-libiconv (= 1.17)`; the
 closure includes that same-source package (579,796 B from the signed index).
 The other four TUR subcomponent seeds are dependency-free smoke conversions.
 This is a source-coverage slice, not a complete conversion of any TUR catalog.
+The plan caps this canary at 12 RPMs and 1 MiB of selected DEBs; the current
+closure is 10 RPMs and 630,384 signed DEB bytes.
+
+The first archived artifact exposed a manifest bug: its 10 recorded RPM hashes
+were taken before signing and all 10 differed from the final signed RPMs. The
+consumer-gate branch renames those to `rpm_sha256_unsigned`, computes
+`rpm_sha256_signed` after `rpm --addsign`, checks every final RPM against the
+manifest, and signs `source-manifest.json` with the ephemeral key.
 
 `termux-apt-source-canary.py` creates one output directory per source; the
 canary workflow runs `mkrepo.sh` in each directory to create separate RPM
@@ -94,10 +102,18 @@ The existing converter
 `termux-apt-to-rpm.py build` and scheduled repository producer remain main-only
 until a wider dependency and package-file collision audit passes.
 
+The consumer gate also checks the real RPM `Requires` and `Provides` for the
+multilib pair, confirms the on-device package retains epoch 1, and runs host
+DNF against a disposable installroot and only the signed staged multilib repo.
+DNF verifies repository metadata and package signatures and performs a
+download-only dependency transaction; it never executes Bionic payloads.
+
 ## Remaining scope
 
 This qualifies one small dependency closure and one bounded conversion from
-each of the five TUR subcomponents. It does not convert the full X11, root,
-TUR, or glibc catalogs, establish a complete multi-repo transaction, or prove
-Termux runtime behavior. Pacman inputs remain excluded until they show
-supported coverage beyond the signed Debian sources.
+each of the five TUR subcomponents. The closure checker rejects selected
+version, architecture, source, and ABI conflicts and reports ambiguous
+providers; it is not a global solver for all catalog combinations. It does not
+convert the full X11, root, TUR, or glibc catalogs, establish a complete
+multi-repo transaction, or prove Termux runtime behavior. Pacman inputs remain
+excluded until they show supported coverage beyond the signed Debian sources.

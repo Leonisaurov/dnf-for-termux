@@ -5,6 +5,7 @@ on:
     branches:
       - feat/termux-multisource-slice
       - feat/multisource-closure-canary
+      - feat/multisource-consumer-gate
     paths:
       - ".github/workflows/termux-source-canary.yml"
       - "scripts/termux-apt-source-canary.py"
@@ -30,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y rpm gpg dpkg file gzip zip
+          sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core
       - name: Verify signed optional APT sources and convert canaries
         run: |
           set -euo pipefail
@@ -59,6 +60,21 @@ jobs:
             rpm -K "$rpm_file"
             rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file"
           done
+          iconv_rpm="source-canary-out/termux-tur-multilib/bin32-iconv-1.17-0.aarch64.rpm"
+          libiconv_rpm="source-canary-out/termux-tur-multilib/lib32-libiconv-1.17-0.aarch64.rpm"
+          rpm -qp --requires "$iconv_rpm" | tee "$RUNNER_TEMP/bin32-iconv.requires"
+          grep -Fx 'lib32-libiconv = 1.17-0' "$RUNNER_TEMP/bin32-iconv.requires"
+          rpm -qp --provides "$libiconv_rpm" | grep -Fx 'lib32-libiconv = 1.17-0'
+          rpm -qp --qf '%{EPOCH}:%{VERSION}-%{RELEASE}\n' \
+            source-canary-out/termux-tur-on-device/hello-tur-on-device-0.1-2.aarch64.rpm \
+            | grep -Fx '1:0.1-2'
+          python3 scripts/termux-apt-source-canary.py \
+            --finalize-signed-manifest --out source-canary-out
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output source-canary-out/source-manifest.json.asc \
+            source-canary-out/source-manifest.json
+          gpg --batch --verify source-canary-out/source-manifest.json.asc \
+            source-canary-out/source-manifest.json
           for source_dir in source-canary-out/termux-*; do
             bash scripts/mkrepo.sh "$source_dir"
             test -s "$source_dir/repodata/repomd.xml"
@@ -67,6 +83,36 @@ jobs:
             gpg --batch --verify "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
           done
           cp "$RUNNER_TEMP/canary-public.gpg" source-canary-out/fixture-public.gpg
+          mkdir -p "$RUNNER_TEMP/canary-repos" "$RUNNER_TEMP/dnf-root" \
+            "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-cache"
+          repo_path="$(realpath source-canary-out/termux-tur-multilib)"
+          key_path="$(realpath source-canary-out/fixture-public.gpg)"
+          cat > "$RUNNER_TEMP/canary-repos/canary.repo" <<EOF
+          [canary-multilib]
+          name=Signed TUR multilib source canary
+          baseurl=file://$repo_path
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=file://$key_path
+          metadata_expire=0
+          EOF
+          rpm --root "$RUNNER_TEMP/dnf-root" --initdb
+          rpm --root "$RUNNER_TEMP/dnf-root" --import "$key_path"
+          dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/canary-repos" \
+            --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' \
+            --enablerepo=canary-multilib --refresh repoquery --requires bin32-iconv
+          dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/canary-repos" \
+            --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' \
+            --enablerepo=canary-multilib install --downloadonly \
+            --downloaddir="$RUNNER_TEMP/dnf-downloads" -y bin32-iconv
+          downloaded_rpms="$(find "$RUNNER_TEMP/dnf-downloads" -maxdepth 1 -type f -name '*.rpm' | wc -l)"
+          test "$downloaded_rpms" -eq 2
+          for rpm_file in "$RUNNER_TEMP"/dnf-downloads/*.rpm; do rpm -K "$rpm_file"; done
           zip -qr source-canary.zip source-canary-out
           sha256sum source-canary.zip
       - uses: actions/upload-artifact@v4
