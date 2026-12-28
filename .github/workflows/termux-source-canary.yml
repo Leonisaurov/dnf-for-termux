@@ -84,7 +84,8 @@ jobs:
           done
           cp "$RUNNER_TEMP/canary-public.gpg" source-canary-out/fixture-public.gpg
           mkdir -p "$RUNNER_TEMP/canary-repos" "$RUNNER_TEMP/dnf-root" \
-            "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-cache"
+            "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-cache" \
+            "$RUNNER_TEMP/dnf-repogpg"
           repo_path="$(realpath source-canary-out/termux-tur-multilib)"
           key_path="$(realpath source-canary-out/fixture-public.gpg)"
           cat > "$RUNNER_TEMP/canary-repos/canary.repo" <<EOF
@@ -99,14 +100,16 @@ jobs:
           EOF
           rpm --root "$RUNNER_TEMP/dnf-root" --initdb
           rpm --root "$RUNNER_TEMP/dnf-root" --import "$key_path"
-          dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+          sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
             --setopt="reposdir=$RUNNER_TEMP/canary-repos" \
             --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --setopt="gpgdir=$RUNNER_TEMP/dnf-repogpg" \
             --setopt=install_weak_deps=False --disablerepo='*' \
             --enablerepo=canary-multilib --refresh repoquery --requires bin32-iconv
-          dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+          sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
             --setopt="reposdir=$RUNNER_TEMP/canary-repos" \
             --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --setopt="gpgdir=$RUNNER_TEMP/dnf-repogpg" \
             --setopt=install_weak_deps=False --disablerepo='*' \
             --enablerepo=canary-multilib install --downloadonly \
             --downloaddir="$RUNNER_TEMP/dnf-downloads" -y bin32-iconv
