@@ -1,0 +1,421 @@
+import gzip
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+
+def load_module(name, relative_path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative_path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fetch_state = load_module("fetch_rpm_repo_state", "scripts/fetch-rpm-repo-state.py")
+resolve_stack = load_module("resolve_project_stack", "scripts/resolve-project-stack.py")
+repo_paths = load_module("rpm_repo_paths", "scripts/rpm_repo_paths.py")
+verify_keyring = load_module("verify_repo_keyring", "scripts/verify-repo-keyring.py")
+file_conflicts = load_module("check_rpm_file_conflicts", "scripts/check-rpm-file-conflicts.py")
+verify_bootstrap_rpmdb = load_module("verify_bootstrap_rpmdb", "scripts/verify-bootstrap-rpmdb.py")
+
+
+class BootstrapWiringTests(unittest.TestCase):
+    def test_bootstrap_reuses_only_pinned_key_bytes_and_requires_catalog(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        self.assertEqual(script.count('curl -fL "$repo_base/termux-rpm.gpg"'), 1)
+        self.assertIn('--require-complete-catalog \\', script)
+        populate = script.split("populate_rpmdb() {", 1)[1].split("# --- PASO 7:", 1)[0]
+        self.assertNotIn("curl", populate)
+        self.assertIn('$SUDO rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$WORK/termux-rpm.gpg"', populate)
+
+    def test_repo_full_keeps_legacy_catalog_fallback_and_default_nine_stack(self):
+        workflow = (ROOT / ".github/workflows/repo-full.yml").read_text()
+        self.assertIn("--catalog previous/catalog.json", workflow)
+        self.assertNotIn("--require-complete-catalog", workflow)
+        self.assertEqual(len(resolve_stack.STACK), 9)
+
+    def test_qualification_workflow_is_read_only_secret_free_and_artifact_only(self):
+        workflow = (ROOT / ".github/workflows/bootstrap-qualification.yml").read_text()
+        self.assertIn("pull_request:", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertIn("actions/upload-artifact@v4", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("gh release", workflow)
+
+    def test_preflight_precedes_scoped_replacefiles_and_signing_uses_fingerprint(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        preflight = script.index('scripts/check-rpm-file-conflicts.py')
+        install = script.index('rpm -ivh --root "$ROOTFS"')
+        self.assertLess(preflight, install)
+        self.assertIn("--replacefiles", script[install:install + 250])
+        self.assertIn('"$RPM_SIGNING_FINGERPRINT" "$gpg_bin"', script)
+
+    def test_bootstrap_checkpoints_and_reopens_the_extracted_rpmdb(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        cleanup = script.split("cleanup_rpmdb() {", 1)[1].split("# --- PASO 9:", 1)[0]
+        verify = script.split("verify_outputs() {", 1)[1].split("# --- PASO 14:", 1)[0]
+        self.assertIn('db="$dbdir/rpmdb.sqlite"', cleanup)
+        self.assertIn("PRAGMA wal_checkpoint(TRUNCATE)", cleanup)
+        self.assertNotIn('rm -f "$dbdir/Packages.sqlite-wal"', cleanup)
+        self.assertIn('rpm -qa --root "$archive_root" --dbpath "$DBREL"', verify)
+        self.assertIn('scripts/verify-bootstrap-rpmdb.py', verify)
+        self.assertLess(verify.index('scripts/verify-bootstrap-rpmdb.py'), verify.index('archive_count='))
+
+
+class PublishedRepodataTests(unittest.TestCase):
+    def test_single_line_repomd_with_three_locations_and_mixed_href_forms(self):
+        opened = {
+            "primary": b'<metadata xmlns="http://linux.duke.edu/metadata/common"/>',
+            "filelists": b'<filelists/>',
+            "other": b'<otherdata/>',
+        }
+        hrefs = {
+            "primary": "repodata/primary.xml.gz",
+            "filelists": "/repodata/filelists.xml",
+            "other": "https://repo.example.test/repodata/other.xml",
+        }
+        payloads = {
+            "primary": gzip.compress(opened["primary"]),
+            "filelists": opened["filelists"],
+            "other": opened["other"],
+        }
+        data = []
+        for kind in ("primary", "filelists", "other"):
+            payload = payloads[kind]
+            data.append(
+                f'<data type="{kind}"><checksum type="sha256">{hashlib.sha256(payload).hexdigest()}</checksum>'
+                f'<open-checksum type="sha256">{hashlib.sha256(opened[kind]).hexdigest()}</open-checksum>'
+                f'<location href="{hrefs[kind]}" /></data>'
+            )
+        repomd = ('<repomd xmlns="http://linux.duke.edu/metadata/repo">' + ''.join(data) + '</repomd>').encode()
+        downloaded = {}
+
+        def fake_download(url, target):
+            if url.endswith("repodata/repomd.xml"):
+                content = repomd
+            elif url.endswith("repodata/repomd.xml.asc"):
+                content = b"fixture signature"
+            else:
+                kind = next(k for k, href in hrefs.items() if url == urllib.parse.urljoin("https://repo.example.test/repo/", href))
+                content = payloads[kind]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            downloaded[url] = target
+
+        args = SimpleNamespace(baseurl="https://repo.example.test/repo", output="repodata-fixture")
+        with tempfile.TemporaryDirectory() as temp, patch.object(fetch_state, "download", fake_download), patch.object(
+            fetch_state.subprocess, "run", return_value=SimpleNamespace(returncode=0, stderr="", stdout="")
+        ):
+            args.output = str(Path(temp) / "repo")
+            fetch_state.fetch(args)
+            self.assertEqual(len(downloaded), 5)
+            self.assertTrue((Path(args.output) / "repodata/repomd.xml").is_file())
+
+    def test_metadata_traversal_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for href in ("../outside.xml", "/repodata/../../outside.xml", "https://cdn.test/../outside.xml"):
+                with self.assertRaises(repo_paths.RepoPathError):
+                    repo_paths.local_metadata_path(Path(temp), href)
+
+    def test_malformed_repomd_fails_closed(self):
+        args = SimpleNamespace(baseurl="https://repo.example.test", output="unused")
+        with tempfile.TemporaryDirectory() as temp, patch.object(
+            fetch_state, "download", lambda url, target: target.write_text("<repomd>")
+        ), patch.object(fetch_state.subprocess, "run", return_value=SimpleNamespace(returncode=0, stderr="", stdout="")):
+            args.output = str(Path(temp) / "repo")
+            with self.assertRaises(ET.ParseError):
+                fetch_state.fetch(args)
+
+
+class ExtractedRpmdbTests(unittest.TestCase):
+    def create_db(self, path, count=3):
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE Packages (hnum INTEGER PRIMARY KEY, blob BLOB)")
+        connection.executemany(
+            "INSERT INTO Packages (hnum, blob) VALUES (?, X'00')",
+            [(index,) for index in range(1, count + 1)],
+        )
+        connection.commit()
+        connection.close()
+
+    def test_valid_extracted_rpmdb_count_and_integrity_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "rpmdb.sqlite"
+            self.create_db(database)
+            self.assertEqual(verify_bootstrap_rpmdb.verify(database, 3), 3)
+
+    def test_wrong_database_name_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "Packages.sqlite"
+            self.create_db(database)
+            with self.assertRaisesRegex(verify_bootstrap_rpmdb.RpmdbError, "unexpected RPM database"):
+                verify_bootstrap_rpmdb.verify(database, 3)
+
+    def test_empty_database_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "rpmdb.sqlite"
+            database.touch()
+            with self.assertRaisesRegex(verify_bootstrap_rpmdb.RpmdbError, "empty RPM database"):
+                verify_bootstrap_rpmdb.verify(database, 0)
+
+    def test_database_with_uncheckpointed_wal_sidecar_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "rpmdb.sqlite"
+            connection = sqlite3.connect(database)
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("CREATE TABLE Packages (hnum INTEGER PRIMARY KEY, blob BLOB)")
+            connection.execute("INSERT INTO Packages VALUES (1, X'00')")
+            connection.commit()
+            self.assertTrue(Path(str(database) + "-wal").exists())
+            with self.assertRaisesRegex(verify_bootstrap_rpmdb.RpmdbError, "sidecar remains"):
+                verify_bootstrap_rpmdb.verify(database, 1)
+            connection.close()
+
+
+class ProjectStackSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.expected = "a" * 64
+        self.official_conflict = self.package("rpm", "b" * 64, "official/rpm-4.rpm")
+        self.project = self.package("rpm", self.expected, "project/rpm-5.rpm")
+        self.root = ET.fromstring(f"<metadata>{self.official_conflict}{self.project}</metadata>")
+
+    @staticmethod
+    def package(name, digest, href, arch="aarch64"):
+        return (
+            f'<package><name>{name}</name><arch>{arch}</arch><version ver="5" rel="1"/>'
+            f'<checksum type="sha256">{digest}</checksum><location href="{href}"/></package>'
+        )
+
+    def test_selects_catalog_identity_instead_of_official_basename_collision(self):
+        href = resolve_stack.select_project_href(self.root, "rpm", "aarch64", self.expected, "", "", True)
+        self.assertEqual(href, "project/rpm-5.rpm")
+        self.assertEqual(
+            urllib.parse.urljoin("https://repo.example.test/rpm/", href),
+            "https://repo.example.test/rpm/project/rpm-5.rpm",
+        )
+
+    def test_accepts_absolute_repository_href(self):
+        root = ET.fromstring(f"<metadata>{self.package('rpm', self.expected, 'https://cdn.example.test/rpm-5.rpm')}</metadata>")
+        href = resolve_stack.select_project_href(root, "rpm", "aarch64", self.expected, "", "", True)
+        self.assertEqual(urllib.parse.urljoin("https://repo.example.test/rpm/", href), "https://cdn.example.test/rpm-5.rpm")
+
+    def test_duplicate_exact_identity_fails_closed(self):
+        root = ET.fromstring(f"<metadata>{self.project}{self.project}</metadata>")
+        with self.assertRaisesRegex(resolve_stack.StackError, "found 2"):
+            resolve_stack.select_project_href(root, "rpm", "aarch64", self.expected, "", "", True)
+
+    def test_missing_or_wrong_checksum_fails_closed(self):
+        for root in (
+            ET.fromstring("<metadata/>"),
+            ET.fromstring(f"<metadata>{self.package('rpm', 'c' * 64, 'project/rpm.rpm')}</metadata>"),
+        ):
+            with self.assertRaisesRegex(resolve_stack.StackError, "found 0"):
+                resolve_stack.select_project_href(root, "rpm", "aarch64", self.expected, "", "", True)
+
+    def test_non_sha256_checksum_fails_closed(self):
+        root = ET.fromstring(f"<metadata>{self.package('rpm', self.expected, 'project/rpm.rpm').replace('type=\"sha256\"', 'type=\"sha1\"')}</metadata>")
+        with self.assertRaisesRegex(resolve_stack.StackError, "found 0"):
+            resolve_stack.select_project_href(root, "rpm", "aarch64", self.expected, "", "", True)
+
+    def test_resolve_handles_root_relative_and_absolute_primary_href_end_to_end(self):
+        rpm_payload = b"fixture rpm bytes"
+        rpm_digest = hashlib.sha256(rpm_payload).hexdigest()
+        primary = ET.fromstring(self.package("rpm", rpm_digest, "/rpm/rpm-5.rpm"))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            (repo / "repodata").mkdir(parents=True)
+            primary_doc = ET.Element("metadata")
+            primary_doc.append(primary)
+            primary_bytes = gzip.compress(ET.tostring(primary_doc))
+            (repo / "repodata" / "primary.xml.gz").write_bytes(primary_bytes)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({"project_packages": {"rpm": {"rpm_sha256": rpm_digest}}}))
+
+            for href in (
+                "repodata/primary.xml.gz",
+                "/repodata/primary.xml.gz",
+                "https://cdn.example.test/repodata/primary.xml.gz",
+            ):
+                repomd = ET.Element("repomd")
+                data = ET.SubElement(repomd, "data", {"type": "primary"})
+                ET.SubElement(data, "location", {"href": href})
+                (repo / "repodata" / "repomd.xml").write_bytes(ET.tostring(repomd))
+                args = SimpleNamespace(
+                    baseurl="https://repo.example.test/rpm",
+                    repodata_dir=str(repo),
+                    catalog=str(catalog),
+                    recipes="unused",
+                    output=str(root / "out"),
+                    arch="aarch64",
+                    stack=("rpm",),
+                    require_complete_catalog=True,
+                )
+
+                def fake_download(url, target):
+                    self.assertTrue(url.endswith("/rpm/rpm-5.rpm"))
+                    target.write_bytes(rpm_payload)
+
+                with patch.object(resolve_stack, "download", fake_download):
+                    resolve_stack.resolve(args)
+                self.assertEqual((root / "out" / "rpm-5.rpm").read_bytes(), rpm_payload)
+                (root / "out" / "rpm-5.rpm").unlink()
+
+            repomd = ET.Element("repomd")
+            data = ET.SubElement(repomd, "data", {"type": "primary"})
+            ET.SubElement(data, "location", {"href": "../../outside.xml"})
+            (repo / "repodata" / "repomd.xml").write_bytes(ET.tostring(repomd))
+            with self.assertRaisesRegex(resolve_stack.StackError, "unsafe RPM metadata location"):
+                resolve_stack.resolve(args)
+
+    def test_empty_legacy_catalog_uses_recipes_unless_required(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            (repo / "repodata").mkdir(parents=True)
+            (repo / "repodata" / "repomd.xml").write_text(
+                '<repomd><data type="primary"><location href="repodata/primary.xml"/></data></repomd>'
+            )
+            digest = hashlib.sha256(b"rpm").hexdigest()
+            (repo / "repodata" / "primary.xml").write_text(
+                f"<metadata>{self.package('rpm', digest, 'rpm.rpm')}</metadata>"
+            )
+            recipes = root / "packages" / "rpm"
+            recipes.mkdir(parents=True)
+            (recipes / "build.sh").write_text('TERMUX_PKG_VERSION=5\nTERMUX_PKG_REVISION=1\n')
+            catalog = root / "catalog.json"
+            catalog.write_text('{"schema":1,"packages":{},"project_packages":{}}')
+            args = SimpleNamespace(
+                baseurl="https://repo.example.test/rpm",
+                repodata_dir=str(repo),
+                catalog=str(catalog),
+                recipes=str(root / "packages"),
+                output=str(root / "out"),
+                arch="aarch64",
+                stack=("rpm",),
+                require_complete_catalog=False,
+            )
+            with patch.object(resolve_stack, "download", lambda url, target: target.write_bytes(b"rpm")):
+                resolve_stack.resolve(args)
+            args.require_complete_catalog = True
+            with self.assertRaisesRegex(resolve_stack.StackError, "lacks stack packages"):
+                resolve_stack.resolve(args)
+        self.assertEqual(len(resolve_stack.STACK), 9)
+
+
+class PinnedKeyringTests(unittest.TestCase):
+    def test_wrong_signer_is_rejected_when_bundle_also_contains_pinned_key(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            pinned_home, extra_home, mixed_home, pinned_only_home = (
+                base / name for name in ("pinned", "extra", "mixed", "pinned-only")
+            )
+            for home in (pinned_home, extra_home, mixed_home, pinned_only_home):
+                home.mkdir(mode=0o700)
+
+            def generate(home, uid):
+                subprocess.run(
+                    ["gpg", "--homedir", str(home), "--batch", "--pinentry-mode", "loopback",
+                     "--passphrase", "", "--quick-generate-key", uid, "rsa2048", "sign", "0"],
+                    check=True, capture_output=True, text=True,
+                )
+                return verify_keyring.primary_fingerprints(str(home))[0]
+
+            pinned_fpr = generate(pinned_home, "Pinned Fixture <pinned@example.test>")
+            subprocess.run(
+                ["gpg", "--homedir", str(pinned_home), "--batch", "--pinentry-mode", "loopback",
+                 "--passphrase", "", "--quick-add-key", pinned_fpr, "ed25519", "sign", "0"],
+                check=True, capture_output=True, text=True,
+            )
+            generate(extra_home, "Extra Fixture <extra@example.test>")
+            pinned_public = subprocess.run(
+                ["gpg", "--homedir", str(pinned_home), "--batch", "--armor", "--export"],
+                check=True, capture_output=True,
+            ).stdout
+            extra_public = subprocess.run(
+                ["gpg", "--homedir", str(extra_home), "--batch", "--armor", "--export"],
+                check=True, capture_output=True,
+            ).stdout
+            bundle = base / "bundle.asc"
+            bundle.write_bytes(pinned_public + extra_public)
+            (base / "pinned.asc").write_bytes(pinned_public)
+            subprocess.run(
+                ["gpg", "--homedir", str(mixed_home), "--batch", "--import", str(bundle)],
+                check=True, capture_output=True, text=True,
+            )
+            subprocess.run(
+                ["gpg", "--homedir", str(pinned_only_home), "--batch", "--import", str(base / "pinned.asc")],
+                check=True, capture_output=True, text=True,
+            )
+            payload = base / "message"
+            payload.write_text("fixture signature input")
+            signature = base / "message.asc"
+            subprocess.run(
+                ["gpg", "--homedir", str(extra_home), "--batch", "--pinentry-mode", "loopback",
+                 "--passphrase", "", "--detach-sign", "--output", str(signature), str(payload)],
+                check=True, capture_output=True, text=True,
+            )
+            accepted_by_mixed_keyring = subprocess.run(
+                ["gpg", "--homedir", str(mixed_home), "--batch", "--verify", str(signature), str(payload)],
+                check=False, capture_output=True, text=True,
+            )
+            self.assertEqual(accepted_by_mixed_keyring.returncode, 0)
+            with self.assertRaisesRegex(ValueError, "expected exactly pinned primary key"):
+                verify_keyring.verify(str(mixed_home), pinned_fpr)
+            verify_keyring.verify(str(pinned_only_home), pinned_fpr)
+
+
+class RPMFileConflictTests(unittest.TestCase):
+    @staticmethod
+    def file(path, mode, digest="", linkto="", user="u", group="g"):
+        return file_conflicts.FileEntry(path, mode, digest, 8 if digest else 0, linkto, user, group)
+
+    def test_shared_directories_allow_metadata_differences(self):
+        dirs, identical = file_conflicts.check_conflicts((
+            ("one", [self.file("/prefix", 0o40755, user="root")]),
+            ("two", [self.file("/prefix", 0o40700, user="builder")]),
+        ))
+        self.assertEqual((len(dirs), identical), (1, 0))
+
+    def test_identical_regular_file_is_allowed(self):
+        left = self.file("/prefix/lib/shared.so", 0o100644, digest="abc")
+        right = self.file("/prefix/lib/shared.so", 0o100644, digest="abc")
+        self.assertEqual(file_conflicts.check_conflicts((("one", [left]), ("two", [right]))), ([], 1))
+
+    def test_different_regular_file_payload_is_rejected(self):
+        left = self.file("/prefix/bin/tool", 0o100755, digest="abc")
+        right = self.file("/prefix/bin/tool", 0o100755, digest="def")
+        with self.assertRaisesRegex(file_conflicts.ConflictError, "non-identical file collision"):
+            file_conflicts.check_conflicts((("one", [left]), ("two", [right])))
+
+    def test_directory_file_type_mismatch_is_rejected(self):
+        directory = self.file("/prefix/lib", 0o40755)
+        regular = self.file("/prefix/lib", 0o100644, digest="abc")
+        with self.assertRaisesRegex(file_conflicts.ConflictError, "path type collision"):
+            file_conflicts.check_conflicts((("one", [directory]), ("two", [regular])))
+
+    def test_different_symlink_payload_is_rejected(self):
+        left = self.file("/prefix/bin/pkg", 0o120777, linkto="tool-a")
+        right = self.file("/prefix/bin/pkg", 0o120777, linkto="tool-b")
+        with self.assertRaisesRegex(file_conflicts.ConflictError, "non-identical file collision"):
+            file_conflicts.check_conflicts((("one", [left]), ("two", [right])))
+
+
+if __name__ == "__main__":
+    unittest.main()
