@@ -243,6 +243,10 @@ def source_conflicts(indexes: dict[str, list[dict]], sources: dict) -> list[dict
 
 def run_canary(config_path: Path, plan_path: Path, arch: str,
                work: Path, output: Path) -> dict:
+    config_path = config_path.resolve()
+    plan_path = plan_path.resolve()
+    work = work.resolve()
+    output = output.resolve()
     config = json.loads(config_path.read_text())
     plan = json.loads(plan_path.read_text())
     sources = config["sources"]

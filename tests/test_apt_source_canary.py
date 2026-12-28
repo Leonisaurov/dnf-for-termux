@@ -1,7 +1,11 @@
 import importlib.machinery
+import hashlib
 import json
+import os
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,6 +96,53 @@ class SourcePolicyTests(unittest.TestCase):
             "termux-tur-multilib", "termux-tur-nightly", "termux-tur-on-device",
         })
         self.assertFalse(any(source["format"] == "pacman" for source in sources.values()))
+
+    def test_relative_work_paths_become_absolute_before_rpmbuild(self):
+        with tempfile.TemporaryDirectory() as temp:
+            old_cwd = Path.cwd()
+            root = Path(temp)
+            config = {
+                "source_registry": "fixture",
+                "sources": {
+                    "termux-main": {"priority": 100, "abi": "bionic"},
+                    "termux-x11": {"priority": 90, "abi": "bionic", "trust": "official",
+                                   "base_url": "https://example.test"},
+                },
+            }
+            package_bytes = b"signed fixture deb"
+            package = {
+                "Package": "xorg-fonts-alias", "Version": "1.0.6",
+                "Architecture": "all", "Filename": "pool/xorg-fonts-alias.deb",
+                "SHA256": hashlib.sha256(package_bytes).hexdigest(),
+                "Depends": "", "Pre-Depends": "", "_source_id": "termux-x11",
+                "_source_abi": "bionic", "_source_priority": 90,
+            }
+            plan = {"arch": "aarch64", "inventory_sources": ["termux-main"],
+                    "packages": {"termux-x11": ["xorg-fonts-alias"]}}
+            (root / "config").mkdir()
+            (root / "config" / "sources.json").write_text(json.dumps(config))
+            (root / "config" / "plan.json").write_text(json.dumps(plan))
+            def source_packages(sid, source, arch, config_dir):
+                return ([package] if sid == "termux-x11" else [],
+                        {"key_fingerprint": "fixture", "packages": 1})
+            def write_rpm(pkg, deb, output, work, arch):
+                self.assertTrue(work.is_absolute())
+                rpm_path = output / "fixture.rpm"
+                rpm_path.write_bytes(b"fixture rpm")
+                return rpm_path
+            try:
+                os.chdir(root)
+                with patch.object(canary, "source_packages", source_packages), \
+                     patch.object(canary, "fetch", return_value=package_bytes), \
+                     patch.object(canary.APT, "write_rpm", write_rpm):
+                    report = canary.run_canary(
+                        Path("config/sources.json"), Path("config/plan.json"),
+                        "aarch64", Path("work"), Path("out"),
+                    )
+                self.assertEqual(report["packages"][0]["source"], "termux-x11")
+                self.assertTrue((root / "out/termux-x11/fixture.rpm").is_file())
+            finally:
+                os.chdir(old_cwd)
 
     def test_canary_plan_is_optional_and_dependency_free(self):
         plan = json.loads((ROOT / "config/termux-source-canary.json").read_text())
