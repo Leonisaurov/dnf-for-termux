@@ -37,13 +37,13 @@ jobs:
           set -euo pipefail
           common=(--arch aarch64 --work "$RUNNER_TEMP/source-work" \
             --out "$RUNNER_TEMP/source-out" --checkpoint "$RUNNER_TEMP/source-checkpoint.json")
-          first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]})"
+          first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
           printf '%s\n' "$first"
           python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["verified_sources"]) == (1,0,10), x' "$first"
-          retry="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]})"
+          retry="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
           printf '%s\n' "$retry"
           python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["verified_sources"]) == (0,1,10), x' "$retry"
-          second="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-02 "${common[@]})"
+          second="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-02 "${common[@]}")"
           printf '%s\n' "$second"
           python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["package_count"],x["verified_sources"]) == (2,0,2,10), x' "$second"
           mapfile -d '' rpms < <(find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0)
