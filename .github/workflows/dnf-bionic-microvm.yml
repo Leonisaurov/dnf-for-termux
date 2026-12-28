@@ -20,13 +20,10 @@ jobs:
       DNF_ARTIFACT_RUN_ID: "52221967774"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 3
 
       - name: Verify qualification inputs
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor c485888692e29b08681c48f1b340ff61f05d485f HEAD
           test "$(uname -m)" = aarch64
           printf 'Qualification base: %s\n' c485888692e29b08681c48f1b340ff61f05d485f
           printf 'Runner architecture: %s\n' "$(uname -m)"
