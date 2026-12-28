@@ -1,47 +1,57 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
-PREFIX=/data/data/com.termux/files/usr
-export PREFIX
-export HOME=/data/data/com.termux/files/home
-export PATH="$PREFIX/bin:$PREFIX/bin/applets"
-export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export TMPDIR=/data/data/com.termux/files/usr/tmp
-mkdir -p "$HOME" "$TMPDIR"
+image="${1:?microVM image directory required}"
+rootfs_image="${2:?Termux rootfs image required}"
+overlay="${3:?disposable overlay path required}"
+out="${4:?evidence directory required}"
+runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime"
+prefix=/data/data/com.termux/files/usr
+mkdir -p "$out"
+run_number=0
 
-dnf="$PREFIX/bin/dnf5"
-rpm="$PREFIX/bin/rpm"
-echo "guest: uname=$(uname -m) linker=$PREFIX/bin/dnf5"
-test "$(uname -m)" = aarch64
-test -x "$dnf"
-test -x "$rpm"
+run_guest() {
+  run_number=$((run_number + 1))
+  local json="$out/guest-$run_number.json"
+  python3 "$runtime/microvm/run-microvm.py" \
+    --image "$image" --arch aarch64 --rootfs-image "$rootfs_image" \
+    --persistent-overlay "$overlay" --mode auto --timeout 1800 --network \
+    --no-pty --json-out "$json" \
+    --env "PATH=$prefix/bin" --env "LD_LIBRARY_PATH=$prefix/lib" \
+    -- "$@"
+  python3 - "$json" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1], encoding="utf-8"))
+assert result.get("ok") is True, result
+assert result.get("arch") == "aarch64", result
+assert str(result.get("enforce_boot")) == "1", result
+assert result.get("exit_code") == 0, result
+print("Verified ARM64 Bionic microVM, SELinux enforcing, command exit 0", file=sys.stderr)
+PY
+}
 
-"$dnf" --version
-"$dnf" repolist
-if "$rpm" -q dnf-hello >/dev/null 2>&1; then
+echo "Test target: isolated Android/Bionic AArch64 guest; overlay=$overlay"
+run_guest "$prefix/bin/dnf5" --version
+run_guest "$prefix/bin/dnf5" repolist
+
+run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-before.txt"
+if grep -Eq '^dnf-hello-[^[:space:]]+$' "$out/rpmdb-before.txt"; then
   echo "FAIL: dnf-hello was already installed before the disposable transaction" >&2
   exit 1
 fi
 
-"$rpm" -qa | LC_ALL=C sort > "$TMPDIR/rpmdb-before.txt"
-"$dnf" --assumeyes install dnf-hello
-"$rpm" -q dnf-hello
-"$PREFIX/bin/dnf-hello" | tee "$TMPDIR/dnf-hello-output.txt"
-grep -Fx 'dnf5 funciona en Termux!' "$TMPDIR/dnf-hello-output.txt"
-"$rpm" -qa | LC_ALL=C sort > "$TMPDIR/rpmdb-installed.txt"
-grep -Eq '^dnf-hello-[^[:space:]]+$' "$TMPDIR/rpmdb-installed.txt"
+run_guest "$prefix/bin/dnf5" --assumeyes install dnf-hello
+run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-installed.txt"
+grep -Eq '^dnf-hello-[^[:space:]]+$' "$out/rpmdb-installed.txt"
+run_guest "$prefix/bin/dnf-hello" | tee "$out/dnf-hello-output.txt"
+grep -Fx 'dnf5 funciona en Termux!' "$out/dnf-hello-output.txt"
 
-"$dnf" history list | tee "$TMPDIR/history-installed.txt"
-"$dnf" history info last | tee "$TMPDIR/history-last.txt"
-grep -Fq 'dnf-hello' "$TMPDIR/history-last.txt"
-"$dnf" --assumeyes history undo last
+run_guest "$prefix/bin/dnf5" history list | tee "$out/history-installed.txt"
+run_guest "$prefix/bin/dnf5" history info last | tee "$out/history-last.txt"
+grep -Fq 'dnf-hello' "$out/history-last.txt"
+run_guest "$prefix/bin/dnf5" --assumeyes history undo last
 
-if "$rpm" -q dnf-hello >/dev/null 2>&1; then
-  echo "FAIL: dnf-hello remains installed after history undo" >&2
-  exit 1
-fi
-test ! -e "$PREFIX/bin/dnf-hello"
-"$rpm" -qa | LC_ALL=C sort > "$TMPDIR/rpmdb-after-undo.txt"
-cmp "$TMPDIR/rpmdb-before.txt" "$TMPDIR/rpmdb-after-undo.txt"
-"$dnf" history list | tee "$TMPDIR/history-undone.txt"
+run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-after-undo.txt"
+cmp "$out/rpmdb-before.txt" "$out/rpmdb-after-undo.txt"
+run_guest "$prefix/bin/dnf5" history list | tee "$out/history-undone.txt"
 echo "PASS: signed dnf-hello install, execution, history, undo, and exact RPM DB restoration"

@@ -108,44 +108,24 @@ jobs:
               os.symlink(target, link)
           print(f"Recreated {len(rows)} Termux bootstrap symlinks in the isolated guest rootfs")
           PY
-          install -m 0755 .github/scripts/dnf-bionic-e2e.sh \
-            "$prefix/bin/dnf-bionic-e2e.sh"
 
       - name: Build and boot the enforcing Android ARM64 microVM
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          clang -fuse-ld=lld -nostdlib -static -ffreestanding -fno-builtin \
-            -fno-stack-protector -fno-pie -no-pie -O2 \
-            -o "$RUNNER_TEMP/seccomp-probe" \
-            proot-termux/termux-runtime/tests/android_compat/probe.c
           python3 proot-termux/termux-runtime/microvm/build-rootfs-image.py \
             --rootfs "$HOME/.termux-runtime/rootfs" \
             --out "$RUNNER_TEMP/dnf-rootfs.img" \
             --init "$RUNNER_TEMP/microvm-image/microvm-init" \
             --contexts proot-termux/termux-runtime/policies/selinux/aosp-android13-plat-vendor-ts28/contexts.bin \
             --resolver proot-termux/termux-runtime/src/termux-context \
-            --seccomp-dir proot-termux/termux-runtime/policies/seccomp \
-            --extra "$RUNNER_TEMP/seccomp-probe:/data/data/com.termux/files/usr/bin/tr-seccomp-probe"
+            --seccomp-dir proot-termux/termux-runtime/policies/seccomp
           set -o pipefail
-          python3 proot-termux/termux-runtime/microvm/run-microvm.py \
-            --image "$RUNNER_TEMP/microvm-image" --arch aarch64 \
-            --rootfs-image "$RUNNER_TEMP/dnf-rootfs.img" \
-            --persistent-overlay "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" \
-            --mode auto --timeout 1800 --network \
-            --json-out "$RUNNER_TEMP/dnf-microvm-e2e.json" \
-            -- bash /data/data/com.termux/files/usr/bin/dnf-bionic-e2e.sh \
+          bash .github/scripts/dnf-bionic-e2e.sh \
+            "$RUNNER_TEMP/microvm-image" "$RUNNER_TEMP/dnf-rootfs.img" \
+            "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" "$RUNNER_TEMP/dnf-e2e" \
             2>&1 | tee "$RUNNER_TEMP/dnf5-e2e.log"
-          cat "$RUNNER_TEMP/dnf-microvm-e2e.json"
-          python3 - "$RUNNER_TEMP/dnf-microvm-e2e.json" <<'PY'
-          import json, sys
-          result = json.load(open(sys.argv[1], encoding="utf-8"))
-          assert result.get("ok") is True, result
-          assert result.get("arch") == "aarch64", result
-          assert str(result.get("enforce_boot")) == "1", result
-          print("Verified dnf5 execution in the AArch64 Android/Bionic microVM with SELinux enforcing")
-          PY
 
       - name: Preserve secret-free execution evidence
         if: always()
@@ -154,7 +134,7 @@ jobs:
           name: dnf5-bionic-microvm-evidence
           path: |
             ${{ runner.temp }}/dnf5-e2e.log
-            ${{ runner.temp }}/dnf-microvm-e2e.json
+            ${{ runner.temp }}/dnf-e2e/*.json
           if-no-files-found: warn
           retention-days: 7
 
@@ -167,5 +147,5 @@ jobs:
           esac
           rm -f "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" "$RUNNER_TEMP/dnf-rootfs.img"
           rm -rf "$RUNNER_TEMP/dnf-artifact" "$RUNNER_TEMP/dnf-bootstrap" \
-            "$RUNNER_TEMP/microvm-image" "$HOME/.termux-runtime"
+            "$RUNNER_TEMP/dnf-e2e" "$RUNNER_TEMP/microvm-image" "$HOME/.termux-runtime"
           echo "Cleaned only the disposable runner temp files and HOME/.termux-runtime"
