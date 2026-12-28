@@ -85,9 +85,14 @@ def read_rpm(path: Path) -> tuple[str, list[FileEntry]]:
         import rpm
     except ImportError as error:
         raise ConflictError("python3-rpm is required for the file collision preflight") from error
+    # Read and verify RPM headers against the same key database used by the
+    # generator's preceding rpm -K checks, without importing into host /var.
+    rpm.addMacro("_dbpath", str(Path.home() / "rpmdb"))
     fd = os.open(path, os.O_RDONLY)
     try:
         header = rpm.TransactionSet().hdrFromFdno(fd)
+    except rpm.error as error:
+        raise ConflictError(f"could not read verified RPM header {path}: {error}") from error
     finally:
         os.close(fd)
 
