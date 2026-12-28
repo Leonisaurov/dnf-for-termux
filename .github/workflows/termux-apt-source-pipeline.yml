@@ -69,13 +69,13 @@ jobs:
           plan_dir = Path(sys.argv[1])
           manifest = json.load(open(plan_dir / "lanes-aarch64.json"))
           selected = {}
-          for wanted_source in ("termux-main", "termux-tur"):
+          for wanted_source in ("termux-main", "termux-x11"):
               match = None
               for lane in manifest["lanes"]:
                   schedule = json.load(open(plan_dir / lane["schedule_file"]))
                   for batch in schedule["batches"]:
                       for package in batch["packages"]:
-                          if package["source"] != wanted_source or package["name"] != "ca-certificates":
+                          if package["source"] != wanted_source or package["name"] != "box2d":
                               continue
                           closure = next((root for root in schedule["root_closures"]
                                           if root["root"] == package["conversion_key"]), None)
@@ -93,11 +93,11 @@ jobs:
                   if match:
                       break
               if not match:
-                  raise SystemExit(f"no complete bounded ca-certificates root for {wanted_source}")
+                  raise SystemExit(f"no complete bounded box2d root for {wanted_source}")
               selected[wanted_source] = match
-          if selected["termux-main"]["lane_id"] == selected["termux-tur"]["lane_id"]:
+          if selected["termux-main"]["lane_id"] == selected["termux-x11"]["lane_id"]:
               raise SystemExit("conflicting variants were assigned to the same lane")
-          if selected["termux-main"]["sha256"] == selected["termux-tur"]["sha256"]:
+          if selected["termux-main"]["sha256"] == selected["termux-x11"]["sha256"]:
               raise SystemExit("expected distinct signed APT payload identities")
           json.dump(selected, open(sys.argv[2], "w"), indent=2, sort_keys=True)
           print(json.dumps(selected, sort_keys=True))
@@ -105,26 +105,26 @@ jobs:
           pair_args=(--arch aarch64 --work-root "$RUNNER_TEMP/lane-work" \
             --out-root "$RUNNER_TEMP/lane-out" --checkpoint-root "$RUNNER_TEMP/lane-checkpoints")
           main_lane="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["termux-main"]["lane_id"])' "$RUNNER_TEMP/lane-pair-selection.json")"
-          tur_lane="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["termux-tur"]["lane_id"])' "$RUNNER_TEMP/lane-pair-selection.json")"
+          x11_lane="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["termux-x11"]["lane_id"])' "$RUNNER_TEMP/lane-pair-selection.json")"
           main_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["termux-main"]["batch_id"])' "$RUNNER_TEMP/lane-pair-selection.json")"
-          tur_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["termux-tur"]["batch_id"])' "$RUNNER_TEMP/lane-pair-selection.json")"
+          x11_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["termux-x11"]["batch_id"])' "$RUNNER_TEMP/lane-pair-selection.json")"
           python3 scripts/run-apt-source-lane.py --plan-manifest "$RUNNER_TEMP/aarch64-lanes/lanes-aarch64.json" \
             --lane-id "$main_lane" --batch-id "$main_batch" "${pair_args[@]}"
           main_checkpoint="$RUNNER_TEMP/lane-checkpoints/$main_lane.json"
-          tur_checkpoint="$RUNNER_TEMP/lane-checkpoints/$tur_lane.json"
+          x11_checkpoint="$RUNNER_TEMP/lane-checkpoints/$x11_lane.json"
           test -s "$main_checkpoint"
-          cp "$main_checkpoint" "$tur_checkpoint"
+          cp "$main_checkpoint" "$x11_checkpoint"
           set +e
           python3 scripts/run-apt-source-lane.py --plan-manifest "$RUNNER_TEMP/aarch64-lanes/lanes-aarch64.json" \
-            --lane-id "$tur_lane" --batch-id "$tur_batch" "${pair_args[@]}" \
+            --lane-id "$x11_lane" --batch-id "$x11_batch" "${pair_args[@]}" \
             > "$RUNNER_TEMP/cross-lane-checkpoint-rejected.log" 2>&1
           cross_lane_status=$?
           set -e
           if [ "$cross_lane_status" -eq 0 ]; then cat "$RUNNER_TEMP/cross-lane-checkpoint-rejected.log"; exit 1; fi
           grep -F 'checkpoint plan_sha256 differs' "$RUNNER_TEMP/cross-lane-checkpoint-rejected.log"
-          rm "$tur_checkpoint"
+          rm "$x11_checkpoint"
           python3 scripts/run-apt-source-lane.py --plan-manifest "$RUNNER_TEMP/aarch64-lanes/lanes-aarch64.json" \
-            --lane-id "$tur_lane" --batch-id "$tur_batch" "${pair_args[@]}"
+            --lane-id "$x11_lane" --batch-id "$x11_batch" "${pair_args[@]}"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["new_unique_conversions"] <= t["root_package_references_before_dedup"]; assert t["new_unique_deb_bytes"] <= t["root_deb_bytes_before_dedup"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]; names={}; [(names.setdefault(p["name"], set()).add((p["version"], p["architecture"], p["source"], p["sha256"]))) for b in d["batches"] for p in b["packages"]]; assert all(len(v)==1 for v in names.values()), "runnable global schedule contains conflicting install identities"; print(json.dumps({k:t[k] for k in ("scheduled_batches","scheduled_jobs","global_conflict_names","global_conflict_deferred_roots","deferred_unique_conversions")},sort_keys=True))' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
           global_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["batches"][0]["id"])' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json")"
           global_result="$(python3 scripts/stage-apt-source-job.py --arch aarch64 \
@@ -302,7 +302,7 @@ jobs:
                                 "deb_sha256": selected["sha256"],
                                 "rpm_sha256_signed": rows[0]["rpm_sha256_signed"]}, sort_keys=True))
           PY
-          for source in termux-main termux-tur; do
+          for source in termux-main termux-x11; do
             lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["lane_id"])' "$RUNNER_TEMP/lane-pair-selection.json" "$source")"
             lane_out="$RUNNER_TEMP/lane-out/$lane_id"
             repo_id="lane-$source"
@@ -320,15 +320,15 @@ jobs:
             query="$(sudo dnf --installroot="$installroot" --releasever=1 \
               --setopt="reposdir=$repo_dir" --setopt="cachedir=$cachedir" \
               --disablerepo='*' --enablerepo="$repo_id" --refresh -y \
-              repoquery --qf '%{name}|%{version}|%{release}|%{arch}|%{epoch}' ca-certificates)"
-            rpm_file="$(find "$source_dir" -maxdepth 1 -type f -name 'ca-certificates-*.rpm' -print -quit)"
+              repoquery --qf '%{name}|%{version}|%{release}|%{arch}|%{epoch}' box2d)"
+            rpm_file="$(find "$source_dir" -maxdepth 1 -type f -name 'box2d-*.rpm' -print -quit)"
             test -n "$rpm_file"
             expected="$(rpm -qp --qf '%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}|%{EPOCHNUM}' "$rpm_file")"
             test "$query" = "$expected"
             sudo dnf --installroot="$installroot" --releasever=1 \
               --setopt="reposdir=$repo_dir" --setopt="cachedir=$cachedir" \
               --disablerepo='*' --enablerepo="$repo_id" install --downloadonly \
-              --downloaddir="$downloaddir" -y ca-certificates
+              --downloaddir="$downloaddir" -y box2d
             mapfile -t lane_downloads < <(find "$downloaddir" -maxdepth 1 -type f -name '*.rpm' | sort)
             test "${#lane_downloads[@]}" -eq 1
             rpm -K "${lane_downloads[0]}"
