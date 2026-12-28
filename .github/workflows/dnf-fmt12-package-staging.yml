@@ -1,0 +1,134 @@
+name: dnf-fmt12-package-staging
+
+on:
+  push:
+    branches: [qualify/dnf-integration-ready-aa4402]
+    paths:
+      - ".github/workflows/dnf-fmt12-package-staging.yml"
+      - "config/termux-autobuilds.gpg"
+      - "packages/dnf5/**"
+      - "packages/libsolv/**"
+      - "scripts/pkg2rpm.sh"
+      - "scripts/verify-bootstrap-elf-abi.py"
+      - "scripts/verify-termux-apt-package.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      TERMUX_PACKAGES_COMMIT: 29937c5b2c9dd661ed4afd4b378b3efdcb80ade8
+      TERMUX_BUILDER_IMAGE: ghcr.io/termux/package-builder@sha256:670ab362bcc1d35872370544e2df3d413fb227c9ac15bbb28caa88eb65938dd8
+      FMT_DEB_SHA256: 562111c110ef5b8ebdfd0688c8d63c890aa255e0091567d2fabbe86f49a0b537
+      FMT_HEADER_SHA256: 69af049b3bdb13b1c233970398660a149f2792f17e3d436f36a5d1cc4315345b
+      FMT_LIBRARY_SHA256: 997f94d81413e5ec382902944f09661814a5d5b1d9b8a5549c06130ef5645c66
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build and staging tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes binutils curl dpkg-dev file gpg libarchive-tools \
+            python3-rpm rpm xz-utils zstd
+
+      - name: Verify pinned fmt input using signed Termux APT metadata
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fmt-input"
+          mkdir -p "$work"
+          printf '%s  %s\n' 21c385d5a30107453bd60582d64e2f6e5f5ce11e340ac05e57f943f9c0235420 config/termux-autobuilds.gpg | sha256sum --check
+          base=https://packages.termux.dev/apt/termux-main
+          curl --fail --location --silent --show-error "$base/dists/stable/InRelease" -o "$work/InRelease"
+          curl --fail --location --silent --show-error "$base/dists/stable/main/binary-aarch64/Packages.gz" -o "$work/Packages.gz"
+          curl --fail --location --silent --show-error "$base/pool/main/f/fmt/fmt_1:12.2.1_aarch64.deb" -o "$work/fmt_1:12.2.1_aarch64.deb"
+          status="$(gpg --batch --no-default-keyring --keyring "$GITHUB_WORKSPACE/config/termux-autobuilds.gpg" \
+            --status-fd 1 --verify "$work/InRelease" 2>"$work/gpg-verify.log")"
+          cat "$work/gpg-verify.log"
+          printf '%s\n' "$status" | grep -F '[GNUPG:] VALIDSIG CC72CF8BA7DBFA0182877D045A897D96E57CF20C' >/dev/null
+          python3 scripts/verify-termux-apt-package.py --inrelease "$work/InRelease" \
+            --packages-gz "$work/Packages.gz" --deb "$work/fmt_1:12.2.1_aarch64.deb" \
+            --expected-sha256 "$FMT_DEB_SHA256"
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_aarch64.deb" Package)" = fmt
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_aarch64.deb" Version)" = 1:12.2.1
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_aarch64.deb" Architecture)" = aarch64
+          dpkg-deb -x "$work/fmt_1:12.2.1_aarch64.deb" "$work/extracted"
+          printf '%s  %s\n' "$FMT_HEADER_SHA256" "$work/extracted/data/data/com.termux/files/usr/include/fmt/base.h" | sha256sum --check
+          printf '%s  %s\n' "$FMT_LIBRARY_SHA256" "$work/extracted/data/data/com.termux/files/usr/lib/libfmt.so" | sha256sum --check
+
+      - name: Checkout pinned Termux build system and DNF dependency recipes
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE/termux-packages"
+          git init "$repo"
+          git -C "$repo" remote add origin https://github.com/termux/termux-packages.git
+          git -C "$repo" fetch --depth=1 origin "$TERMUX_PACKAGES_COMMIT"
+          git -C "$repo" checkout --detach FETCH_HEAD
+          test "$(git -C "$repo" rev-parse HEAD)" = "$TERMUX_PACKAGES_COMMIT"
+          for name in libsolv dnf5; do
+            rm -rf -- "$repo/packages/$name"
+            cp -a "packages/$name" "$repo/packages/$name"
+          done
+          echo "Termux packages source: $TERMUX_PACKAGES_COMMIT"
+          echo "Termux builder OCI: $TERMUX_BUILDER_IMAGE"
+          echo "DNF5 source SHA256: 6b3f23275a99c66c4b416d4d312f22da779e90f29c881be73eabfc459fca4fef"
+
+      - name: Compile DNF5 against the pinned fmt 12 target
+        working-directory: ${{ github.workspace }}/termux-packages
+        run: |
+          set -euo pipefail
+          TERMUX_BUILDER_IMAGE_NAME="$TERMUX_BUILDER_IMAGE" \
+            TERMUX_DOCKER_EXEC_EXTRA_ARGS="--env TERMUX_PACKAGE_FORMAT=pacman" \
+            ./scripts/run-docker.sh -d ./build-package.sh -a aarch64 libsolv
+          TERMUX_BUILDER_IMAGE_NAME="$TERMUX_BUILDER_IMAGE" \
+            TERMUX_DOCKER_EXEC_EXTRA_ARGS="--env TERMUX_PACKAGE_FORMAT=pacman" \
+            ./scripts/run-docker.sh -d ./build-package.sh -I -C -a aarch64 dnf5
+          pkg="$(find output -type f -name 'dnf5-*.pkg.tar.*' -print -quit)"
+          test -n "$pkg"
+          mkdir -p "$RUNNER_TEMP/dnf5-build"
+          cp "$pkg" "$RUNNER_TEMP/dnf5-build/"
+          tar -xOf "$pkg" .PKGINFO > "$RUNNER_TEMP/dnf5.PKGINFO"
+          grep -Fx 'pkgname = dnf5' "$RUNNER_TEMP/dnf5.PKGINFO"
+          grep -Fx 'pkgver = 5.4.2.1-2' "$RUNNER_TEMP/dnf5.PKGINFO"
+          grep -Fx 'arch = aarch64' "$RUNNER_TEMP/dnf5.PKGINFO"
+          echo "Fresh DNF5 target package SHA256: $(sha256sum "$pkg" | awk '{print $1}')"
+
+      - name: Verify fmt imports and stage an ephemeral-signed revision-2 RPM
+        run: |
+          set -euo pipefail
+          pkg="$(find "$RUNNER_TEMP/dnf5-build" -type f -name 'dnf5-*.pkg.tar.*' -print -quit)"
+          prefix="$RUNNER_TEMP/dnf5-prefix/data/data/com.termux/files/usr"
+          mkdir -p "$prefix" "$RUNNER_TEMP/dnf5-rpm" "$HOME/rpmdb"
+          bsdtar -xf "$pkg" -C "$RUNNER_TEMP/dnf5-prefix"
+          cp "$RUNNER_TEMP/fmt-input/extracted/data/data/com.termux/files/usr/lib/libfmt.so" "$prefix/lib/libfmt.so"
+          python3 scripts/verify-bootstrap-elf-abi.py "$prefix" | tee "$RUNNER_TEMP/fmt-abi-check.txt"
+          bash scripts/pkg2rpm.sh "$pkg" "$RUNNER_TEMP/dnf5-rpm"
+          rpm_file="$RUNNER_TEMP/dnf5-rpm/dnf5-5.4.2.1-2.aarch64.rpm"
+          test -s "$rpm_file"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file")" = dnf5-5.4.2.1-2.aarch64
+          gpg --batch --passphrase '' --quick-generate-key 'DNF5 integration staging only' rsa2048 sign 0
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/staging-public.asc"
+          rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/staging-public.asc"
+          gpg_bin="$(command -v gpg)"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$gpg_bin" > "$HOME/.rpmmacros"
+          rpm --addsign "$rpm_file"
+          rpm -K --define "_dbpath $HOME/rpmdb" "$rpm_file" | tee "$RUNNER_TEMP/rpm-signature-check.txt"
+          grep -F 'signatures OK' "$RUNNER_TEMP/rpm-signature-check.txt"
+          sha256sum "$rpm_file" | tee "$RUNNER_TEMP/dnf5-rpm.sha256"
+          cp "$rpm_file" "$RUNNER_TEMP/dnf5-build/"
+          cp "$RUNNER_TEMP/dnf5-rpm.sha256" "$RUNNER_TEMP/dnf5-build/"
+          cp "$RUNNER_TEMP/fmt-abi-check.txt" "$RUNNER_TEMP/dnf5-build/"
+          cp "$RUNNER_TEMP/rpm-signature-check.txt" "$RUNNER_TEMP/dnf5-build/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dnf5-fmt12-revision2-staging
+          path: ${{ runner.temp }}/dnf5-build/
+          if-no-files-found: error
+          retention-days: 7

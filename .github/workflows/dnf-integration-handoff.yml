@@ -5,6 +5,7 @@ on:
     branches: [qualify/dnf-integration-ready-aa4402]
     paths:
       - ".github/workflows/dnf-integration-handoff.yml"
+      - ".github/workflows/dnf-fmt12-package-staging.yml"
       - ".github/scripts/dnf-bionic-e2e.sh"
       - ".github/workflows/repo-full.yml"
       - "docs/qualifications/**"

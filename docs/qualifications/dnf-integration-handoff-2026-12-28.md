@@ -26,9 +26,11 @@ for producing and publishing the new package after the repository owner
 approves those production operations.
 
 The isolated `dnf-integration-handoff` workflow runs focused resolver/ABI
-regressions and shell syntax checks with read-only repository permissions. It
-does not use production secrets, build or publish releases, or launch a
-MicroVM.
+regressions and shell syntax checks with read-only repository permissions. The
+separate `dnf-fmt12-package-staging` workflow builds DNF5 with the pinned
+Termux NDK/toolchain and fmt inputs, checks for revision 2 and all fmt imports,
+then creates a disposable-key signed RPM staging artifact. Neither workflow
+uses production secrets, publishes releases, or launches a MicroVM.
 
 ## Runtime evidence wording and signature checks
 
@@ -52,9 +54,8 @@ claim a revision-2 build, artifact hash, or production release.
 
 ## Owner follow-up
 
-1. Run the normal `build.yml` stack build from this branch and confirm the
-   generated DNF5 package has `pkgver = 5.4.2.1-2` and imports fmt 12 symbols
-   resolved by the pinned provider.
+1. Confirm the staged build artifact has `pkgver = 5.4.2.1-2`, the expected RPM
+   NEVRA, and fmt imports resolved by the pinned provider.
 2. Have the owner authorize the `repo-full.yml` stack refresh. Its signed
    catalog must advertise the rebuilt revision-2 RPM before weekly bootstrap
    generation is allowed to proceed.
