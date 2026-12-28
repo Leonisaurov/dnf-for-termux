@@ -163,10 +163,14 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
     all_closure = list(selected)
     prerequisite_keys = set()
     for required in batch.get("prerequisites", []):
-        required_key = "/".join((required["source"], required["name"],
-                                 required["version"], required["architecture"]))
         found = next(((source_id, package) for source_id, package in all_closure
-                      if package_key(source_id, package) == required_key), None)
+                      if source_id == required["source"]
+                      and package["Package"] == required["name"]
+                      and package["Architecture"] == required["architecture"]
+                      and ("version" not in required or package["Version"] == required["version"])), None)
+        required_key = package_key(*found) if found else "/".join((required["source"], required["name"],
+                                                                    required.get("version", "unknown"),
+                                                                    required["architecture"]))
         row = checkpoint["packages"].get(required_key)
         if (not found or not row
                 or row.get("snapshot_id") != snapshots[required["source"]]["snapshot_id"]

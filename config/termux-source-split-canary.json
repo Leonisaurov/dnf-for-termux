@@ -16,7 +16,7 @@
       {"source": "termux-tur-multilib", "name": "bin32-iconv"}
     ], "prerequisites": [
       {"source": "termux-tur-multilib", "name": "lib32-libiconv",
-       "version": "1.17-0", "architecture": "aarch64"}
+       "architecture": "aarch64"}
     ]}
   ]
 }
