@@ -22,6 +22,64 @@ def identity(source: str, package: dict) -> dict:
             "architecture": package["Architecture"], "sha256": package["SHA256"]}
 
 
+def indexed_resolver(indexes: dict[str, list[dict]], sources: dict, arch: str):
+    """Reuse the canary's exact policy with O(1) name/provider candidate lookup."""
+    by_atom: dict[str, list[dict]] = {}
+    for source_id, records in indexes.items():
+        for record in records:
+            record["_source_id"] = source_id
+            record["_source_abi"] = sources[source_id]["abi"]
+            record["_source_priority"] = sources[source_id]["priority"]
+            by_atom.setdefault(record["Package"], []).append(record)
+            for provided in CANARY.APT.split_relation(record.get("Provides", ""), ","):
+                parsed = CANARY.APT.parse_atom(provided)
+                if parsed:
+                    by_atom.setdefault(parsed[0], []).append(record)
+
+    def resolve(seed_source: str, seed: dict) -> list[tuple[str, dict]]:
+        selected: dict[tuple[str, str, str], tuple[str, dict]] = {}
+        pending = [(seed_source, seed)]
+        while pending:
+            source_id, package = pending.pop(0)
+            key = (source_id, package["Package"], package["Version"])
+            if key in selected:
+                continue
+            selected[key] = (source_id, package)
+            source = sources[source_id]
+            for field in ("Pre-Depends", "Depends"):
+                for group in CANARY.APT.split_relation(package.get(field, ""), ","):
+                    choices = []
+                    errors = []
+                    for alternative in CANARY.APT.split_relation(group, "|"):
+                        if not CANARY.APT.relation_applies(alternative, arch):
+                            continue
+                        atom = CANARY.APT.parse_atom(alternative)
+                        if atom is None:
+                            errors.append(alternative)
+                        else:
+                            choices.append(atom)
+                    if errors:
+                        raise CANARY.CanaryError(f"cannot parse {field} of {package['Package']}: "
+                                                 + "; ".join(errors))
+                    if not choices:
+                        continue
+                    resolved = None
+                    for atom in choices:
+                        candidates = by_atom.get(atom[0], [])
+                        try:
+                            resolved = CANARY._choose_atom(source, atom, candidates, arch)
+                            break
+                        except CANARY.CanaryError as error:
+                            if "no dependency candidate" not in str(error):
+                                raise
+                    if resolved is None:
+                        raise CANARY.CanaryError(f"cannot resolve {field} of {package['Package']}: {group}")
+                    pending.append((resolved["_source_id"], resolved))
+        return list(selected.values())
+
+    return resolve
+
+
 def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                    max_deb_bytes: int = 1048576, checkpoint_path: Path | None = None,
                    cache_root: Path | None = None) -> dict:
@@ -38,6 +96,8 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
             "key_fingerprint": proof["key_fingerprint"],
             "inrelease_sha256": proof["inrelease_sha256"], "index_sha256": proof["index_sha256"],
         })
+
+    resolve_indexed = indexed_resolver(indexes, sources, arch)
 
     converter = {
         "apt_converter": PIPELINE.sha256(ROOT / "scripts/termux-apt-to-rpm.py"),
@@ -94,7 +154,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                 count["already_identical"] += 1
                 continue
             try:
-                closure = CANARY.resolve_dependency_closure(source_id, record, indexes, sources, arch)
+                closure = resolve_indexed(source_id, record)
                 CANARY.validate_selection_consistency(closure, sources)
                 closure_bytes = sum(int(package["Size"]) for _, package in closure)
                 if len(closure) > max_packages or closure_bytes > max_deb_bytes:

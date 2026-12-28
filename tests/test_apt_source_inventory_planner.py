@@ -15,6 +15,24 @@ SPEC.loader.exec_module(PLANNER)
 
 
 class InventoryPlannerTests(unittest.TestCase):
+    def test_indexed_closure_matches_source_canary_resolution(self):
+        sources = {"main": {"abi": "bionic", "priority": 100,
+                            "allowed_dependencies": ["main"], "cross_abi_policy": "deny",
+                            "cross_abi_allowlist": []}}
+        provider = {"Package": "libchoice", "Version": "2.0-1", "Architecture": "aarch64",
+                    "Filename": "pool/libchoice.deb", "Size": 2, "SHA256": "a" * 64,
+                    "Provides": "virtual-choice (= 2.0-1)"}
+        root = {"Package": "root", "Version": "1-1", "Architecture": "aarch64",
+                "Filename": "pool/root.deb", "Size": 2, "SHA256": "b" * 64,
+                "Depends": "missing | virtual-choice (= 2.0-1)"}
+        for row in (root, provider):
+            row.update({"_source_id": "main", "_source_abi": "bionic", "_source_priority": 100})
+        indexes = {"main": [root, provider]}
+        expected = PLANNER.CANARY.resolve_dependency_closure("main", root, indexes, sources, "aarch64")
+        actual = PLANNER.indexed_resolver(indexes, sources, "aarch64")("main", root)
+        self.assertEqual([(s, p["Package"], p["Version"]) for s, p in actual],
+                         [(s, p["Package"], p["Version"]) for s, p in expected])
+
     def test_complete_accounting_keeps_source_identity_and_blocked_dependencies(self):
         with tempfile.TemporaryDirectory() as temp:
             config_path = Path(temp) / "sources.json"
