@@ -220,6 +220,7 @@ jobs:
 
   bionic-microvm-e2e:
     needs: [stage-rebuilt-bootstrap]
+    if: ${{ always() && needs.stage-rebuilt-bootstrap.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
