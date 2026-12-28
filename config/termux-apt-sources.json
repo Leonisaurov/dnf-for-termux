@@ -1,0 +1,256 @@
+{
+  "description": "Signed Debian/Packages sources from termux-nix registry; Pacman mirrors remain inventory-only unless a coverage gap is proven.",
+  "schema": 1,
+  "source_registry": "Leonisaurov/termux-nix@0e6b689d757985cc84cf03f33d6fa2ef6a730006",
+  "sources": {
+    "termux-glibc": {
+      "abi": "glibc",
+      "allowed_dependencies": [
+        "termux-glibc",
+        "termux-main"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-glibc",
+      "component": "stable",
+      "cross_abi_allowlist": [
+        "bash",
+        "resolv-conf"
+      ],
+      "cross_abi_policy": "allowlist",
+      "default_enabled": false,
+      "distribution": "glibc",
+      "format": "debian",
+      "key_file": "termux-autobuilds.gpg",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 85,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official"
+    },
+    "termux-main": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-main",
+      "component": "main",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": true,
+      "distribution": "stable",
+      "format": "debian",
+      "key_file": "termux-autobuilds.gpg",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 100,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official"
+    },
+    "termux-root": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-x11",
+        "termux-root"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-root",
+      "component": "stable",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "root",
+      "format": "debian",
+      "key_file": "termux-autobuilds.gpg",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 80,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official"
+    },
+    "termux-tur": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-x11",
+        "termux-tur",
+        "termux-tur-on-device"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "key_file": "tur-autobuilds.gpg",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 70,
+      "stability": "community",
+      "sync": true,
+      "trust": "community"
+    },
+    "termux-tur-continuous": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-tur-continuous"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-continuous",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "key_file": "tur-autobuilds.gpg",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 66,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community"
+    },
+    "termux-tur-hacking": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-root",
+        "termux-tur",
+        "termux-tur-hacking"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-hacking",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "key_file": "tur-autobuilds.gpg",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 64,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community"
+    },
+    "termux-tur-multilib": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-tur-multilib"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-multilib",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "key_file": "tur-autobuilds.gpg",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 65,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community"
+    },
+    "termux-tur-nightly": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-tur-nightly"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-nightly",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "key_file": "tur-autobuilds.gpg",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 63,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community"
+    },
+    "termux-tur-on-device": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-x11",
+        "termux-tur",
+        "termux-tur-on-device"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-on-device",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "key_file": "tur-autobuilds.gpg",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 68,
+      "stability": "community",
+      "sync": true,
+      "trust": "community"
+    },
+    "termux-x11": {
+      "abi": "bionic",
+      "allowed_dependencies": [
+        "termux-main",
+        "termux-x11"
+      ],
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-x11",
+      "component": "main",
+      "cross_abi_allowlist": [],
+      "cross_abi_policy": "deny",
+      "default_enabled": false,
+      "distribution": "x11",
+      "format": "debian",
+      "key_file": "termux-autobuilds.gpg",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 90,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official"
+    }
+  }
+}

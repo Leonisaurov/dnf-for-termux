@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Build once, then stage one bounded job or batch from current signed APT indexes."""
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PLANNER = importlib.machinery.SourceFileLoader(
+    "apt_inventory_planner", str(ROOT / "scripts/plan-apt-source-inventory.py")
+).load_module()
+GLOBAL = importlib.machinery.SourceFileLoader(
+    "apt_global_schedule", str(ROOT / "scripts/build-apt-source-global-schedule.py")
+).load_module()
+PIPELINE = PLANNER.PIPELINE
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "config/termux-apt-sources.json")
+    parser.add_argument("--arch", choices=("aarch64", "x86_64"), required=True)
+    selector = parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument("--job-id")
+    selector.add_argument("--batch-id")
+    selector.add_argument("--list", action="store_true")
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--max-packages", type=int, default=16)
+    parser.add_argument("--max-deb-bytes", type=int, default=1048576)
+    parser.add_argument("--max-single-package-bytes", type=int, default=8388608)
+    parser.add_argument("--max-job-deb-bytes", type=int, default=67108864)
+    args = parser.parse_args()
+    args.config = args.config.resolve()
+    args.work = args.work.resolve()
+    args.out = args.out.resolve()
+    args.checkpoint = args.checkpoint.resolve()
+    args.work.mkdir(parents=True, exist_ok=True)
+    schedule_path = args.work / f"global-schedule-{args.arch}.json"
+
+    if not schedule_path.is_file():
+        inventory = PLANNER.plan_inventory(
+            args.config, args.arch, args.max_packages, args.max_deb_bytes,
+            args.checkpoint, args.work / "rpm-cache",
+            args.max_single_package_bytes, args.max_job_deb_bytes,
+        )
+        schedule = GLOBAL.build_global_schedule(inventory)
+        PIPELINE.atomic_json(schedule_path, schedule)
+        print(f"saved schedule: {schedule_path}")
+    schedule = json.loads(schedule_path.read_text())
+    if schedule.get("arch") != args.arch:
+        raise SystemExit("saved schedule architecture differs; use a separate work directory")
+    if args.list:
+        print(json.dumps({"totals": schedule["totals"], "jobs": schedule["jobs"]}, sort_keys=True))
+        return 0
+
+    batches = {batch["id"]: batch for batch in schedule["batches"]}
+    if args.batch_id:
+        if args.batch_id not in batches:
+            raise SystemExit(f"unknown scheduled batch: {args.batch_id}")
+        selected = [args.batch_id]
+    else:
+        jobs = {job["id"]: job for job in schedule["jobs"]}
+        if args.job_id not in jobs:
+            raise SystemExit(f"unknown scheduled job: {args.job_id}")
+        selected = jobs[args.job_id]["batch_ids"]
+
+    PIPELINE_MODULE = importlib.machinery.SourceFileLoader(
+        "resume_apt_source_pipeline", str(ROOT / "scripts/resume-apt-source-pipeline.py")
+    ).load_module()
+    for batch_id in selected:
+        result = PIPELINE_MODULE.run_batch(
+            args.config, schedule_path, batch_id, args.arch,
+            args.work, args.out, args.checkpoint,
+        )
+        print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

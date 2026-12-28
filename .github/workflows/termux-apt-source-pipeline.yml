@@ -1,0 +1,300 @@
+name: termux-apt-source-pipeline
+
+on:
+  push:
+    branches: [feat/resumable-apt-source-pipeline]
+    paths:
+      - ".github/workflows/termux-apt-source-pipeline.yml"
+      - "scripts/resume-apt-source-pipeline.py"
+      - "scripts/plan-apt-source-inventory.py"
+      - "scripts/build-apt-source-global-schedule.py"
+      - "scripts/stage-apt-source-job.py"
+      - "scripts/termux-apt-source-canary.py"
+      - "scripts/termux-apt-to-rpm.py"
+      - "scripts/mkrepo.sh"
+      - "scripts/check-rpm-file-conflicts.py"
+      - "config/termux-apt-sources.json"
+      - "config/termux-source-pipeline.json"
+      - "config/termux-source-pipeline-x86_64.json"
+      - "config/termux-source-split-canary.json"
+      - "config/termux-autobuilds.gpg"
+      - "config/tur-autobuilds.gpg"
+      - "tests/test_apt_source_pipeline.py"
+      - "tests/test_apt_source_inventory_planner.py"
+      - "tests/test_apt_source_global_schedule.py"
+
+permissions:
+  contents: read
+
+jobs:
+  bounded-resume-and-consumer:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install non-publishing tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core python3-rpm
+      - name: Run source pipeline regression tests
+        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary tests.test_apt_source_global_schedule -v
+      - name: Verify signed sources and perform two incremental batches
+        run: |
+          set -euo pipefail
+          python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
+            --checkpoint "$RUNNER_TEMP/source-checkpoint.json" \
+            --cache-root "$RUNNER_TEMP/source-work/rpm-cache" \
+            --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
+            --max-job-deb-bytes 67108864 \
+            --out "$RUNNER_TEMP/aarch64-inventory-plan.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["verified_sources"]) == 10; assert sum(x["indexed"] for x in d["source_counts"].values()) == d["totals"]["indexed_records"]; assert d["totals"]["eligible_pending"] + d["totals"]["already_identical"] + d["totals"]["blocked"] + d["totals"]["deferred"] == d["totals"]["indexed_records"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]' "$RUNNER_TEMP/aarch64-inventory-plan.json"
+          python3 scripts/build-apt-source-global-schedule.py \
+            --inventory-plan "$RUNNER_TEMP/aarch64-inventory-plan.json" \
+            --out "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["new_unique_conversions"] <= t["root_package_references_before_dedup"]; assert t["new_unique_deb_bytes"] <= t["root_deb_bytes_before_dedup"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          global_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["batches"][0]["id"])' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json")"
+          global_result="$(python3 scripts/stage-apt-source-job.py --arch aarch64 \
+            --batch-id "$global_batch" --work "$RUNNER_TEMP/global-work" \
+            --out "$RUNNER_TEMP/global-out" --checkpoint "$RUNNER_TEMP/global-checkpoint.json")"
+          printf '%s\n' "$global_result"
+          common=(--arch aarch64 --work "$RUNNER_TEMP/source-work" \
+            --out "$RUNNER_TEMP/source-out" --checkpoint "$RUNNER_TEMP/source-checkpoint.json")
+          first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
+          printf '%s\n' "$first"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["verified_sources"]) == (1,0,10), x' "$first"
+          retry="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
+          printf '%s\n' "$retry"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["verified_sources"]) == (0,1,10), x' "$retry"
+          second="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-02 "${common[@]}")"
+          printf '%s\n' "$second"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["package_count"],x["verified_sources"]) == (2,0,2,10), x' "$second"
+          coverage="$(python3 scripts/resume-apt-source-pipeline.py --batch coverage-all-apt-sources "${common[@]}")"
+          printf '%s\n' "$coverage"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert x["converted"] >= 7 and x["verified_sources"] == 10, x' "$coverage"
+          split=(--plan config/termux-source-split-canary.json --arch aarch64 --work "$RUNNER_TEMP/split-work" \
+            --out "$RUNNER_TEMP/split-out" --checkpoint "$RUNNER_TEMP/split-checkpoint.json")
+          dependency="$(python3 scripts/resume-apt-source-pipeline.py --batch multilib-dependency-first "${split[@]}")"
+          printf '%s\n' "$dependency"
+          root="$(python3 scripts/resume-apt-source-pipeline.py --batch multilib-root-after-dependency "${split[@]}")"
+          printf '%s\n' "$root"
+          python3 -c 'import json,sys; a=json.loads(sys.argv[1]); b=json.loads(sys.argv[2]); assert (a["converted"],b["converted"],b["prerequisites"]) == (1,1,1), (a,b)' "$dependency" "$root"
+          python3 - "$RUNNER_TEMP/aarch64-inventory-plan.json" "$RUNNER_TEMP/tiered-candidate.json" <<'PY'
+          import json, sys
+          plan = json.load(open(sys.argv[1]))
+          by_id = {batch["id"]: batch for batch in plan["batches"]}
+          candidates = []
+          for closure in plan["split_closures"]:
+              stages = [by_id[stage_id] for stage_id in closure["stage_ids"]]
+              if len(stages) != 2 or sum(bool(stage.get("large_singleton")) for stage in stages) != 1:
+                  continue
+              if stages[0]["deb_download_bytes"] > plan["limits"]["deb_bytes"]:
+                  continue
+              size = sum(stage["deb_download_bytes"] for stage in stages)
+              if size <= 16777216:
+                  candidates.append((size, closure["seed"]["source"], closure["seed"]["name"], closure, stages))
+          if not candidates:
+              raise SystemExit("no signed two-stage closure with a 1–8 MiB singleton and small prerequisites")
+          size, source, name, closure, stages = min(candidates, key=lambda row: row[:3])
+          selected = {"seed": closure["seed"], "stage_ids": closure["stage_ids"],
+                      "closure_count": closure["closure_count"], "deb_download_bytes": size}
+          json.dump(selected, open(sys.argv[2], "w"), sort_keys=True)
+          print(json.dumps(selected, sort_keys=True))
+          PY
+          tiered=(--plan "$RUNNER_TEMP/aarch64-inventory-plan.json" --arch aarch64 \
+            --work "$RUNNER_TEMP/tiered-work" --out "$RUNNER_TEMP/tiered-out" \
+            --checkpoint "$RUNNER_TEMP/tiered-checkpoint.json")
+          mapfile -t tiered_stages < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["stage_ids"]))' "$RUNNER_TEMP/tiered-candidate.json")
+          test "${#tiered_stages[@]}" -eq 2
+          for batch_id in "${tiered_stages[@]}"; do
+            result="$(python3 scripts/resume-apt-source-pipeline.py --batch "$batch_id" "${tiered[@]}")"
+            printf '%s\n' "$result"
+          done
+          mapfile -d '' rpms < <(find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0)
+          test "${#rpms[@]}" -ge 10
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+      - name: Sign staged RPMs and repository metadata with an ephemeral key
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/ephemeral-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF Termux pipeline fixture <fixture@invalid>' rsa2048 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/pipeline-public.gpg"
+          rpm --import "$RUNNER_TEMP/pipeline-public.gpg"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          find "$RUNNER_TEMP/split-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          find "$RUNNER_TEMP/tiered-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          find "$RUNNER_TEMP/global-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out" "$RUNNER_TEMP/global-out"; do
+            for rpm_file in "$out"/termux-*/*.rpm; do [ -f "$rpm_file" ] && rpm -K "$rpm_file"; done
+          done
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out" "$RUNNER_TEMP/global-out"; do
+            python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$out"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$out/source-manifest.json.asc" "$out/source-manifest.json"
+            gpg --batch --verify "$out/source-manifest.json.asc" "$out/source-manifest.json"
+            for source_dir in "$out"/termux-*; do
+              [ -d "$source_dir" ] || continue
+              bash scripts/mkrepo.sh "$source_dir"
+              gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+                --output "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+              gpg --batch --verify "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+            done
+            cp "$RUNNER_TEMP/pipeline-public.gpg" "$out/fixture-public.gpg"
+          done
+      - name: Enforce signed metadata and resolve the three package transaction in DNF
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/source-out"
+          mkdir -p "$RUNNER_TEMP/repos" "$RUNNER_TEMP/dnf-root" "$RUNNER_TEMP/dnf-cache" "$RUNNER_TEMP/downloads"
+          enabled_aarch=()
+          for source_dir in "$out"/termux-*; do
+            [ -d "$source_dir" ] || continue
+            source="$(basename "$source_dir")"
+            path="$(realpath "$source_dir")"
+            key="$(realpath "$out/fixture-public.gpg")"
+            printf '[%s]\nname=Signed %s pipeline canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n\n' \
+              "$source" "$source" "$path" "$key" >> "$RUNNER_TEMP/repos/pipeline.repo"
+            enabled_aarch+=("$source")
+          done
+          rpm --root "$RUNNER_TEMP/dnf-root" --initdb
+          rpm --root "$RUNNER_TEMP/dnf-root" --import "$out/fixture-public.gpg"
+          repo_path="$(realpath "$out/termux-main")"
+          repomd="$repo_path/repodata/repomd.xml"
+          cp "$repomd" "$RUNNER_TEMP/repomd.xml.valid"
+          printf '\n<!-- tampered for fail-closed check -->\n' >> "$repomd"
+          set +e
+          sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --disablerepo='*' --enablerepo=termux-main --refresh -y \
+            repoquery snowflake > "$RUNNER_TEMP/tampered-dnf.log" 2>&1
+          status=$?
+          set -e
+          mv "$RUNNER_TEMP/repomd.xml.valid" "$repomd"
+          if [ "$status" -eq 0 ]; then cat "$RUNNER_TEMP/tampered-dnf.log"; exit 1; fi
+          grep -E 'Bad GPG signature|GPG signature verification' "$RUNNER_TEMP/tampered-dnf.log"
+          enabled_csv="$(IFS=,; echo "${enabled_aarch[*]}")"
+          query="$(sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --disablerepo='*' --enablerepo="$enabled_csv" \
+            --refresh -y repoquery --qf '%{name}' snowflake xorg-fonts-alias authbind libltdl-glibc \
+            hello-tur hello-tur-continuous bin32-iconv hello-tur-on-device nbtscan hello-tur-nightly)"
+          printf '%s\n' "$query"
+          for name in snowflake xorg-fonts-alias authbind libltdl-glibc hello-tur \
+            hello-tur-continuous bin32-iconv hello-tur-on-device nbtscan hello-tur-nightly; do
+            grep -Fx "$name" <<< "$query"
+          done
+          sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' --enablerepo="$enabled_csv" install --downloadonly \
+            --downloaddir="$RUNNER_TEMP/downloads" -y snowflake xcape bfm
+          mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
+          test "${#downloads[@]}" -eq 3
+          for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
+          mkdir -p "$RUNNER_TEMP/split-repos" "$RUNNER_TEMP/split-root" "$RUNNER_TEMP/split-cache" "$RUNNER_TEMP/split-downloads"
+          splitpath="$(realpath "$RUNNER_TEMP/split-out/termux-tur-multilib")"
+          splitkey="$(realpath "$RUNNER_TEMP/split-out/fixture-public.gpg")"
+          printf '[split-multilib]\nname=Split dependency-first multilib canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$splitpath" "$splitkey" > "$RUNNER_TEMP/split-repos/pipeline.repo"
+          rpm --root "$RUNNER_TEMP/split-root" --initdb
+          rpm --root "$RUNNER_TEMP/split-root" --import "$splitkey"
+          sudo dnf --installroot="$RUNNER_TEMP/split-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/split-repos" --setopt="cachedir=$RUNNER_TEMP/split-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' --enablerepo=split-multilib \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/split-downloads" -y bin32-iconv
+          mapfile -t split_downloads < <(find "$RUNNER_TEMP/split-downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
+          test "${#split_downloads[@]}" -eq 2
+          for rpm_file in "${split_downloads[@]}"; do rpm -K "$rpm_file"; done
+          mkdir -p "$RUNNER_TEMP/tiered-repos" "$RUNNER_TEMP/tiered-root" "$RUNNER_TEMP/tiered-cache" "$RUNNER_TEMP/tiered-downloads"
+          tiered_enabled=()
+          for source_dir in "$RUNNER_TEMP/tiered-out"/termux-*; do
+            [ -d "$source_dir" ] || continue
+            source="$(basename "$source_dir")"
+            path="$(realpath "$source_dir")"
+            key="$(realpath "$RUNNER_TEMP/tiered-out/fixture-public.gpg")"
+            printf '[%s]\nname=Tiered signed %s canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n\n' \
+              "$source" "$source" "$path" "$key" >> "$RUNNER_TEMP/tiered-repos/pipeline.repo"
+            tiered_enabled+=("$source")
+          done
+          rpm --root "$RUNNER_TEMP/tiered-root" --initdb
+          rpm --root "$RUNNER_TEMP/tiered-root" --import "$RUNNER_TEMP/tiered-out/fixture-public.gpg"
+          tiered_seed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["seed"]["name"])' "$RUNNER_TEMP/tiered-candidate.json")"
+          tiered_csv="$(IFS=,; echo "${tiered_enabled[*]}")"
+          sudo dnf --installroot="$RUNNER_TEMP/tiered-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/tiered-repos" --setopt="cachedir=$RUNNER_TEMP/tiered-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' --enablerepo="$tiered_csv" \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/tiered-downloads" -y "$tiered_seed"
+          mapfile -t tiered_downloads < <(find "$RUNNER_TEMP/tiered-downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
+          expected_tiered="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["closure_count"])' "$RUNNER_TEMP/tiered-candidate.json")"
+          test "${#tiered_downloads[@]}" -eq "$expected_tiered"
+          for rpm_file in "${tiered_downloads[@]}"; do rpm -K "$rpm_file"; done
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json global-work/global-schedule-aarch64.json global-out global-checkpoint.json global-work/rpm-cache split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
+          sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-apt-source-pipeline-aarch64
+          path: ${{ runner.temp }}/termux-apt-source-pipeline.zip
+          if-no-files-found: error
+          retention-days: 7
+  x86_64-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install x86_64 conversion and DNF tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core
+      - name: Convert a signed x86_64 main package
+        run: |
+          set -euo pipefail
+          python3 scripts/plan-apt-source-inventory.py --arch x86_64 \
+            --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
+            --max-job-deb-bytes 67108864 \
+            --out "$RUNNER_TEMP/x86-inventory-plan.json"
+          python3 scripts/build-apt-source-global-schedule.py \
+            --inventory-plan "$RUNNER_TEMP/x86-inventory-plan.json" \
+            --out "$RUNNER_TEMP/x86-global-schedule.json"
+          result="$(python3 scripts/resume-apt-source-pipeline.py \
+            --plan config/termux-source-pipeline-x86_64.json --arch x86_64 \
+            --batch x86-optional-smoke --work "$RUNNER_TEMP/x86-work" \
+            --out "$RUNNER_TEMP/x86-out" --checkpoint "$RUNNER_TEMP/x86-checkpoint.json")"
+          printf '%s\n' "$result"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["package_count"],x["verified_sources"]) == (1,1,10), x' "$result"
+      - name: Sign x86_64 canary and perform DNF download-only transaction
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/x86-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF Termux x86 fixture <fixture@invalid>' rsa2048 sign 1d
+          fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          gpg --batch --armor --export "$fpr" > "$RUNNER_TEMP/x86-public.gpg"
+          rpm --import "$RUNNER_TEMP/x86-public.gpg"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          find "$RUNNER_TEMP/x86-out" -type f -name '*.rpm' -print0 | xargs -0 rpm --addsign
+          python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$RUNNER_TEMP/x86-out"
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/source-manifest.json.asc" "$RUNNER_TEMP/x86-out/source-manifest.json"
+          cp "$RUNNER_TEMP/x86-public.gpg" "$RUNNER_TEMP/x86-out/fixture-public.gpg"
+          bash scripts/mkrepo.sh "$RUNNER_TEMP/x86-out/termux-x11"
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/termux-x11/repodata/repomd.xml.asc" "$RUNNER_TEMP/x86-out/termux-x11/repodata/repomd.xml"
+          mkdir -p "$RUNNER_TEMP/x86-repos" "$RUNNER_TEMP/x86-root" "$RUNNER_TEMP/x86-cache" "$RUNNER_TEMP/x86-downloads"
+          path="$(realpath "$RUNNER_TEMP/x86-out/termux-x11")"
+          key="$(realpath "$RUNNER_TEMP/x86-out/fixture-public.gpg")"
+          printf '[termux-x11]\nname=Signed x86_64 X11 canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$path" "$key" > "$RUNNER_TEMP/x86-repos/pipeline.repo"
+          rpm --root "$RUNNER_TEMP/x86-root" --initdb
+          rpm --root "$RUNNER_TEMP/x86-root" --import "$key"
+          sudo dnf --installroot="$RUNNER_TEMP/x86-root" --releasever=1 --setopt="reposdir=$RUNNER_TEMP/x86-repos" \
+            --setopt="cachedir=$RUNNER_TEMP/x86-cache" --disablerepo='*' --enablerepo=termux-x11 \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/x86-downloads" -y xcape
+          find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache x86-inventory-plan.json x86-global-schedule.json)
+          sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline-x86_64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-apt-source-pipeline-x86_64
+          path: ${{ runner.temp }}/termux-apt-source-pipeline-x86_64.zip
+          if-no-files-found: error
+          retention-days: 7

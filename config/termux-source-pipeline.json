@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "source_registry": "Leonisaurov/termux-nix@0e6b689d757985cc84cf03f33d6fa2ef6a730006",
+  "arch": "aarch64",
+  "source_ids": [
+    "termux-main",
+    "termux-x11",
+    "termux-root",
+    "termux-glibc",
+    "termux-tur",
+    "termux-tur-continuous",
+    "termux-tur-multilib",
+    "termux-tur-on-device",
+    "termux-tur-hacking",
+    "termux-tur-nightly"
+  ],
+  "limits": {"packages": 16, "deb_bytes": 1048576},
+  "batches": [
+    {"id": "incremental-01", "packages": [{"source": "termux-main", "name": "snowflake"}]},
+    {"id": "incremental-02", "packages": [
+      {"source": "termux-x11", "name": "xcape"},
+      {"source": "termux-tur", "name": "bfm"}
+    ]},
+    {"id": "coverage-all-apt-sources", "packages": [
+      {"source": "termux-main", "name": "snowflake"},
+      {"source": "termux-x11", "name": "xorg-fonts-alias"},
+      {"source": "termux-root", "name": "authbind"},
+      {"source": "termux-glibc", "name": "libltdl-glibc"},
+      {"source": "termux-tur", "name": "hello-tur"},
+      {"source": "termux-tur-continuous", "name": "hello-tur-continuous"},
+      {"source": "termux-tur-multilib", "name": "bin32-iconv"},
+      {"source": "termux-tur-on-device", "name": "hello-tur-on-device"},
+      {"source": "termux-tur-hacking", "name": "nbtscan"},
+      {"source": "termux-tur-nightly", "name": "hello-tur-nightly"}
+    ]}
+  ]
+}

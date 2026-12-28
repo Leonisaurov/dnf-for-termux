@@ -1,0 +1,1288 @@
+{
+  "apt_name_conflicts": {
+    "aarch64": {
+      "cross_abi_duplicate_names": 0,
+      "cross_abi_examples": {},
+      "different_version_or_abi_candidates": 158,
+      "duplicate_names_across_sources": 162,
+      "examples": {
+        "adwaita-icon-theme": [
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "51.0"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "44.0"
+          }
+        ],
+        "afrog": [
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1.3.8"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur-hacking",
+            "version": "3.5.12"
+          }
+        ],
+        "agg": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "1.9.0"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1.3.0"
+          }
+        ],
+        "arpack-ng": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "2:3.9.1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1:3.9.0-1"
+          }
+        ],
+        "blueprint-compiler": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "0.22.2-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "0.18.0"
+          }
+        ],
+        "box2d": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "3.2.0-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "3.2.0"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "3.1.1"
+          }
+        ],
+        "browsh": [
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "1.8.3-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1.8.3"
+          }
+        ],
+        "ca-certificates": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "1:2026.12.03"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1:2025.09.09"
+          }
+        ],
+        "ca-certificates-java": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "1:2026.12.03"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1:2025.09.09"
+          }
+        ],
+        "cf": [
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "0.4.2"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur-hacking",
+            "version": "0.4.2-1"
+          }
+        ],
+        "chromium": [
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "159.0.8154.112-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "133.0.6943.141"
+          }
+        ],
+        "clucene": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "2.3.3.4-8"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "2.3.3.4-7"
+          }
+        ]
+      },
+      "package_names_across_signed_debian_indexes": 5424
+    },
+    "x86_64": {
+      "cross_abi_duplicate_names": 0,
+      "cross_abi_examples": {},
+      "different_version_or_abi_candidates": 150,
+      "duplicate_names_across_sources": 154,
+      "examples": {
+        "adwaita-icon-theme": [
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "51.0"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "44.0"
+          }
+        ],
+        "afrog": [
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1.3.8"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur-hacking",
+            "version": "3.5.12"
+          }
+        ],
+        "agg": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "1.9.0"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1.3.0"
+          }
+        ],
+        "arpack-ng": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "2:3.9.1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1:3.9.0-1"
+          }
+        ],
+        "blueprint-compiler": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "0.22.2-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "0.18.0"
+          }
+        ],
+        "box2d": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "3.2.0-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "3.2.0"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "3.1.1"
+          }
+        ],
+        "browsh": [
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "1.8.3-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1.8.3"
+          }
+        ],
+        "ca-certificates": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "1:2026.12.03"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1:2025.09.09"
+          }
+        ],
+        "ca-certificates-java": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "1:2026.12.03"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "1:2025.09.09"
+          }
+        ],
+        "cf": [
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "0.4.2"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur-hacking",
+            "version": "0.4.2-1"
+          }
+        ],
+        "chromium": [
+          {
+            "abi": "bionic",
+            "source": "termux-x11",
+            "version": "159.0.8154.112-1"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "133.0.6943.141"
+          }
+        ],
+        "clucene": [
+          {
+            "abi": "bionic",
+            "source": "termux-main",
+            "version": "2.3.3.4-8"
+          },
+          {
+            "abi": "bionic",
+            "source": "termux-tur",
+            "version": "2.3.3.4-7"
+          }
+        ]
+      },
+      "package_names_across_signed_debian_indexes": 5413
+    }
+  },
+  "schema": 1,
+  "source_registry": "https://github.com/Leonisaurov/termux-nix/blob/0e6b689d757985cc84cf03f33d6fa2ef6a730006/sources/repos.json",
+  "sources": [
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-main",
+      "component": "main",
+      "default_enabled": true,
+      "distribution": "stable",
+      "format": "debian",
+      "id": "termux-main",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 100,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "a0ca32469f05751bd9606ca0d78c4e70b8990be952850a272227ae198cba96d4",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "stable",
+            "Components": "main",
+            "Date": "Mon, 28 Dec 2026 03:40:02 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-main stable",
+            "Origin": "termux-main stable",
+            "Suite": "stable"
+          },
+          "inrelease_sha256": "8ec2176fc200e16c1069dc416a7be39cd5d6022f1496f788ffb0a61d27c4e806",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 3082,
+          "size": 1915035,
+          "snapshot": "ff5fc164ad35e880183e1eff4881369058fda18e6c6a2630847fee65d2c8bb87",
+          "url": "https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "c22cabb9392b37834c81b0e44d146c7194811137d528d9b68e7e246586641642",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "stable",
+            "Components": "main",
+            "Date": "Mon, 28 Dec 2026 03:40:02 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-main stable",
+            "Origin": "termux-main stable",
+            "Suite": "stable"
+          },
+          "inrelease_sha256": "8ec2176fc200e16c1069dc416a7be39cd5d6022f1496f788ffb0a61d27c4e806",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 3077,
+          "size": 1906080,
+          "snapshot": "ae75107620ab73bdabeb693d55b3a4ef5d298c4c7050b6f0027dc1b73f6c413c",
+          "url": "https://packages-cf.termux.dev/apt/termux-main/dists/stable/main/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-x11",
+      "component": "main",
+      "default_enabled": false,
+      "distribution": "x11",
+      "format": "debian",
+      "id": "termux-x11",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 90,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "4fa635bee7d04750f6f3daa8e0243bda393cf5347b1526621490344ed56089d2",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "x11",
+            "Components": "main",
+            "Date": "Mon, 28 Dec 2026 00:52:11 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-x11 x11",
+            "Origin": "termux-x11 x11",
+            "Suite": "x11"
+          },
+          "inrelease_sha256": "1eac847203d6738be16cfacf8e34cc19e856cc09c875a452273bb9132f550eca",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 1216,
+          "size": 861555,
+          "snapshot": "8beef4ca9c6957ba58815282d5cdce41ccc903d1bdd44fbc8c1f2d755c4c77d7",
+          "url": "https://packages-cf.termux.dev/apt/termux-x11/dists/x11/main/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "1c3d36a8a11b186bdfd9b7cd2e328e14a6e4476122a6ac413f3db1d8c02d426d",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "x11",
+            "Components": "main",
+            "Date": "Mon, 28 Dec 2026 00:52:11 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-x11 x11",
+            "Origin": "termux-x11 x11",
+            "Suite": "x11"
+          },
+          "inrelease_sha256": "1eac847203d6738be16cfacf8e34cc19e856cc09c875a452273bb9132f550eca",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 1210,
+          "size": 855437,
+          "snapshot": "b00e7f563bbb4aa659d8874bfe443d023eb18b2334fc4b3b256c56a050c44b20",
+          "url": "https://packages-cf.termux.dev/apt/termux-x11/dists/x11/main/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-root",
+      "component": "stable",
+      "default_enabled": false,
+      "distribution": "root",
+      "format": "debian",
+      "id": "termux-root",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 80,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "ce43e8358e8abee52f644290276c17e452553b9506790c961f34328e7bc94316",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "root",
+            "Components": "stable",
+            "Date": "Sun, 27 Dec 2026 06:45:48 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-root root",
+            "Origin": "termux-root root",
+            "Suite": "root"
+          },
+          "inrelease_sha256": "49cc8c53102de17c0aff9f982cf8b2fbfaf1985b222742c6b1d04fb8d1669638",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 101,
+          "size": 63998,
+          "snapshot": "883ce9674dd56ef3e25d99d418669232825131f3c9fdf527a0cf8f8358d042f6",
+          "url": "https://packages-cf.termux.dev/apt/termux-root/dists/root/stable/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "b099fabc139242139698e73e096ddc02b8aa690c6c24db1732c2aa8765fc2911",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "root",
+            "Components": "stable",
+            "Date": "Sun, 27 Dec 2026 06:45:48 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-root root",
+            "Origin": "termux-root root",
+            "Suite": "root"
+          },
+          "inrelease_sha256": "49cc8c53102de17c0aff9f982cf8b2fbfaf1985b222742c6b1d04fb8d1669638",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 101,
+          "size": 63804,
+          "snapshot": "5a3ba7d2e3d59f841ec765db233cff343c124655a030a2f04422eb7a52a45e7a",
+          "url": "https://packages-cf.termux.dev/apt/termux-root/dists/root/stable/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "glibc",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://packages-cf.termux.dev/apt/termux-glibc",
+      "component": "stable",
+      "default_enabled": false,
+      "distribution": "glibc",
+      "format": "debian",
+      "id": "termux-glibc",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+      "priority": 85,
+      "stability": "stable",
+      "sync": true,
+      "trust": "official",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "47be87759051ea16fc3102246862f759ac1b69270b1e89bdd00a1862abec1bab",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "glibc",
+            "Components": "stable",
+            "Date": "Tue, 20 Oct 2026 19:54:04 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-glibc glibc",
+            "Origin": "termux-glibc glibc",
+            "Suite": "glibc"
+          },
+          "inrelease_sha256": "807c4079ec83753b5db305e241cc1678823d70b36ac7660a2559a5f2fe8a1d16",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 416,
+          "size": 267040,
+          "snapshot": "d609fa29aff5f1ca9b7af16f973b76542b8dc204d16d3848345e62b61ba355e7",
+          "url": "https://packages-cf.termux.dev/apt/termux-glibc/dists/glibc/stable/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "08491ab3e124ea6308ab019c7f834da10b74b29784ab0f361d55875f5a7cdf94",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "glibc",
+            "Components": "stable",
+            "Date": "Tue, 20 Oct 2026 19:54:04 UTC",
+            "Description": "Generated by aptly",
+            "Label": "termux-glibc glibc",
+            "Origin": "termux-glibc glibc",
+            "Suite": "glibc"
+          },
+          "inrelease_sha256": "807c4079ec83753b5db305e241cc1678823d70b36ac7660a2559a5f2fe8a1d16",
+          "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C",
+          "packages": 415,
+          "size": 265458,
+          "snapshot": "9beaebc738b3d54edb62c5ea096c3794f56d48487b88ef014198fba6ca89a7f1",
+          "url": "https://packages-cf.termux.dev/apt/termux-glibc/dists/glibc/stable/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "id": "termux-tur",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 70,
+      "stability": "community",
+      "sync": true,
+      "trust": "community",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "d813ec752246cbb0e756e837e0bf74e773c001763682f62de9e6added7055712",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 691,
+          "size": 350242,
+          "snapshot": "2b04ccc374877be336ec295d0df458065f2ba17c17bd309955aedadda27483b7",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "a8cf692f17701352a626bac6dd6a5585886918063b5c77c8f83bba5365e92201",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 684,
+          "size": 345798,
+          "snapshot": "7745d8ee1ba752f757d752a089a79fd814dd6dfa78383751ac7d6347e4d50675",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-continuous",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "id": "termux-tur-continuous",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 66,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "bbac736b5f8ab8ce69477e8d2e2ca48d9164ee324a629dd738be2723bc4833ad",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 1,
+          "size": 459,
+          "snapshot": "606a2a512247e492aa2ead4fba621d420895d910d02cb7dcf47918292943d6cd",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-continuous/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "b39d63e77b0ef92f367fbc06fcb2c57b79eba386dee66e62556b6289ad0ec586",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 1,
+          "size": 457,
+          "snapshot": "8c139d2c4dd5423456f2336728ef294786a718f3accc33010aba53ec021f5e43",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-continuous/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-multilib",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "id": "termux-tur-multilib",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 65,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "ef42837649d0fd7c32873ddccb045a05c6cf2b6dccd95faad9e3ad0374acf5d3",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 11,
+          "size": 5645,
+          "snapshot": "d6cf03ebb461cf8785c4415b9feaaa7920d1731e85e4c253b7b991a776a0c380",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-multilib/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "fbd6ab0ede515906603a37fecd4af3643177b5050a0564305474759afb81d729",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 11,
+          "size": 5626,
+          "snapshot": "03a52cbc80bf9762fa726d752ce71d3e26734804e4771d2ea00788c3709c3c53",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-multilib/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-on-device",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "id": "termux-tur-on-device",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 68,
+      "stability": "community",
+      "sync": true,
+      "trust": "community",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "2eac47f85ba2cfbc3430377e790624c0fb3accd275db4954666d70ddda2d1d55",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 54,
+          "size": 29013,
+          "snapshot": "0f107b52a22f66a9b0486ef3b167100ea1d056c298e1dc042e0a79b023a5ef40",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-on-device/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "72ea1c66dfccae271299fb3fdb5f79bac3e4360b5241d34e70982ce870cab02d",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 54,
+          "size": 28906,
+          "snapshot": "d76b9438888480344c583e614da0c0178a66ee54d67486db74f8cd54fbcbe895",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-on-device/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-hacking",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "id": "termux-tur-hacking",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 64,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "df6adb5097abb3ee9e497123acf953754839af2d407927f0b823b0aaffad3bd5",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 18,
+          "size": 9155,
+          "snapshot": "7feb0625768738e41ec987b6f50460551c12f633f600c2059473d85c31b9a1bc",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-hacking/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "b816bdcfc8437fe004617b8aa76b36094b8717ac9391c46e70463259cb958a1a",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 18,
+          "size": 9130,
+          "snapshot": "e6372e7cf834150ef7c93d4bf12e769e01ce7ae3158b51adad2dd125fd4d0b8b",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-hacking/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://tur.kcubeterm.com",
+      "component": "tur-nightly",
+      "default_enabled": false,
+      "distribution": "tur-packages",
+      "format": "debian",
+      "id": "termux-tur-nightly",
+      "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+      "priority": 63,
+      "stability": "experimental",
+      "sync": true,
+      "trust": "community",
+      "verification": "inrelease",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "debian",
+          "index_sha256": "3ed21e92e42ab83f9a77d6cdb9b72fdc0b74cb5ca4f77794d6ea9d6775383e4d",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 16,
+          "size": 8589,
+          "snapshot": "8afb83814623f0fae6b47965338ea8725258e908b6cc239cf9324966171477fa",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-nightly/binary-aarch64/Packages",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "debian",
+          "index_sha256": "3b1dd724af9cc72217b1d5dc41a8bd53a21beaa1e86e77877c067b3a9bd69546",
+          "inrelease_fields": {
+            "Architectures": "aarch64 arm i686 x86_64",
+            "Codename": "tur-packages",
+            "Components": "tur tur-on-device tur-hacking tur-continuous tur-multilib tur-nightly tur-redroid",
+            "Date": "Mon, 28 Dec 2026 00:19:50 +0000",
+            "Description": "Created with love for Termux community",
+            "Label": "Termux-user-repository tur-packages",
+            "Origin": "Termux-user-repository tur-packages",
+            "Suite": "tur-packages"
+          },
+          "inrelease_sha256": "06da0712df383526f1c1f4515f4b163c5bb8ec469b63241c52fef9a2a3016151",
+          "key_fingerprint": "43EEC3A2934343315717FF6F6A5C550C260667D1",
+          "packages": 16,
+          "size": 8569,
+          "snapshot": "c9dbacb0f9fe40b0f16a6fb3b1f6b36c4cdb509d9a8c86086b631ff5db8fc03b",
+          "url": "https://tur.kcubeterm.com/dists/tur-packages/tur-nightly/binary-x86_64/Packages",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/main",
+      "db_name": "main",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-main",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 55,
+      "stability": "mirror",
+      "sync": false,
+      "trust": "third_party",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "pacman",
+          "index_sha256": "a39152bb9cc8260fe7bedfea58e951276aa95027a5b4ccc09b5c0696cfed6e3a",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 3068,
+          "sig_sha256": "d4b92f54379592bc2af3b335796c1ef9fc545e3abbc83629c319783d83fb2659",
+          "size": 1970630,
+          "snapshot": "1c5edfa37a082ecb20ee910c909cfc3f0048dd9a790302ed8291924dadd9d5bb",
+          "url": "https://service.termux-pacman.dev/main/aarch64/main.db",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "067c394cd2a022873e21a6cd74c07287b20792ec0cef7e118097cb44c149538f",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 3063,
+          "sig_sha256": "95dae4a9287e473e136b5e92a7eb7dffbb03aa3b754ad4555ec845e79fbfb17b",
+          "size": 1967763,
+          "snapshot": "119578111697d1580309d266023f5cb126109a3c5b50e6c13a7752ed3059d3ab",
+          "url": "https://service.termux-pacman.dev/main/x86_64/main.db",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/x11",
+      "db_name": "x11",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-x11",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 54,
+      "stability": "mirror",
+      "sync": false,
+      "trust": "third_party",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "pacman",
+          "index_sha256": "31415664592d9879cbdcc4cd30939ca974e7048e91de19c27106d9eccf987ff5",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 1206,
+          "sig_sha256": "76316b229c5ff46f320992c772450f5e3061331f3bd08e5f69d7758c8844d55b",
+          "size": 801130,
+          "snapshot": "43328c3e744a58a3368678ffeedc1d96822cad51d9df6505e04c74359d128951",
+          "url": "https://service.termux-pacman.dev/x11/aarch64/x11.db",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "879b68fea2d7e0f4fd41bff40371b9da8dc413b49526b23a85d7134e4fc7d35a",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 1200,
+          "sig_sha256": "5aa38e33e7d5f9c514c07f163a5344018059f6c23d008faa697ce11cadcbe267",
+          "size": 797322,
+          "snapshot": "55279b47f33f616fcea8a6573503aff3b30f5f278a1c05d0b7ccbf6456dc99fd",
+          "url": "https://service.termux-pacman.dev/x11/x86_64/x11.db",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/root",
+      "db_name": "root",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-root",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 53,
+      "stability": "mirror",
+      "sync": false,
+      "trust": "third_party",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "pacman",
+          "index_sha256": "a2bf8e6c0208305e73c9f41e6abd78db9165aeb5e47ad05061b64e97e785501f",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 98,
+          "sig_sha256": "2b479fb52db288539a0d5340e314ca652bc69a445319338359dc1b28defe635b",
+          "size": 64062,
+          "snapshot": "c94885ab7b52da73ffe42da23827cbce1fa3c2a50dbca9a9b9bfd24541ce6837",
+          "url": "https://service.termux-pacman.dev/root/aarch64/root.db",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "87be5031d506605edd558400831acc3bf5a1dcb82be3596d5a016a3cfac3a228",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 98,
+          "sig_sha256": "9c47679217e06e7200ff3ee4205bc985d9a97b960d6ee214d4e582797874e04f",
+          "size": 64054,
+          "snapshot": "da98fe2b7d97b31416cdb49f4d3ca723c43c74271af8d5a329d469a34babe7c2",
+          "url": "https://service.termux-pacman.dev/root/x86_64/root.db",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "glibc",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/gpkg",
+      "db_name": "gpkg",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-glibc",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 52,
+      "stability": "mirror",
+      "sync": false,
+      "trust": "third_party",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "pacman",
+          "index_sha256": "b316b3e0ce15746a9522b3f12769fb431e47f3f9f67dc3a78e161295fb1fbc41",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 410,
+          "sig_sha256": "23c9f0785e13a3f0a759e9c85fbe7f9cd29e28a066d1fe4a3cd1623e23bbff0e",
+          "size": 257018,
+          "snapshot": "d319d45c445c18e60a283c2a8c23f90854b14343b6477f3dbca9ca6a86c51363",
+          "url": "https://service.termux-pacman.dev/gpkg/aarch64/gpkg.db",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "4d02abf272643e24bd9bd6ff35740c70225382578f9b1ead286b4c6bf058c8f7",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 409,
+          "sig_sha256": "bd42323f3447520a92d243ed120156cf31f9ed792624d3cd14ae6587502907ef",
+          "size": 256273,
+          "snapshot": "dfb33af8120e495c612516b4e85b9fa00e7f2b22c5196f211a394a83144c5923",
+          "url": "https://service.termux-pacman.dev/gpkg/x86_64/gpkg.db",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/tur",
+      "db_name": "tur",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-tur",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 51,
+      "stability": "mirror",
+      "sync": false,
+      "trust": "community",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "pacman",
+          "index_sha256": "b2a29311e9f1017e908a9c8a87feb19f330840097ceee008bc96b52412d3032c",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 436,
+          "sig_sha256": "be6eb69fb1eca09036c8ad326716820d70bd8613b3a951779983aabd11a69c54",
+          "size": 284726,
+          "snapshot": "8d4dcc33e88de03c522194059ca331be36c95282a8d0d88d8ca6f5d37236b735",
+          "url": "https://service.termux-pacman.dev/tur/aarch64/tur.db",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "ad77ef3d11cd493f62ae63e29e2d932f66a6554546bbeedaf282b33f36be53d1",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 436,
+          "sig_sha256": "2252c8ace9d688feb21bd98ef860741e427c60fa93de3f8154f232a3396bcfdb",
+          "size": 284759,
+          "snapshot": "f551fefdb0c0e379aac612dc89faf29bb6fff1ce4439c7a7737767c9f5fb2a36",
+          "url": "https://service.termux-pacman.dev/tur/x86_64/tur.db",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/tur-continuous",
+      "db_name": "tur-continuous",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-tur-continuous",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 50,
+      "stability": "experimental",
+      "sync": false,
+      "trust": "community",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "pacman",
+          "index_sha256": "85cea451eec057fa7e734548ca3ba6d779ed5836a3f9de14b8394575ef0d7d8e",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 0,
+          "sig_sha256": "930690e0dbd22d54e876576b818ebeb8bcb81188c6fea34f68432d4995a606d5",
+          "size": 45,
+          "snapshot": "3fc61bda9fde4168d0c99773da871811a9de1d2b07e74b284f52163ce9650a8d",
+          "url": "https://service.termux-pacman.dev/tur-continuous/aarch64/tur-continuous.db",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "85cea451eec057fa7e734548ca3ba6d779ed5836a3f9de14b8394575ef0d7d8e",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 0,
+          "sig_sha256": "aeb985060b04af2868133d5b48ac8538cf88d4912c8b3889ca7ad3310b3d0096",
+          "size": 45,
+          "snapshot": "7f34a274cb29b0a059afc0a16d7a57089c2732ba3dfd6b848fc827ba8c87f01f",
+          "url": "https://service.termux-pacman.dev/tur-continuous/x86_64/tur-continuous.db",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "bionic",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/tur-multilib",
+      "db_name": "tur-multilib",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-tur-multilib",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 49,
+      "stability": "experimental",
+      "sync": false,
+      "trust": "community",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "aarch64": {
+          "format": "pacman",
+          "index_sha256": "857e9f6606870af25629fe2a10b40e7c5f13925693c38955c280545fee2cbba1",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 11,
+          "sig_sha256": "c498e9daf894796dbef88640495997e1ce97599d2aa0d4cb7f6bde2f25729811",
+          "size": 7404,
+          "snapshot": "8f4b0a116b48ce1ee7de863f431444229ca05b8760154203da2c63376a80f2a1",
+          "url": "https://service.termux-pacman.dev/tur-multilib/aarch64/tur-multilib.db",
+          "verified": true
+        },
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "47ac87d5434b6020306b0ab4918a2bc1a576987823e3cf99e7ef285d74b04f75",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 11,
+          "sig_sha256": "4b10a08161260e6c95c237e2ecf37427a3d97c526ff3111b33e18cf3cc0b5443",
+          "size": 7395,
+          "snapshot": "b903a50a43af2cc7da324b60818720f733204aab486dc6e50a03e456c1d0b486",
+          "url": "https://service.termux-pacman.dev/tur-multilib/x86_64/tur-multilib.db",
+          "verified": true
+        }
+      }
+    },
+    {
+      "abi": "linux-host",
+      "architectures": [
+        "x86_64"
+      ],
+      "base_url": "https://service.termux-pacman.dev/cgct",
+      "db_name": "cgct",
+      "default_enabled": false,
+      "format": "pacman",
+      "id": "termux-pacman-cgct",
+      "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+      "priority": 40,
+      "stability": "experimental",
+      "sync": false,
+      "trust": "third_party",
+      "verification": "db-sig",
+      "verified_architectures": {
+        "x86_64": {
+          "format": "pacman",
+          "index_sha256": "25b27735a252f1a7acea25be4745a20dbd9cd6815ee699fc13a9100e81203024",
+          "key_fingerprint": "998DE27318E867EA976BA877389CEED64573DFCA",
+          "packages": 4,
+          "sig_sha256": "beefe68f3f3a40e2ca05ac06aa88f371a4b7ba5c0826754e1259d6ed0f9be0c0",
+          "size": 2873,
+          "snapshot": "dfcbd07bbcc7bfbb2f2743b5cca382f2c30fb08159ece59a1769204e11605e3c",
+          "url": "https://service.termux-pacman.dev/cgct/x86_64/cgct.db",
+          "verified": true
+        }
+      }
+    }
+  ],
+  "summary": {
+    "aarch64_verified": 17,
+    "configured_sources": 18,
+    "debian_apt_sources": 10,
+    "pacman_sources_sync_false": 8,
+    "x86_64_verified": 18
+  },
+  "termux_nix_source_commit": "0e6b689d757985cc84cf03f33d6fa2ef6a730006",
+  "verification": "repo-sources.py fetch-all --arch ARCH --all, using gpg VALIDSIG pinned to each registry fingerprint and signed InRelease SHA256 / Pacman detached db signatures",
+  "verified_at": "2026-12-28T04:24:39Z"
+}
