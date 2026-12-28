@@ -28,6 +28,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install and verify pinned runtime build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes binutils build-essential bc bison cpio dpkg-dev \
+            dnf dnf-plugins-core file flex gpg libarchive-tools libelf-dev libssl-dev \
+            libtalloc-dev m4 pkg-config python3-rpm qemu-system-arm qemu-utils rpm sqlite3 xz-utils \
+            zstd zip unzip e2fsprogs fakeroot clang lld jq curl ca-certificates openssl
+          pkg-config --modversion talloc
+          test -s /usr/include/talloc.h
+          for tool in gcc make pkg-config rpm2cpio cpio; do command -v "$tool"; done
+
       - name: Download exact immutable runtime and source pipeline artifacts
         uses: actions/download-artifact@v4
         with:
@@ -71,7 +83,7 @@ jobs:
           printf '%s  %s\n' "$BOOTSTRAP_SHA256" "$bootstrap" | sha256sum --check
           printf '%s  %s\n' "$SOURCE_INNER_SHA256" "$source_zip" | sha256sum --check
           unzip -q "$source_zip" -d "$RUNNER_TEMP/source-content"
-          source_out="$RUNNER_TEMP/source-content/global-out"
+          source_out="$RUNNER_TEMP/source-content/source-out"
           key="$source_out/fixture-public.gpg"
           manifest="$source_out/source-manifest.json"
           test -s "$key" && test -s "$manifest" && test -s "$source_out/source-manifest.json.asc"
@@ -79,20 +91,60 @@ jobs:
           install -d -m 700 "$GNUPGHOME"
           gpg --batch --import "$key"
           gpg --batch --verify "$source_out/source-manifest.json.asc" "$manifest"
-          repo="$source_out/termux-main"
+          repo="$source_out/termux-tur"
           test -s "$repo/repodata/repomd.xml"
           test -s "$repo/repodata/repomd.xml.asc"
           gpg --batch --verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
-          mapfile -t canaries < <(find "$repo" -maxdepth 1 -type f -name 'figlet-2.2.5-3.aarch64.rpm' -print)
+          mapfile -t canaries < <(find "$repo" -maxdepth 1 -type f -name 'hello-tur-0.3-0.aarch64.rpm' -print)
           test "${#canaries[@]}" -eq 1
           canary="${canaries[0]}"
-          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$canary")" = figlet-2.2.5-3.aarch64
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$canary")" = hello-tur-0.3-0.aarch64
+          rpm -qp --requires "$canary" | tee "$RUNNER_TEMP/hello-tur-requires.txt"
+          rpm -qpl "$canary" | tee "$RUNNER_TEMP/hello-tur-files.txt"
+          grep -Fx '/data/data/com.termux/files/usr/bin/hello-tur' "$RUNNER_TEMP/hello-tur-files.txt"
+          mkdir -p "$RUNNER_TEMP/hello-tur-payload"
+          rpm2cpio "$canary" | (cd "$RUNNER_TEMP/hello-tur-payload" && cpio -idm --quiet)
+          test -x "$RUNNER_TEMP/hello-tur-payload/data/data/com.termux/files/usr/bin/hello-tur"
+          strings "$RUNNER_TEMP/hello-tur-payload/data/data/com.termux/files/usr/bin/hello-tur" \
+            | tee "$RUNNER_TEMP/hello-tur-strings.txt"
+          grep -qi 'hello' "$RUNNER_TEMP/hello-tur-strings.txt"
+          python3 - "$manifest" "$canary" <<'PY'
+          import hashlib, json, pathlib, sys
+          manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          rows = [r for r in manifest["packages"]
+                  if r.get("source") == "termux-tur" and r.get("name") == "hello-tur"
+                  and r.get("version") == "0.3-0" and r.get("architecture") == "aarch64"]
+          if len(rows) != 1:
+              raise SystemExit(f"expected one signed manifest row, got {len(rows)}")
+          actual = hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()
+          expected = rows[0].get("rpm_sha256_signed")
+          if actual != expected:
+              raise SystemExit(f"signed RPM bytes differ from source manifest: {actual} != {expected}")
+          print(f"manifest binds termux-tur/hello-tur-0.3-0.aarch64.rpm sha256={actual}")
+          PY
           mkdir -p "$RUNNER_TEMP/host-rpmdb"
           rpm --dbpath "$RUNNER_TEMP/host-rpmdb" --initdb
           rpm --dbpath "$RUNNER_TEMP/host-rpmdb" --import "$key"
           rpm --dbpath "$RUNNER_TEMP/host-rpmdb" -K "$canary" | tee "$RUNNER_TEMP/source-rpm-signature.txt"
           grep -F 'signatures OK' "$RUNNER_TEMP/source-rpm-signature.txt"
-          printf 'figlet-2.2.5-3.aarch64\n' > "$RUNNER_TEMP/selected-canary-nevra.txt"
+          gpg --batch --with-colons --show-keys "$key" \
+            | awk -F: '$1 == "fpr" {print $10; exit}' > "$RUNNER_TEMP/source-key-fingerprint.txt"
+          sha256sum "$key" > "$RUNNER_TEMP/source-key.sha256"
+          sha256sum "$canary" > "$RUNNER_TEMP/hello-tur-rpm.sha256"
+          unzip -q "$bootstrap" -d "$RUNNER_TEMP/bootstrap-preflight"
+          preflight_repo="$RUNNER_TEMP/preflight-repos"
+          mkdir -p "$preflight_repo" "$RUNNER_TEMP/preflight-cache" "$RUNNER_TEMP/preflight-downloads"
+          key_abs="$(realpath "$key")"
+          repo_abs="$(realpath "$repo")"
+          printf '[termux-tur]\nname=Signed converted Termux TUR canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' \
+            "$repo_abs" "$key_abs" > "$preflight_repo/termux-tur.repo"
+          rpm --root "$RUNNER_TEMP/bootstrap-preflight" --import "$key"
+          sudo dnf --installroot="$RUNNER_TEMP/bootstrap-preflight" --releasever=1 \
+            --setopt="reposdir=$preflight_repo" --setopt="cachedir=$RUNNER_TEMP/preflight-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' --enablerepo=termux-tur \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/preflight-downloads" -y hello-tur
+          test -s "$RUNNER_TEMP/preflight-downloads/hello-tur-0.3-0.aarch64.rpm"
+          printf 'hello-tur-0.3-0.aarch64\n' > "$RUNNER_TEMP/selected-canary-nevra.txt"
 
       - name: Prepare pinned Termux Runtime and exact bootstrap overlay
         run: |
@@ -125,15 +177,15 @@ jobs:
           done
           test -x "$unpacked/opt/aosp/bin/linker64"
           canary_prefix="$unpacked"
-          source_out="$RUNNER_TEMP/source-content/global-out"
+          source_out="$RUNNER_TEMP/source-content/source-out"
           install -d "$canary_prefix/var/tmp/dnf-apt-source-canary"
-          cp -a "$source_out/termux-main" "$canary_prefix/var/tmp/dnf-apt-source-canary/"
+          cp -a "$source_out/termux-tur" "$canary_prefix/var/tmp/dnf-apt-source-canary/"
           cp "$source_out/fixture-public.gpg" "$canary_prefix/var/tmp/dnf-apt-source-canary/"
           install -d "$canary_prefix/etc/yum.repos.d"
           cat > "$canary_prefix/etc/yum.repos.d/dnf-apt-source-canary.repo" <<'EOF'
           [dnf-apt-source-canary]
           name=Signed converted Termux APT source canary
-          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-apt-source-canary/termux-main
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-apt-source-canary/termux-tur
           enabled=1
           gpgcheck=1
           repo_gpgcheck=1
@@ -189,6 +241,11 @@ jobs:
             echo "proot_termux_commit=$PROOT_TERMUX_COMMIT"
             echo "target=ARM64 Android/Bionic SELinux-enforcing MicroVM; not physical Android"
           } > "$out/provenance.txt"
+          cp "$RUNNER_TEMP/source-rpm-signature.txt" "$out/"
+          cp "$RUNNER_TEMP/source-key-fingerprint.txt" "$RUNNER_TEMP/source-key.sha256" \
+            "$RUNNER_TEMP/hello-tur-rpm.sha256" "$RUNNER_TEMP/selected-canary-nevra.txt" \
+            "$RUNNER_TEMP/hello-tur-requires.txt" "$RUNNER_TEMP/hello-tur-files.txt" \
+            "$RUNNER_TEMP/hello-tur-strings.txt" "$out/"
           TMPDIR="$RUNNER_TEMP" bash "$runtime/termux-runtime/microvm/build-microvm.sh" \
             --arch aarch64 --out "$image" --jobs 4
           python3 "$runtime/termux-runtime/microvm/build-rootfs-image.py" \
@@ -222,39 +279,39 @@ jobs:
           run_guest "$prefix/bin/rpm" -qa 'gpg-pubkey*' --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' \
             | tee "$out/guest-pinned-and-canary-keys.txt"
           grep -E '^gpg-pubkey-6aa25ec9-' "$out/guest-pinned-and-canary-keys.txt"
-          if grep -Eq '^figlet-[^[:space:]]+$' "$out/rpmdb-before.txt"; then
-            echo "figlet was already installed in the bootstrap" >&2
+          if grep -Eq '^hello-tur-[^[:space:]]+$' "$out/rpmdb-before.txt"; then
+            echo "hello-tur was already installed in the bootstrap" >&2
             exit 1
           fi
           cache="$prefix/var/cache/dnf-apt-source-runtime-canary"
           run_guest "$prefix/bin/dnf5" --setopt=keepcache=True --setopt="cachedir=$cache" \
-            --assumeyes --disablerepo='*' --enablerepo=dnf-apt-source-canary install figlet \
+            --assumeyes --disablerepo='*' --enablerepo=dnf-apt-source-canary install hello-tur \
             2>&1 | tee "$out/dnf-install.txt"
           run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-installed.txt"
-          grep -Fx 'figlet-2.2.5-3.aarch64' "$out/rpmdb-installed.txt"
-          run_guest "$prefix/bin/figlet" -f small DNF5 | tee "$out/figlet-output.txt"
-          test -s "$out/figlet-output.txt"
+          grep -Fx 'hello-tur-0.3-0.aarch64' "$out/rpmdb-installed.txt"
+          run_guest "$prefix/bin/hello-tur" | tee "$out/hello-tur-output.txt"
+          grep -qi 'hello' "$out/hello-tur-output.txt"
           run_guest "$prefix/bin/sh" -c 'set -eu
-          cached=$(find /data/data/com.termux/files/usr/var/cache/dnf-apt-source-runtime-canary -type f -name "figlet-2.2.5-3.aarch64.rpm" -print -quit)
+          cached=$(find /data/data/com.termux/files/usr/var/cache/dnf-apt-source-runtime-canary -type f -name "hello-tur-0.3-0.aarch64.rpm" -print -quit)
           [ -n "$cached" ] || { echo "signed source RPM was not retained" >&2; exit 1; }
-          cp "$cached" /data/data/com.termux/files/usr/tmp/figlet-tampered.rpm
-          printf x >> /data/data/com.termux/files/usr/tmp/figlet-tampered.rpm
-          if /data/data/com.termux/files/usr/bin/rpm -K /data/data/com.termux/files/usr/tmp/figlet-tampered.rpm > /data/data/com.termux/files/usr/tmp/figlet-tamper-check.txt 2>&1; then
-            cat /data/data/com.termux/files/usr/tmp/figlet-tamper-check.txt
+          cp "$cached" /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm
+          printf x >> /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm
+          if /data/data/com.termux/files/usr/bin/rpm -K /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm > /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt 2>&1; then
+            cat /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt
             echo "tampered source RPM was accepted" >&2
             exit 1
           fi
-          cat /data/data/com.termux/files/usr/tmp/figlet-tamper-check.txt
-          grep -Eq "NOT OK|BAD" /data/data/com.termux/files/usr/tmp/figlet-tamper-check.txt
-          rm -f /data/data/com.termux/files/usr/tmp/figlet-tampered.rpm /data/data/com.termux/files/usr/tmp/figlet-tamper-check.txt'
+          cat /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt
+          grep -Eq "NOT OK|BAD" /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt
+          rm -f /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt'
           run_guest "$prefix/bin/dnf5" history list | tee "$out/history-installed.txt"
           run_guest "$prefix/bin/dnf5" history info last | tee "$out/history-last.txt"
-          grep -Fq figlet "$out/history-last.txt"
+          grep -Fq hello-tur "$out/history-last.txt"
           run_guest "$prefix/bin/dnf5" --assumeyes history undo last
           run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-after-undo.txt"
           cmp "$out/rpmdb-before.txt" "$out/rpmdb-after-undo.txt"
           run_guest "$prefix/bin/dnf5" history list | tee "$out/history-undone.txt"
-          echo "PASS: signed converted APT figlet install, execution, tamper rejection, history undo, and sorted installed NEVRA inventory restoration" | tee "$out/result.txt"
+          echo "PASS: signed non-main TUR hello-tur install, execution, tamper rejection, history undo, and sorted installed NEVRA inventory restoration" | tee "$out/result.txt"
 
       - name: Upload secret-free runtime evidence
         if: always()
