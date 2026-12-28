@@ -1,0 +1,136 @@
+name: termux-apt-source-pipeline
+
+on:
+  push:
+    branches: [feat/resumable-apt-source-pipeline]
+    paths:
+      - ".github/workflows/termux-apt-source-pipeline.yml"
+      - "scripts/resume-apt-source-pipeline.py"
+      - "scripts/termux-apt-source-canary.py"
+      - "scripts/termux-apt-to-rpm.py"
+      - "scripts/mkrepo.sh"
+      - "scripts/check-rpm-file-conflicts.py"
+      - "config/termux-apt-sources.json"
+      - "config/termux-source-pipeline.json"
+      - "config/termux-autobuilds.gpg"
+      - "config/tur-autobuilds.gpg"
+      - "tests/test_apt_source_pipeline.py"
+
+permissions:
+  contents: read
+
+jobs:
+  bounded-resume-and-consumer:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install non-publishing tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core python3-rpm
+      - name: Run resume regression tests
+        run: python3 -m unittest tests.test_apt_source_pipeline -v
+      - name: Verify signed sources and perform two incremental batches
+        run: |
+          set -euo pipefail
+          common=(--arch aarch64 --work "$RUNNER_TEMP/source-work" \
+            --out "$RUNNER_TEMP/source-out" --checkpoint "$RUNNER_TEMP/source-checkpoint.json")
+          first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]})"
+          printf '%s\n' "$first"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["verified_sources"]) == (1,0,10), x' "$first"
+          retry="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]})"
+          printf '%s\n' "$retry"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["verified_sources"]) == (0,1,10), x' "$retry"
+          second="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-02 "${common[@]})"
+          printf '%s\n' "$second"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["package_count"],x["verified_sources"]) == (2,0,2,10), x' "$second"
+          mapfile -d '' rpms < <(find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0)
+          test "${#rpms[@]}" -eq 3
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+      - name: Sign staged RPMs and repository metadata with an ephemeral key
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/ephemeral-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF Termux pipeline fixture <fixture@invalid>' rsa2048 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/pipeline-public.gpg"
+          rpm --import "$RUNNER_TEMP/pipeline-public.gpg"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          for rpm_file in "$RUNNER_TEMP"/source-out/termux-*/*.rpm; do rpm -K "$rpm_file"; done
+          python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$RUNNER_TEMP/source-out"
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$RUNNER_TEMP/source-out/source-manifest.json.asc" \
+            "$RUNNER_TEMP/source-out/source-manifest.json"
+          gpg --batch --verify "$RUNNER_TEMP/source-out/source-manifest.json.asc" \
+            "$RUNNER_TEMP/source-out/source-manifest.json"
+          for source_dir in "$RUNNER_TEMP"/source-out/termux-*; do
+            bash scripts/mkrepo.sh "$source_dir"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+            gpg --batch --verify "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+          done
+          cp "$RUNNER_TEMP/pipeline-public.gpg" "$RUNNER_TEMP/source-out/fixture-public.gpg"
+      - name: Enforce signed metadata and resolve the three package transaction in DNF
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/source-out"
+          mkdir -p "$RUNNER_TEMP/repos" "$RUNNER_TEMP/dnf-root" "$RUNNER_TEMP/dnf-cache" "$RUNNER_TEMP/downloads"
+          for source in termux-main termux-x11 termux-tur; do
+            path="$(realpath "$out/$source")"
+            key="$(realpath "$out/fixture-public.gpg")"
+            cat >> "$RUNNER_TEMP/repos/pipeline.repo" <<EOF
+          [$source]
+          name=Signed $source pipeline canary
+          baseurl=file://$path
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file://$key
+          metadata_expire=0
+
+          EOF
+          done
+          rpm --root "$RUNNER_TEMP/dnf-root" --initdb
+          rpm --root "$RUNNER_TEMP/dnf-root" --import "$out/fixture-public.gpg"
+          repo_path="$(realpath "$out/termux-main")"
+          repomd="$repo_path/repodata/repomd.xml"
+          cp "$repomd" "$RUNNER_TEMP/repomd.xml.valid"
+          printf '\n<!-- tampered for fail-closed check -->\n' >> "$repomd"
+          set +e
+          sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --disablerepo='*' --enablerepo=termux-main --refresh -y \
+            repoquery snowflake > "$RUNNER_TEMP/tampered-dnf.log" 2>&1
+          status=$?
+          set -e
+          mv "$RUNNER_TEMP/repomd.xml.valid" "$repomd"
+          if [ "$status" -eq 0 ]; then cat "$RUNNER_TEMP/tampered-dnf.log"; exit 1; fi
+          grep -E 'Bad GPG signature|GPG signature verification' "$RUNNER_TEMP/tampered-dnf.log"
+          query="$(sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --disablerepo='*' --enablerepo=termux-main,termux-x11,termux-tur \
+            --refresh -y repoquery --qf '%{name}' snowflake xcape bfm)"
+          printf '%s\n' "$query"
+          for name in snowflake xcape bfm; do grep -Fx "$name" <<< "$query"; done
+          sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' \
+            --enablerepo=termux-main,termux-x11,termux-tur install --downloadonly \
+            --downloaddir="$RUNNER_TEMP/downloads" -y snowflake xcape bfm
+          mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
+          test "${#downloads[@]}" -eq 3
+          for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json)
+          sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-apt-source-pipeline-aarch64
+          path: ${{ runner.temp }}/termux-apt-source-pipeline.zip
+          if-no-files-found: error
+          retention-days: 7
