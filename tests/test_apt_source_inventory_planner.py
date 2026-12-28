@@ -100,6 +100,25 @@ class InventoryPlannerTests(unittest.TestCase):
         with self.assertRaisesRegex(PLANNER.CANARY.CanaryError, "cycle-over-package-cap"):
             PLANNER.dependency_first_stages(closure, edges, 1, 20)
 
+    def test_large_package_gets_isolated_tiered_stage_with_hard_ceiling(self):
+        leaf = {"Package": "small-dep", "Version": "1-1", "Architecture": "aarch64", "Size": 4}
+        large = {"Package": "large-pkg", "Version": "1-1", "Architecture": "aarch64", "Size": 20}
+        closure = [("main", leaf), ("main", large)]
+        edges = [("main/large-pkg/1-1/aarch64", "main/small-dep/1-1/aarch64")]
+        stages = PLANNER.dependency_first_stages(closure, edges, 4, 10, 25)
+        self.assertEqual([s["package_keys"] for s in stages], [
+            ["main/small-dep/1-1/aarch64"], ["main/large-pkg/1-1/aarch64"]
+        ])
+        self.assertTrue(stages[1]["large_singleton"])
+        self.assertEqual(stages[1]["deb_download_bytes"], 20)
+        with self.assertRaisesRegex(PLANNER.CANARY.CanaryError, "single-package-over-hard-cap"):
+            PLANNER.dependency_first_stages(closure, edges, 4, 10, 19)
+
+    def test_job_budget_must_cover_hard_singleton_cap(self):
+        with self.assertRaisesRegex(ValueError, "job payload cap"):
+            PLANNER.plan_inventory(Path("/unused"), "aarch64", 4, 10,
+                                   max_single_package_bytes=20, max_job_deb_bytes=19)
+
 
 if __name__ == "__main__":
     unittest.main()

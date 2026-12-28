@@ -85,8 +85,10 @@ def indexed_resolver(indexes: dict[str, list[dict]], sources: dict, arch: str):
 
 
 def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[str, str]],
-                            max_packages: int, max_deb_bytes: int) -> list[dict]:
+                            max_packages: int, max_deb_bytes: int,
+                            max_single_package_bytes: int | None = None) -> list[dict]:
     """Collapse dependency cycles, then pack SCCs dependency-first under hard caps."""
+    max_single_package_bytes = max_single_package_bytes or max_deb_bytes
     by_key = {PIPELINE.package_key(source, package): (source, package) for source, package in closure}
     graph = {key: [] for key in by_key}
     for parent, dependency in edges:
@@ -151,7 +153,14 @@ def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[s
         if len(keys) > max_packages:
             raise CANARY.CanaryError(f"cycle-over-package-cap: {len(keys)} packages")
         if size > max_deb_bytes:
-            reason = "single-package-over-byte-cap" if len(keys) == 1 else "cycle-over-byte-cap"
+            if len(keys) == 1 and size <= max_single_package_bytes:
+                if current:
+                    stages.append({"package_keys": current, "deb_download_bytes": current_bytes})
+                    current, current_bytes = [], 0
+                stages.append({"package_keys": keys, "deb_download_bytes": size,
+                               "large_singleton": True})
+                continue
+            reason = "single-package-over-hard-cap" if len(keys) == 1 else "cycle-over-byte-cap"
             raise CANARY.CanaryError(f"{reason}: {len(keys)} packages/{size} bytes")
         if current and (len(current) + len(keys) > max_packages or current_bytes + size > max_deb_bytes):
             stages.append({"package_keys": current, "deb_download_bytes": current_bytes})
@@ -177,7 +186,13 @@ def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[s
 
 def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                    max_deb_bytes: int = 1048576, checkpoint_path: Path | None = None,
-                   cache_root: Path | None = None) -> dict:
+                   cache_root: Path | None = None,
+                   max_single_package_bytes: int = 8388608,
+                   max_job_deb_bytes: int = 67108864) -> dict:
+    if max_packages < 1 or max_deb_bytes < 1 or max_single_package_bytes < max_deb_bytes:
+        raise ValueError("caps must be positive and singleton cap must be >= normal batch cap")
+    if max_job_deb_bytes < max_single_package_bytes:
+        raise ValueError("job payload cap must be >= singleton cap")
     config = json.loads(config_path.read_text())
     sources = config["sources"]
     indexes, verified, snapshots = {}, {}, {}
@@ -206,13 +221,15 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
     blocked: list[dict] = []
     already: list[dict] = []
     stale: list[dict] = []
+    deferred: list[dict] = []
     batches: list[dict] = []
     split_closures: list[dict] = []
 
     for source_id in sorted(indexes):
         records = indexes[source_id]
         count = {"indexed": len(records), "latest_names": 0, "eligible": 0,
-                 "already_identical": 0, "blocked": 0, "pending": 0, "split_pending": 0}
+                 "already_identical": 0, "blocked": 0, "deferred": 0,
+                 "pending": 0, "split_pending": 0}
         per_name: dict[str, list[dict]] = {}
         for record in records:
             per_name.setdefault(record["Package"], []).append(record)
@@ -272,14 +289,25 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                                for sid, package in closure}
             if len(closure) <= max_packages and closure_bytes <= max_deb_bytes:
                 batches.append({"id": f"{source_id}-{record['Package']}-{batch_digest}",
+                                "closure_id": batch_digest,
+                                "seed": {"source": source_id, "name": record["Package"],
+                                         "version": record["Version"],
+                                         "architecture": record["Architecture"]},
                                 "packages": [{"source": source_id, "name": record["Package"]}],
                                 "closure_count": len(closure), "deb_download_bytes": closure_bytes})
                 continue
             try:
-                stages = dependency_first_stages(closure, edges, max_packages, max_deb_bytes)
+                stages = dependency_first_stages(closure, edges, max_packages, max_deb_bytes,
+                                                 max_single_package_bytes)
             except CANARY.CanaryError as error:
                 message = str(error)
                 reason = message.split(":", 1)[0] if ":" in message else "unsplittable-cycle"
+                if reason == "single-package-over-hard-cap":
+                    deferred.append({**item, "reason": "hard-package-size-cap", "detail": message})
+                    count["deferred"] += 1
+                    count["pending"] -= 1
+                    eligible.pop()
+                    continue
                 blocked.append({**item, "reason": reason, "detail": message})
                 count["blocked"] += 1
                 count["eligible"] -= 1
@@ -290,13 +318,20 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                 stage_packages = [closure_key_map[key] for key in stage["package_keys"]]
                 prereqs = [identity(*closure_key_map[key]) for key in stage["prerequisite_keys"]]
                 stage_id = f"{source_id}-{record['Package']}-{batch_digest}-stage-{stage_index:03d}"
-                batches.append({"id": stage_id,
+                batches.append({"id": stage_id, "closure_id": batch_digest,
+                                "seed": {"source": source_id, "name": record["Package"],
+                                         "version": record["Version"],
+                                         "architecture": record["Architecture"]},
                                 "packages": [{"source": sid, "name": pkg["Package"]}
                                              for sid, pkg in stage_packages],
                                 "prerequisites": prereqs,
                                 "closure_count": len(stage_packages),
-                                "deb_download_bytes": stage["deb_download_bytes"]})
-            split_closures.append({**item, "stage_count": len(stages),
+                                "deb_download_bytes": stage["deb_download_bytes"],
+                                "large_singleton": bool(stage.get("large_singleton", False))})
+            split_closures.append({**item, "seed": {"source": source_id,
+                                   "name": record["Package"], "version": record["Version"],
+                                   "architecture": record["Architecture"]},
+                                   "stage_count": len(stages),
                                    "closure_count": len(closure),
                                    "stage_ids": [entry["id"] for entry in batches[-len(stages):]]})
             count["split_pending"] += 1
@@ -307,23 +342,71 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         if key not in current_records or current_records[key] != row.get("deb_sha256"):
             stale.append({"identity": key, "reason": "removed-or-changed-from-signed-index"})
 
+    jobs: list[dict] = []
+    job_id = 0
+    job_bytes = 0
+    cursor = 0
+    while cursor < len(batches):
+        end = cursor + 1
+        while end < len(batches) and batches[end]["closure_id"] == batches[cursor]["closure_id"]:
+            end += 1
+        group = batches[cursor:end]
+        payload = sum(int(batch["deb_download_bytes"]) for batch in group)
+        if payload > max_job_deb_bytes:
+            seed = group[0]["seed"]
+            deferred.append({**seed, "reason": "closure-over-job-storage-cap",
+                             "detail": f"dependency stages require {payload} bytes; job cap is {max_job_deb_bytes}"})
+            eligible[:] = [row for row in eligible if not all(row.get(k) == seed.get(k)
+                                                              for k in ("source", "name", "version", "architecture"))]
+            source_records[seed["source"]]["eligible"] -= 1
+            source_records[seed["source"]]["pending"] -= 1
+            source_records[seed["source"]]["deferred"] += 1
+            source_records[seed["source"]]["split_pending"] -= int(len(group) > 1)
+            for batch in group:
+                batch["deferred"] = True
+            for closure in split_closures:
+                if all(closure.get(k) == seed.get(k) for k in ("source", "name", "version", "architecture")):
+                    closure["deferred"] = True
+            cursor = end
+            continue
+        if not jobs or job_bytes + payload > max_job_deb_bytes:
+            job_id += 1
+            jobs.append({"id": f"job-{job_id:04d}", "batch_ids": [], "deb_download_bytes": 0})
+            job_bytes = 0
+        for batch in group:
+            batch["job_id"] = jobs[-1]["id"]
+            jobs[-1]["batch_ids"].append(batch["id"])
+        jobs[-1]["deb_download_bytes"] += payload
+        job_bytes += payload
+        cursor = end
+
     conflicts = CANARY.source_conflicts(indexes, sources)
     reason_counts = dict(sorted(Counter(row["reason"] for row in blocked).items()))
+    deferred_reason_counts = dict(sorted(Counter(row["reason"] for row in deferred).items()))
     return {
         "schema": 1, "arch": arch, "source_registry": config["source_registry"],
+        "source_ids": sorted(sources),
         "verified_sources": verified, "source_snapshots": snapshots,
         "converter_identity": converter, "source_counts": source_records,
         "eligible_pending": eligible, "already_identical": already,
-        "blocked": blocked, "stale_checkpoint_rows": stale,
-        "source_name_collisions": conflicts, "batches": batches,
+        "blocked": blocked, "deferred": deferred, "stale_checkpoint_rows": stale,
+        "source_name_collisions": conflicts, "batches": batches, "jobs": jobs,
         "split_closures": split_closures,
+        "limits": {"packages": max_packages, "deb_bytes": max_deb_bytes,
+                   "single_package_bytes": max_single_package_bytes,
+                   "job_deb_bytes": max_job_deb_bytes},
         "blocked_reason_counts": reason_counts,
+        "deferred_reason_counts": deferred_reason_counts,
         "totals": {"indexed_records": sum(v["indexed"] for v in source_records.values()),
                    "eligible_pending": len(eligible), "already_identical": len(already),
-                   "blocked": len(blocked), "stale_checkpoint_rows": len(stale),
-                   "planned_batches": len(batches), "split_closures": len(split_closures),
-                   "split_pending": len(split_closures),
-                   "blocked_reason_counts": reason_counts},
+                   "blocked": len(blocked), "deferred": len(deferred),
+                   "planned_jobs": len(jobs), "stale_checkpoint_rows": len(stale),
+                   "planned_batches": sum(not batch.get("deferred", False) for batch in batches),
+                   "deferred_batches": sum(bool(batch.get("deferred", False)) for batch in batches),
+                   "split_closures": len([row for row in split_closures if not row.get("deferred")]),
+                   "split_pending": len([row for row in split_closures if not row.get("deferred")]),
+                   "blocked_reason_counts": reason_counts,
+                   "deferred_reason_counts": deferred_reason_counts},
     }
 
 

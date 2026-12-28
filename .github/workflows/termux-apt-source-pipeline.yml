@@ -42,8 +42,10 @@ jobs:
           python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
             --checkpoint "$RUNNER_TEMP/source-checkpoint.json" \
             --cache-root "$RUNNER_TEMP/source-work/rpm-cache" \
+            --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
+            --max-job-deb-bytes 67108864 \
             --out "$RUNNER_TEMP/aarch64-inventory-plan.json"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["verified_sources"]) == 10; assert sum(x["indexed"] for x in d["source_counts"].values()) == d["totals"]["indexed_records"]; assert d["totals"]["eligible_pending"] + d["totals"]["already_identical"] + d["totals"]["blocked"] == d["totals"]["indexed_records"]' "$RUNNER_TEMP/aarch64-inventory-plan.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["verified_sources"]) == 10; assert sum(x["indexed"] for x in d["source_counts"].values()) == d["totals"]["indexed_records"]; assert d["totals"]["eligible_pending"] + d["totals"]["already_identical"] + d["totals"]["blocked"] + d["totals"]["deferred"] == d["totals"]["indexed_records"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]' "$RUNNER_TEMP/aarch64-inventory-plan.json"
           common=(--arch aarch64 --work "$RUNNER_TEMP/source-work" \
             --out "$RUNNER_TEMP/source-out" --checkpoint "$RUNNER_TEMP/source-checkpoint.json")
           first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
@@ -65,6 +67,37 @@ jobs:
           root="$(python3 scripts/resume-apt-source-pipeline.py --batch multilib-root-after-dependency "${split[@]}")"
           printf '%s\n' "$root"
           python3 -c 'import json,sys; a=json.loads(sys.argv[1]); b=json.loads(sys.argv[2]); assert (a["converted"],b["converted"],b["prerequisites"]) == (1,1,1), (a,b)' "$dependency" "$root"
+          python3 - "$RUNNER_TEMP/aarch64-inventory-plan.json" "$RUNNER_TEMP/tiered-candidate.json" <<'PY'
+          import json, sys
+          plan = json.load(open(sys.argv[1]))
+          by_id = {batch["id"]: batch for batch in plan["batches"]}
+          candidates = []
+          for closure in plan["split_closures"]:
+              stages = [by_id[stage_id] for stage_id in closure["stage_ids"]]
+              if len(stages) != 2 or sum(bool(stage.get("large_singleton")) for stage in stages) != 1:
+                  continue
+              if stages[0]["deb_download_bytes"] > plan["limits"]["deb_bytes"]:
+                  continue
+              size = sum(stage["deb_download_bytes"] for stage in stages)
+              if size <= 16777216:
+                  candidates.append((size, closure["seed"]["source"], closure["seed"]["name"], closure, stages))
+          if not candidates:
+              raise SystemExit("no signed two-stage closure with a 1–8 MiB singleton and small prerequisites")
+          size, source, name, closure, stages = min(candidates, key=lambda row: row[:3])
+          selected = {"seed": closure["seed"], "stage_ids": closure["stage_ids"],
+                      "closure_count": closure["closure_count"], "deb_download_bytes": size}
+          json.dump(selected, open(sys.argv[2], "w"), sort_keys=True)
+          print(json.dumps(selected, sort_keys=True))
+          PY
+          tiered=(--plan "$RUNNER_TEMP/aarch64-inventory-plan.json" --arch aarch64 \
+            --work "$RUNNER_TEMP/tiered-work" --out "$RUNNER_TEMP/tiered-out" \
+            --checkpoint "$RUNNER_TEMP/tiered-checkpoint.json")
+          mapfile -t tiered_stages < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["stage_ids"]))' "$RUNNER_TEMP/tiered-candidate.json")
+          test "${#tiered_stages[@]}" -eq 2
+          for batch_id in "${tiered_stages[@]}"; do
+            result="$(python3 scripts/resume-apt-source-pipeline.py --batch "$batch_id" "${tiered[@]}")"
+            printf '%s\n' "$result"
+          done
           mapfile -d '' rpms < <(find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0)
           test "${#rpms[@]}" -ge 10
           python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
@@ -81,10 +114,11 @@ jobs:
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
           find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
           find "$RUNNER_TEMP/split-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
-          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out"; do
+          find "$RUNNER_TEMP/tiered-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out"; do
             for rpm_file in "$out"/termux-*/*.rpm; do [ -f "$rpm_file" ] && rpm -K "$rpm_file"; done
           done
-          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out"; do
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out" "$RUNNER_TEMP/tiered-out"; do
             python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$out"
             gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
               --output "$out/source-manifest.json.asc" "$out/source-manifest.json"
@@ -160,7 +194,30 @@ jobs:
           mapfile -t split_downloads < <(find "$RUNNER_TEMP/split-downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
           test "${#split_downloads[@]}" -eq 2
           for rpm_file in "${split_downloads[@]}"; do rpm -K "$rpm_file"; done
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json split-out split-checkpoint.json split-work/rpm-cache)
+          mkdir -p "$RUNNER_TEMP/tiered-repos" "$RUNNER_TEMP/tiered-root" "$RUNNER_TEMP/tiered-cache" "$RUNNER_TEMP/tiered-downloads"
+          tiered_enabled=()
+          for source_dir in "$RUNNER_TEMP/tiered-out"/termux-*; do
+            [ -d "$source_dir" ] || continue
+            source="$(basename "$source_dir")"
+            path="$(realpath "$source_dir")"
+            key="$(realpath "$RUNNER_TEMP/tiered-out/fixture-public.gpg")"
+            printf '[%s]\nname=Tiered signed %s canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n\n' \
+              "$source" "$source" "$path" "$key" >> "$RUNNER_TEMP/tiered-repos/pipeline.repo"
+            tiered_enabled+=("$source")
+          done
+          rpm --root "$RUNNER_TEMP/tiered-root" --initdb
+          rpm --root "$RUNNER_TEMP/tiered-root" --import "$RUNNER_TEMP/tiered-out/fixture-public.gpg"
+          tiered_seed="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["seed"]["name"])' "$RUNNER_TEMP/tiered-candidate.json")"
+          tiered_csv="$(IFS=,; echo "${tiered_enabled[*]}")"
+          sudo dnf --installroot="$RUNNER_TEMP/tiered-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/tiered-repos" --setopt="cachedir=$RUNNER_TEMP/tiered-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' --enablerepo="$tiered_csv" \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/tiered-downloads" -y "$tiered_seed"
+          mapfile -t tiered_downloads < <(find "$RUNNER_TEMP/tiered-downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
+          expected_tiered="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["closure_count"])' "$RUNNER_TEMP/tiered-candidate.json")"
+          test "${#tiered_downloads[@]}" -eq "$expected_tiered"
+          for rpm_file in "${tiered_downloads[@]}"; do rpm -K "$rpm_file"; done
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -182,6 +239,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/plan-apt-source-inventory.py --arch x86_64 \
+            --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
+            --max-job-deb-bytes 67108864 \
             --out "$RUNNER_TEMP/x86-inventory-plan.json"
           result="$(python3 scripts/resume-apt-source-pipeline.py \
             --plan config/termux-source-pipeline-x86_64.json --arch x86_64 \

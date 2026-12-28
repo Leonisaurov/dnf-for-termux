@@ -195,8 +195,17 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
     total_bytes = sum(int(package["Size"]) for _, package in selected)
     if any(int(package["Size"]) <= 0 for _, package in selected):
         raise PipelineError("signed package index contains a nonpositive package size")
-    if total_bytes > limits["deb_bytes"]:
+    normal_cap = int(limits["deb_bytes"])
+    singleton_cap = int(limits.get("single_package_bytes", normal_cap))
+    job_cap = int(limits.get("job_deb_bytes", singleton_cap))
+    if singleton_cap < normal_cap or job_cap < singleton_cap:
+        raise PipelineError("plan package and job caps are inconsistent")
+    if any(int(package["Size"]) > singleton_cap for _, package in selected):
+        raise PipelineError(f"package exceeds hard singleton cap {singleton_cap}")
+    if total_bytes > normal_cap and (len(selected) != 1 or total_bytes > singleton_cap):
         raise PipelineError(f"batch closure is {total_bytes} DEB bytes; cap is {limits['deb_bytes']}")
+    if total_bytes > job_cap:
+        raise PipelineError(f"batch closure is {total_bytes} DEB bytes; job cap is {job_cap}")
 
     # Apply the same install-identity conflict gate to all prior checkpoint batches.
     combined = []

@@ -58,6 +58,16 @@ report includes configured priority and ABI collision decisions. With a
 checkpoint and cache root, only identical snapshot, converter, DEB digest, and
 unsigned RPM bytes count as already identical.
 
+The inventory planner has three independent space limits. `--max-deb-bytes`
+limits ordinary conversion batches (1 MiB by default). A signed package above
+that size and at or below `--max-single-package-bytes` (8 MiB by default) is
+put in its own singleton stage, never combined with another package.
+`--max-job-deb-bytes` (64 MiB by default) bounds cumulative planned payload;
+rollover keeps every dependency closure's ordered stages in one job, and a
+closure that cannot fit is reported as deferred. Packages above the hard
+singleton cap are also reported as deferred. These are separate from provider,
+ABI, collision, version, and cycle blockers. No individual DEB is split.
+
 Closures larger than a batch are not classified as dependency failures. The
 planner builds dependency edges, collapses strongly connected components, and
 packs components dependency-first. A component that itself exceeds the cap is
@@ -65,3 +75,9 @@ blocked with an explicit reason. Later batches can cite exact prior package
 identities as prerequisites; execution rechecks source snapshot, signed DEB
 digest, converter identity, and unsigned RPM cache bytes before excluding a
 prerequisite from the current conversion batch.
+
+The nonpublishing workflow dry-runs both signed architectures with the tiered
+caps. It selects the smallest real signed two-stage closure with a large
+singleton and small prerequisite stage, converts both stages, signs staged
+RPMs and metadata with an ephemeral fixture key, and asks DNF to download the
+exact closure from those signed local repositories.

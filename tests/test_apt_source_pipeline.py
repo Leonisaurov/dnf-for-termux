@@ -160,6 +160,38 @@ class ResumablePipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(PIPELINE.PipelineError, "verified unsigned RPM cache"):
                 self.execute_batch("two")
 
+    def test_large_singleton_requires_explicit_plan_cap(self):
+        large_payload = b"large but bounded package"
+        self.records["first"] = self.package("first", "1.0-1", large_payload)
+        plan = json.loads(self.plan.read_text())
+        plan["limits"] = {"packages": 2, "deb_bytes": 4,
+                          "single_package_bytes": 32, "job_deb_bytes": 64}
+        self.plan.write_text(json.dumps(plan))
+        result = self.execute_batch("one")
+        self.assertEqual(result["converted"], 1)
+        self.assertEqual(result["deb_download_bytes"], len(large_payload))
+
+        self.checkpoint.unlink()
+        self.convert_calls.clear()
+        plan["limits"]["single_package_bytes"] = len(large_payload) - 1
+        self.plan.write_text(json.dumps(plan))
+        with self.assertRaisesRegex(PIPELINE.PipelineError, "hard singleton cap"):
+            self.execute_batch("one")
+        self.assertEqual(self.convert_calls, [])
+
+    def test_signed_deb_hash_mismatch_fails_before_conversion(self):
+        with (patch.object(PIPELINE.CANARY, "source_packages", self.sources),
+              patch.object(PIPELINE.CANARY, "latest_package", self.latest),
+              patch.object(PIPELINE.CANARY, "resolve_dependency_closure", self.resolve),
+              patch.object(PIPELINE.CANARY, "validate_selection_consistency"),
+              patch.object(PIPELINE.CANARY, "source_conflicts", return_value=[]),
+              patch.object(PIPELINE.CANARY, "fetch", return_value=b"tampered"),
+              patch.object(PIPELINE.APT, "write_rpm", self.write_rpm)):
+            with self.assertRaisesRegex(PIPELINE.PipelineError, "DEB digest differs"):
+                PIPELINE.run_batch(self.config, self.plan, "one", "aarch64",
+                                   self.work, self.out, self.checkpoint)
+        self.assertEqual(self.convert_calls, [])
+
     def test_duplicate_requests_and_batch_cap_fail_closed(self):
         plan = json.loads(self.plan.read_text())
         plan["batches"][0]["packages"].append({"source": "main", "name": "first"})
