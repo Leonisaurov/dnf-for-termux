@@ -435,15 +435,21 @@ configure_dnf5() {
 
 # --- PASO 8: limpieza de la rpmdb (M2) -----------------------------------------
 cleanup_rpmdb() {
-  log "PASO 8/14 — limpieza de la rpmdb (wal/shm) + integrity_check"
+  log "PASO 8/14 — checkpoint e integridad de la rpmdb sqlite"
   local dbdir="$USR/var/lib/rpm"
-  rm -f "$dbdir/Packages.sqlite-wal" "$dbdir/Packages.sqlite-shm"
-  local out
-  out="$(sqlite3 "$dbdir/Packages.sqlite" "PRAGMA integrity_check;" 2>&1 || true)"
-  if [ "$(printf '%s\n' "$out" | head -1)" != "ok" ]; then
-    die "PRAGMA integrity_check falló en Packages.sqlite: $out"
-  fi
-  log "  integrity_check: ok"
+  local db="$dbdir/rpmdb.sqlite" checkpoint busy out
+  # RPM 4.18.2 (runner) and 4.18.1-4 (Termux target) use rpmdb.sqlite.
+  # Never unlink a WAL: checkpoint it after all RPM processes have exited, then
+  # let SQLite close normally so it removes its own empty sidecars.
+  [ -s "$db" ] || die "rpmdb sqlite real ausente o vacía: $db"
+  checkpoint="$(sqlite3 "$db" "PRAGMA wal_checkpoint(TRUNCATE);" 2>&1)" \
+    || die "no se pudo checkpointar rpmdb.sqlite: $checkpoint"
+  busy="${checkpoint%%|*}"
+  [ "$busy" = "0" ] || die "wal_checkpoint(TRUNCATE) ocupado: $checkpoint"
+  out="$(sqlite3 "$db" "PRAGMA integrity_check;" 2>&1)" \
+    || die "no se pudo comprobar rpmdb.sqlite: $out"
+  [ "$out" = "ok" ] || die "PRAGMA integrity_check falló en rpmdb.sqlite: $out"
+  log "  rpmdb.sqlite: checkpoint limpio; integrity_check=ok"
 }
 
 # --- PASO 9: auditoría DT_NEEDED estática (C6) ----------------------------------
@@ -545,7 +551,8 @@ package_zip() {
 # --- PASO 13: verificaciones finales ---------------------------------------------
 verify_outputs() {
   log "PASO 13/14 — verificaciones finales"
-  local zipfile="$OUT_DIR/bootstrap-$ARCH.zip" count size npub
+  local zipfile="$OUT_DIR/bootstrap-$ARCH.zip" count size npub archive_root archive_prefix archive_count
+  local root_inventory archive_inventory
   unzip -l "$zipfile" | tail -1
   # M1: rpm -qa con --root (sudo cuando aplica); rango [90,200] (m3) y clave
   # pública importada (gpg-pubkey >= 1): cota inferior alta para detectar un
@@ -557,6 +564,29 @@ verify_outputs() {
   npub="$($SUDO rpm -qa --root "$ROOTFS" --dbpath "$DBREL" 2>/dev/null | grep -c '^gpg-pubkey-' || true)"
   [ "$npub" -ge 1 ] || die "rpmdb del rootfs sin gpg-pubkey (se importó termux-rpm.gpg?)"
   log "  rpm -qa (rootfs): $count paquetes — rango [90,200] OK (m3); gpg-pubkey: $npub"
+  # Verify the actual database as it will be laid out after ZIP extraction.
+  # rpm -qa must reopen the extracted DB and agree with its SQLite Packages
+  # table; this catches an empty decoy DB and missing package rows in the ZIP.
+  archive_root="$WORK/archive-verify-root"
+  archive_prefix="$archive_root/data/data/com.termux/files/usr"
+  rm -rf "$archive_root"
+  mkdir -p "$archive_prefix"
+  unzip -q "$zipfile" -d "$archive_prefix" \
+    || die "no se pudo extraer el ZIP para verificar su rpmdb"
+  archive_count="$($SUDO rpm -qa --root "$archive_root" --dbpath "$DBREL" 2>/dev/null | wc -l)"
+  [ "$archive_count" -eq "$count" ] \
+    || die "rpm -qa del ZIP extraído ($archive_count) difiere del rootfs ($count)"
+  root_inventory="$WORK/rpm-inventory-rootfs.txt"
+  archive_inventory="$WORK/rpm-inventory-archive.txt"
+  $SUDO rpm -qa --root "$ROOTFS" --dbpath "$DBREL" \
+    --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > "$root_inventory"
+  $SUDO rpm -qa --root "$archive_root" --dbpath "$DBREL" \
+    --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > "$archive_inventory"
+  cmp -s "$root_inventory" "$archive_inventory" \
+    || die "el inventario NEVRA de la rpmdb extraída difiere del rootfs"
+  python3 "$SCRIPT_DIR/scripts/verify-bootstrap-rpmdb.py" \
+    "$archive_prefix/var/lib/rpm/rpmdb.sqlite" --rpm-count "$archive_count" \
+    || die "la rpmdb extraída del ZIP no está completa o íntegra"
   # Coherencia rpmdb (CA): TODO lo que el bootstrap instala debe estar en la
   # rpmdb. instalados = manifest (cierre APT) + stack (gh-pages) + las
   # gpg-pubkey importadas. Assert ≥ manifest+stack: tolera claves gpg extra no

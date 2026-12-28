@@ -10,6 +10,7 @@ on:
       - "scripts/rpm_repo_paths.py"
       - "scripts/verify-repo-keyring.py"
       - "scripts/check-rpm-file-conflicts.py"
+      - "scripts/verify-bootstrap-rpmdb.py"
       - "packages/**"
       - "config/**"
       - "tests/test_bootstrap_project_stack.py"

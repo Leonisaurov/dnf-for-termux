@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,7 @@ resolve_stack = load_module("resolve_project_stack", "scripts/resolve-project-st
 repo_paths = load_module("rpm_repo_paths", "scripts/rpm_repo_paths.py")
 verify_keyring = load_module("verify_repo_keyring", "scripts/verify-repo-keyring.py")
 file_conflicts = load_module("check_rpm_file_conflicts", "scripts/check-rpm-file-conflicts.py")
+verify_bootstrap_rpmdb = load_module("verify_bootstrap_rpmdb", "scripts/verify-bootstrap-rpmdb.py")
 
 
 class BootstrapWiringTests(unittest.TestCase):
@@ -63,6 +65,16 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertLess(preflight, install)
         self.assertIn("--replacefiles", script[install:install + 250])
         self.assertIn('"$RPM_SIGNING_FINGERPRINT" "$gpg_bin"', script)
+
+    def test_bootstrap_checkpoints_and_reopens_the_extracted_rpmdb(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        cleanup = script.split("cleanup_rpmdb() {", 1)[1].split("# --- PASO 9:", 1)[0]
+        verify = script.split("verify_outputs() {", 1)[1].split("# --- PASO 14:", 1)[0]
+        self.assertIn('db="$dbdir/rpmdb.sqlite"', cleanup)
+        self.assertIn("PRAGMA wal_checkpoint(TRUNCATE)", cleanup)
+        self.assertNotIn('rm -f "$dbdir/Packages.sqlite-wal"', cleanup)
+        self.assertIn('rpm -qa --root "$archive_root" --dbpath "$DBREL"', verify)
+        self.assertIn('scripts/verify-bootstrap-rpmdb.py', verify)
 
 
 class PublishedRepodataTests(unittest.TestCase):
@@ -128,6 +140,51 @@ class PublishedRepodataTests(unittest.TestCase):
             args.output = str(Path(temp) / "repo")
             with self.assertRaises(ET.ParseError):
                 fetch_state.fetch(args)
+
+
+class ExtractedRpmdbTests(unittest.TestCase):
+    def create_db(self, path, count=3):
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE Packages (hnum INTEGER PRIMARY KEY, blob BLOB)")
+        connection.executemany(
+            "INSERT INTO Packages (hnum, blob) VALUES (?, X'00')",
+            [(index,) for index in range(1, count + 1)],
+        )
+        connection.commit()
+        connection.close()
+
+    def test_valid_extracted_rpmdb_count_and_integrity_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "rpmdb.sqlite"
+            self.create_db(database)
+            self.assertEqual(verify_bootstrap_rpmdb.verify(database, 3), 3)
+
+    def test_wrong_database_name_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "Packages.sqlite"
+            self.create_db(database)
+            with self.assertRaisesRegex(verify_bootstrap_rpmdb.RpmdbError, "unexpected RPM database"):
+                verify_bootstrap_rpmdb.verify(database, 3)
+
+    def test_empty_database_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "rpmdb.sqlite"
+            database.touch()
+            with self.assertRaisesRegex(verify_bootstrap_rpmdb.RpmdbError, "empty RPM database"):
+                verify_bootstrap_rpmdb.verify(database, 0)
+
+    def test_database_with_uncheckpointed_wal_sidecar_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database = Path(temp) / "rpmdb.sqlite"
+            connection = sqlite3.connect(database)
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("CREATE TABLE Packages (hnum INTEGER PRIMARY KEY, blob BLOB)")
+            connection.execute("INSERT INTO Packages VALUES (1, X'00')")
+            connection.commit()
+            self.assertTrue(Path(str(database) + "-wal").exists())
+            with self.assertRaisesRegex(verify_bootstrap_rpmdb.RpmdbError, "sidecar remains"):
+                verify_bootstrap_rpmdb.verify(database, 1)
+            connection.close()
 
 
 class ProjectStackSelectionTests(unittest.TestCase):
