@@ -26,6 +26,10 @@ APT_DISTRIBUTION = "stable"
 APT_COMPONENT = "main"
 TERMUX_RELEASE_FINGERPRINT = "CC72CF8BA7DBFA0182877D045A897D96E57CF20C"
 TERMUX_PREFIX = "/data/data/com.termux/files/usr"
+BOOTSTRAP_OWNED_DIRECTORIES = (
+    Path(__file__).resolve().parents[1] / "config/termux-bootstrap-owned-directories.txt"
+)
+BOOTSTRAP_OWNED_DIRECTORIES_SHA256 = "df2bd6fbe890c9aaaef8f321d5575262939f88d5410196ceb19835034c6686d5"
 PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 RELATION_NAME = re.compile(r"^[a-z0-9][a-z0-9+_.-]*$")
 SPEC_VERSION = re.compile(r"^[A-Za-z0-9._+~^]+$")
@@ -695,6 +699,7 @@ def package_paths(payload: Path, conffiles: set[str], package_name: str) -> list
     termux_prefix = "data/data/com.termux/files/usr"
     prefix_ancestors = set(Path(termux_prefix).parents)
     known_paths = {"/" + relative for relative, _ in paths}
+    bootstrap_owned = bootstrap_owned_directories()
     for relative, kind in sorted(paths):
         if kind == "directory" and Path(relative) in prefix_ancestors:
             continue
@@ -703,6 +708,8 @@ def package_paths(payload: Path, conffiles: set[str], package_name: str) -> list
         if any(character in relative for character in "\n\r"):
             raise ConversionError(f"RPM file manifest cannot represent newline path: {relative}")
         absolute = "/" + relative
+        if kind == "directory" and absolute in bootstrap_owned:
+            continue
         quoted = rpm_file_token(absolute, known_paths)
         if kind == "directory":
             rpm_paths.append("%dir " + quoted)
@@ -864,13 +871,51 @@ def read_marker(work: Path, package_name: str) -> dict[str, str] | None:
         return None
     return marker if isinstance(marker, dict) else None
 
+def conversion_revision() -> str:
+    """Bind conversion cache entries to code and the bootstrap directory policy."""
+    code = Path(__file__).resolve().read_bytes()
+    policy = BOOTSTRAP_OWNED_DIRECTORIES.read_bytes()
+    if hashlib.sha256(policy).hexdigest() != BOOTSTRAP_OWNED_DIRECTORIES_SHA256:
+        raise ConversionError(
+            "bootstrap-owned directory policy changed without a converter revision update"
+        )
+    return hashlib.sha256(code + b"\0bootstrap-owned-directories\0" + policy).hexdigest()
+
+
+def bootstrap_owned_directories() -> frozenset[str]:
+    """Return directory paths already owned by the qualified bootstrap RPM DB."""
+    try:
+        raw = BOOTSTRAP_OWNED_DIRECTORIES.read_bytes()
+    except OSError as error:
+        raise ConversionError(f"cannot read bootstrap directory policy: {error}") from error
+    if hashlib.sha256(raw).hexdigest() != BOOTSTRAP_OWNED_DIRECTORIES_SHA256:
+        raise ConversionError(
+            "bootstrap-owned directory policy changed without a converter revision update"
+        )
+    paths = frozenset(
+        line.strip()
+        for line in raw.decode("utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    )
+    if any(
+        (not path.startswith(TERMUX_PREFIX + "/") and path != TERMUX_PREFIX)
+        or ".." in Path(path).parts
+        for path in paths
+    ):
+        raise ConversionError("bootstrap directory policy contains an unsafe path")
+    return paths
+
 
 def cached_rpm(
     package: dict[str, str], output: Path, work: Path
 ) -> tuple[Path | None, dict[str, str] | None]:
     name = package["Package"]
     marker = read_marker(work, name)
-    if not marker or marker.get("source_sha256") != package["SHA256"]:
+    if (
+        not marker
+        or marker.get("source_sha256") != package["SHA256"]
+        or marker.get("converter_revision") != conversion_revision()
+    ):
         return None, marker
     filename = marker.get("rpm_filename", "")
     if not filename or Path(filename).name != filename:
@@ -892,6 +937,7 @@ def write_marker(
         json.dumps(
             {
                 "source_sha256": package["SHA256"],
+                "converter_revision": conversion_revision(),
                 "rpm_filename": rpm.name,
                 "rpm_sha256": sha256(rpm),
             },
