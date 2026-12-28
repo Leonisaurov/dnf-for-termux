@@ -70,8 +70,6 @@ jobs:
       - name: Build the pinned Termux Runtime MicroVM and provision its Bionic rootfs
         run: |
           set -euo pipefail
-          TMPDIR="$RUNNER_TEMP" bash proot-termux/termux-runtime/microvm/build-microvm.sh \
-            --arch aarch64 --out "$RUNNER_TEMP/microvm-image" --jobs 4
           TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
           SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
             SELINUX_SOURCE_CACHE="$GITHUB_WORKSPACE/.ci/selinux-src-cache" \
@@ -97,12 +95,32 @@ jobs:
               echo "Preserved runtime shim: $lib"
             fi
           done
-          test -x "$RUNNER_TEMP/dnf-bootstrap/opt/aosp/system/bin/linker64"
+          describe_path() {
+            local path="$1"
+            echo "path=$path"
+            ls -ld "$path" 2>&1 || true
+            echo "resolved=$(readlink -e "$path" 2>/dev/null || echo MISSING)"
+            if [ -e "$path" ]; then file "$path" || true; fi
+          }
+          runtime_linker="$RUNNER_TEMP/dnf-bootstrap/opt/aosp/bin/linker64"
+          if [ ! -x "$runtime_linker" ]; then
+            echo "Termux Runtime linker missing or not executable in preserved opt/aosp tree" >&2
+            describe_path "$runtime_linker" >&2
+            exit 1
+          fi
           rm -rf "$prefix"
           mkdir -p "$prefix"
           cp -a "$RUNNER_TEMP/dnf-bootstrap/." "$prefix/"
           test -f "$prefix/bin/dnf5"
-          test -x "$rootfs/system/bin/linker64"
+          if [ ! -x "$rootfs/system/bin/linker64" ]; then
+            echo "Guest /system linker missing after isolated prefix replacement" >&2
+            describe_path "$rootfs/system" >&2
+            describe_path "$rootfs/system/bin" >&2
+            describe_path "$rootfs/system/bin/linker64" >&2
+            describe_path "$prefix/opt/aosp/bin/linker64" >&2
+            exit 1
+          fi
+          echo "Guest linker resolves to $(readlink -e "$rootfs/system/bin/linker64")"
           python3 - "$prefix" <<'PY'
           import os, shutil, sys
           prefix = sys.argv[1]
@@ -125,6 +143,12 @@ jobs:
               os.symlink(target, link)
           print(f"Recreated {len(rows)} Termux bootstrap symlinks in the isolated guest rootfs")
           PY
+
+      - name: Build the ARM64 microVM kernel after rootfs preflight
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/termux-runtime/microvm/build-microvm.sh \
+            --arch aarch64 --out "$RUNNER_TEMP/microvm-image" --jobs 4
 
       - name: Build and boot the enforcing Android ARM64 microVM
         env:
