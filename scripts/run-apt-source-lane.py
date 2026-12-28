@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Execute one bounded batch/job with lane-isolated work, output, and checkpoint."""
+from __future__ import annotations
+
+import argparse
+import importlib.machinery
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LANES = importlib.machinery.SourceFileLoader(
+    "apt_source_lanes", str(ROOT / "scripts/build-apt-source-lanes.py")
+).load_module()
+PIPELINE = importlib.machinery.SourceFileLoader(
+    "resume_apt_source_pipeline", str(ROOT / "scripts/resume-apt-source-pipeline.py")
+).load_module()
+
+
+def lane_schedule_path(manifest_path: Path, lane: dict) -> Path:
+    name = lane.get("schedule_file", "")
+    if Path(name).name != name or "\\" in name or not name.endswith(".json"):
+        raise ValueError("lane schedule path is unsafe")
+    parent = manifest_path.resolve().parent
+    path = parent / name
+    if path.is_symlink() or not path.is_file() or path.resolve().parent != parent:
+        raise ValueError("lane schedule is missing or escapes its manifest directory")
+    return path
+
+
+def execute(manifest_path: Path, lane_id: str, arch: str, work_root: Path,
+            out_root: Path, checkpoint_root: Path, batch_ids: list[str],
+            config: Path | None = None) -> list[dict]:
+    manifest_path = manifest_path.resolve()
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get("arch") != arch:
+        raise ValueError("lane plan architecture differs from requested architecture")
+    lane_id = LANES.safe_lane_id(lane_id)
+    lane = next((row for row in manifest.get("lanes", []) if row.get("id") == lane_id), None)
+    if lane is None:
+        raise ValueError(f"lane is not present in plan manifest: {lane_id}")
+    schedule_path = lane_schedule_path(manifest_path, lane)
+    schedule = json.loads(schedule_path.read_text())
+    if (schedule.get("arch") != arch or schedule.get("schedule_type") != "global-source-exact-conversion"
+            or schedule.get("source_snapshots") != manifest.get("source_snapshots")
+            or schedule.get("source_registry") != manifest.get("source_registry")
+            or schedule.get("converter_identity_sha256") != manifest.get("converter_identity_sha256")
+            or PIPELINE.canonical_hash(schedule) != lane.get("schedule_sha256")):
+        raise ValueError("lane schedule provenance differs from its manifest")
+    batches = {row["id"] for row in schedule.get("batches", [])}
+    if any(batch_id not in batches for batch_id in batch_ids):
+        raise ValueError("requested batch is absent from this lane schedule")
+    work, output, checkpoint = LANES.lane_execution_paths(
+        lane_id, work_root.resolve(), out_root.resolve(), checkpoint_root.resolve()
+    )
+    config = (config or ROOT / "config/termux-apt-sources.json").resolve()
+    return [PIPELINE.run_batch(config, schedule_path, batch_id, arch,
+                               work, output, checkpoint) for batch_id in batch_ids]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan-manifest", type=Path, required=True)
+    parser.add_argument("--lane-id", required=True)
+    parser.add_argument("--arch", choices=("aarch64", "x86_64"), required=True)
+    selector = parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument("--batch-id")
+    selector.add_argument("--job-id")
+    parser.add_argument("--work-root", type=Path, required=True)
+    parser.add_argument("--out-root", type=Path, required=True)
+    parser.add_argument("--checkpoint-root", type=Path, required=True)
+    parser.add_argument("--config", type=Path)
+    args = parser.parse_args()
+    manifest = json.loads(args.plan_manifest.read_text())
+    lane_id = LANES.safe_lane_id(args.lane_id)
+    lane = next((row for row in manifest.get("lanes", []) if row.get("id") == lane_id), None)
+    if lane is None:
+        raise SystemExit(f"lane is not present in plan manifest: {lane_id}")
+    schedule = json.loads(lane_schedule_path(args.plan_manifest, lane).read_text())
+    if args.job_id:
+        jobs = {row["id"]: row for row in schedule.get("jobs", [])}
+        if args.job_id not in jobs:
+            raise SystemExit(f"unknown job for lane: {args.job_id}")
+        batch_ids = jobs[args.job_id]["batch_ids"]
+    else:
+        batch_ids = [args.batch_id]
+    results = execute(args.plan_manifest, lane_id, args.arch, args.work_root,
+                      args.out_root, args.checkpoint_root, batch_ids, args.config)
+    for result in results:
+        print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

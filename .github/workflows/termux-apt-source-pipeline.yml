@@ -11,6 +11,8 @@ on:
       - "scripts/resume-apt-source-pipeline.py"
       - "scripts/plan-apt-source-inventory.py"
       - "scripts/build-apt-source-global-schedule.py"
+      - "scripts/build-apt-source-lanes.py"
+      - "scripts/run-apt-source-lane.py"
       - "scripts/stage-apt-source-job.py"
       - "scripts/termux-apt-source-canary.py"
       - "scripts/termux-apt-to-rpm.py"
@@ -25,6 +27,7 @@ on:
       - "tests/test_apt_source_pipeline.py"
       - "tests/test_apt_source_inventory_planner.py"
       - "tests/test_apt_source_global_schedule.py"
+      - "tests/test_apt_source_lanes.py"
       - "tests/test_stage_apt_source_job.py"
 
 permissions:
@@ -42,7 +45,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core python3-rpm
       - name: Run source pipeline regression tests
-        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_stage_apt_source_job -v
+        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_stage_apt_source_job tests.test_apt_source_lanes -v
       - name: Verify signed sources and perform two incremental batches
         run: |
           set -euo pipefail
@@ -56,6 +59,10 @@ jobs:
           python3 scripts/build-apt-source-global-schedule.py \
             --inventory-plan "$RUNNER_TEMP/aarch64-inventory-plan.json" \
             --out "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          python3 scripts/build-apt-source-lanes.py \
+            --inventory-plan "$RUNNER_TEMP/aarch64-inventory-plan.json" \
+            --out-dir "$RUNNER_TEMP/aarch64-lanes"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["lane_count"] >= 1; assert t["rejected_roots"] == 0; assert t["recovered_single_lane_deferred_roots"] == t["baseline_single_lane_deferred_roots"]; assert t["residual_lane_deferred_roots"] == 0; assert len(d["root_assignments"]) == t["scheduled_roots"]; print(json.dumps(t,sort_keys=True))' "$RUNNER_TEMP/aarch64-lanes/lanes-aarch64.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["new_unique_conversions"] <= t["root_package_references_before_dedup"]; assert t["new_unique_deb_bytes"] <= t["root_deb_bytes_before_dedup"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]; names={}; [(names.setdefault(p["name"], set()).add((p["version"], p["architecture"], p["source"], p["sha256"]))) for b in d["batches"] for p in b["packages"]]; assert all(len(v)==1 for v in names.values()), "runnable global schedule contains conflicting install identities"; print(json.dumps({k:t[k] for k in ("scheduled_batches","scheduled_jobs","global_conflict_names","global_conflict_deferred_roots","deferred_unique_conversions")},sort_keys=True))' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
           global_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["batches"][0]["id"])' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json")"
           global_result="$(python3 scripts/stage-apt-source-job.py --arch aarch64 \
@@ -234,7 +241,7 @@ jobs:
           expected_tiered="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["closure_count"])' "$RUNNER_TEMP/tiered-candidate.json")"
           test "${#tiered_downloads[@]}" -eq "$expected_tiered"
           for rpm_file in "${tiered_downloads[@]}"; do rpm -K "$rpm_file"; done
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json global-work/global-schedule-aarch64.json global-out global-checkpoint.json global-work/rpm-cache split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json global-work/global-schedule-aarch64.json aarch64-lanes global-out global-checkpoint.json global-work/rpm-cache split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -262,6 +269,10 @@ jobs:
           python3 scripts/build-apt-source-global-schedule.py \
             --inventory-plan "$RUNNER_TEMP/x86-inventory-plan.json" \
             --out "$RUNNER_TEMP/x86-global-schedule.json"
+          python3 scripts/build-apt-source-lanes.py \
+            --inventory-plan "$RUNNER_TEMP/x86-inventory-plan.json" \
+            --out-dir "$RUNNER_TEMP/x86-lanes"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["lane_count"] >= 1; assert t["rejected_roots"] == 0; assert t["recovered_single_lane_deferred_roots"] == t["baseline_single_lane_deferred_roots"]; assert t["residual_lane_deferred_roots"] == 0; assert len(d["root_assignments"]) == t["scheduled_roots"]; print(json.dumps(t,sort_keys=True))' "$RUNNER_TEMP/x86-lanes/lanes-x86_64.json"
           result="$(python3 scripts/resume-apt-source-pipeline.py \
             --plan config/termux-source-pipeline-x86_64.json --arch x86_64 \
             --batch x86-optional-smoke --work "$RUNNER_TEMP/x86-work" \
@@ -294,7 +305,7 @@ jobs:
             --setopt="cachedir=$RUNNER_TEMP/x86-cache" --disablerepo='*' --enablerepo=termux-x11 \
             install --downloadonly --downloaddir="$RUNNER_TEMP/x86-downloads" -y xcape
           find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache x86-inventory-plan.json x86-global-schedule.json)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache x86-inventory-plan.json x86-global-schedule.json x86-lanes)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline-x86_64.zip"
       - uses: actions/upload-artifact@v4
         with:
