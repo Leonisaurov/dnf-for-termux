@@ -416,6 +416,10 @@ def main() -> int:
     parser.add_argument("--arch", choices=("aarch64", "x86_64"), required=True)
     parser.add_argument("--max-packages", type=int, default=16)
     parser.add_argument("--max-deb-bytes", type=int, default=1048576)
+    parser.add_argument("--max-single-package-bytes", type=int, default=8388608,
+                        help="larger signed DEBs get their own singleton stage")
+    parser.add_argument("--max-job-deb-bytes", type=int, default=67108864,
+                        help="maximum cumulative planned DEB payload for one job")
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--cache-root", type=Path)
     parser.add_argument("--out", type=Path, required=True)
@@ -423,7 +427,8 @@ def main() -> int:
     result = plan_inventory(args.config.resolve(), args.arch, args.max_packages,
                             args.max_deb_bytes,
                             args.checkpoint.resolve() if args.checkpoint else None,
-                            args.cache_root.resolve() if args.cache_root else None)
+                            args.cache_root.resolve() if args.cache_root else None,
+                            args.max_single_package_bytes, args.max_job_deb_bytes)
     PIPELINE.atomic_json(args.out.resolve(), result)
     print(json.dumps(result["totals"], sort_keys=True))
     for source_id, counts in sorted(result["source_counts"].items()):
