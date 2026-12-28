@@ -573,6 +573,11 @@ verify_outputs() {
   mkdir -p "$archive_prefix"
   unzip -q "$zipfile" -d "$archive_prefix" \
     || die "no se pudo extraer el ZIP para verificar su rpmdb"
+  # Inspect the extracted database before invoking RPM: its read-only query can
+  # create transient WAL/SHM files, which are not evidence about the archive.
+  python3 "$SCRIPT_DIR/scripts/verify-bootstrap-rpmdb.py" \
+    "$archive_prefix/var/lib/rpm/rpmdb.sqlite" --rpm-count "$count" \
+    || die "la rpmdb extraída del ZIP no está completa o íntegra"
   archive_count="$($SUDO rpm -qa --root "$archive_root" --dbpath "$DBREL" 2>/dev/null | wc -l)"
   [ "$archive_count" -eq "$count" ] \
     || die "rpm -qa del ZIP extraído ($archive_count) difiere del rootfs ($count)"
@@ -584,9 +589,6 @@ verify_outputs() {
     --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > "$archive_inventory"
   cmp -s "$root_inventory" "$archive_inventory" \
     || die "el inventario NEVRA de la rpmdb extraída difiere del rootfs"
-  python3 "$SCRIPT_DIR/scripts/verify-bootstrap-rpmdb.py" \
-    "$archive_prefix/var/lib/rpm/rpmdb.sqlite" --rpm-count "$archive_count" \
-    || die "la rpmdb extraída del ZIP no está completa o íntegra"
   # Coherencia rpmdb (CA): TODO lo que el bootstrap instala debe estar en la
   # rpmdb. instalados = manifest (cierre APT) + stack (gh-pages) + las
   # gpg-pubkey importadas. Assert ≥ manifest+stack: tolera claves gpg extra no

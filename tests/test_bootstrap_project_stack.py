@@ -75,6 +75,7 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertNotIn('rm -f "$dbdir/Packages.sqlite-wal"', cleanup)
         self.assertIn('rpm -qa --root "$archive_root" --dbpath "$DBREL"', verify)
         self.assertIn('scripts/verify-bootstrap-rpmdb.py', verify)
+        self.assertLess(verify.index('scripts/verify-bootstrap-rpmdb.py'), verify.index('archive_count='))
 
 
 class PublishedRepodataTests(unittest.TestCase):
