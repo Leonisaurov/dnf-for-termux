@@ -117,6 +117,11 @@ jobs:
           done
           [ "$(find stack -maxdepth 1 -name '*.rpm' | wc -l)" -ge 9 ] || { echo "::error::stack propio incompleto"; exit 1; }
 
+      - name: Verificar NEVRA del stack local contra las recetas
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-project-stack-nevra.py --stack-dir stack --recipes packages --arch aarch64
+
       - name: Resolver catálogo APT firmado y preparar conversión incremental
         id: selection
         run: |

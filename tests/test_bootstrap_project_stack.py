@@ -32,6 +32,7 @@ repo_paths = load_module("rpm_repo_paths", "scripts/rpm_repo_paths.py")
 verify_keyring = load_module("verify_repo_keyring", "scripts/verify-repo-keyring.py")
 file_conflicts = load_module("check_rpm_file_conflicts", "scripts/check-rpm-file-conflicts.py")
 verify_bootstrap_rpmdb = load_module("verify_bootstrap_rpmdb", "scripts/verify-bootstrap-rpmdb.py")
+verify_project_stack = load_module("verify_project_stack_nevra", "scripts/verify-project-stack-nevra.py")
 
 
 class BootstrapWiringTests(unittest.TestCase):
@@ -84,8 +85,42 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertTrue(abi_check)
         self.assertLess(verify.index('unzip -q "$zipfile"'), verify.index("verify-bootstrap-elf-abi.py"))
 
+    def test_weekly_stack_resolution_fails_closed_on_recipe_nevra_drift(self):
+        resolver = (ROOT / "scripts/resolve-project-stack.py").read_text()
+        workflow = (ROOT / ".github/workflows/repo-full.yml").read_text()
+        self.assertIn("recipe_nevra_matches", resolver)
+        self.assertIn("published {name} RPM NEVRA", resolver)
+        self.assertIn("scripts/resolve-project-stack.py", workflow)
+        self.assertIn("TERMUX_PKG_REVISION=2", (ROOT / "packages/dnf5/build.sh").read_text())
+        self.assertIn("verify-project-stack-nevra.py", workflow)
+
+    def test_staged_stack_verifier_rejects_revision_one_artifact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recipes = root / "packages" / "dnf5"
+            recipes.mkdir(parents=True)
+            (recipes / "build.sh").write_text("TERMUX_PKG_VERSION=5.4.2.1\nTERMUX_PKG_REVISION=2\n")
+            rpm_path = root / "dnf5-5.4.2.1-1.aarch64.rpm"
+            rpm_path.touch()
+            with patch.object(
+                verify_project_stack.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout="dnf5|5.4.2.1|1|aarch64", stderr=""),
+            ):
+                with self.assertRaisesRegex(verify_project_stack.VerificationError, "recipe dnf5-5.4.2.1-2"):
+                    verify_project_stack.verify(root, root / "packages", "aarch64", ("dnf5",))
+
+    def test_runtime_e2e_checks_pinned_key_tamper_and_nevra_inventory(self):
+        harness = (ROOT / ".github/scripts/dnf-bionic-e2e.sh").read_text()
+        self.assertIn("gpg-pubkey-6aa25ec9-", harness)
+        self.assertIn("rpm -K", harness)
+        self.assertIn("printf x >>", harness)
+        self.assertIn("installed NEVRA inventory restoration", harness)
+        self.assertNotIn("--nogpgcheck", harness)
+
     def test_dnf5_build_pins_exact_termux_fmt_header_and_library(self):
         recipe = (ROOT / "packages/dnf5/build.sh").read_text()
+        self.assertIn("TERMUX_PKG_REVISION=2", recipe)
         self.assertIn('fmt_version" = "120201"', recipe)
         self.assertIn("69af049b3bdb13b1c233970398660a149f2792f17e3d436f36a5d1cc4315345b", recipe)
         self.assertIn("997f94d81413e5ec382902944f09661814a5d5b1d9b8a5549c06130ef5645c66", recipe)
@@ -251,6 +286,14 @@ class ProjectStackSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(resolve_stack.StackError, "found 2"):
             resolve_stack.select_project_href(root, "rpm", "aarch64", self.expected, "", "", True)
 
+    def test_catalog_checksum_does_not_allow_stale_nevra_after_recipe_bump(self):
+        old = ET.fromstring(self.package("rpm", self.expected, "project/rpm-5.rpm"))
+        with self.assertRaisesRegex(resolve_stack.StackError, "published rpm RPM NEVRA 5-1 differs from recipe 5-2"):
+            resolve_stack.select_project_href(
+                ET.fromstring(f"<metadata>{ET.tostring(old, encoding='unicode')}</metadata>"),
+                "rpm", "aarch64", self.expected, "5", "2", True
+            )
+
     def test_missing_or_wrong_checksum_fails_closed(self):
         for root in (
             ET.fromstring("<metadata/>"),
@@ -276,6 +319,9 @@ class ProjectStackSelectionTests(unittest.TestCase):
             primary_doc.append(primary)
             primary_bytes = gzip.compress(ET.tostring(primary_doc))
             (repo / "repodata" / "primary.xml.gz").write_bytes(primary_bytes)
+            recipes = root / "packages" / "rpm"
+            recipes.mkdir(parents=True)
+            (recipes / "build.sh").write_text('TERMUX_PKG_VERSION=5\nTERMUX_PKG_REVISION=1\n')
             catalog = root / "catalog.json"
             catalog.write_text(json.dumps({"project_packages": {"rpm": {"rpm_sha256": rpm_digest}}}))
 
@@ -292,7 +338,7 @@ class ProjectStackSelectionTests(unittest.TestCase):
                     baseurl="https://repo.example.test/rpm",
                     repodata_dir=str(repo),
                     catalog=str(catalog),
-                    recipes="unused",
+                    recipes=str(root / "packages"),
                     output=str(root / "out"),
                     arch="aarch64",
                     stack=("rpm",),

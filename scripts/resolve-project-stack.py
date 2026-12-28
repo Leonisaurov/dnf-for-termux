@@ -82,6 +82,7 @@ def select_project_href(
     use_published_catalog: bool,
 ) -> str:
     matches: list[str] = []
+    stale_nevras: list[str] = []
     for package in root:
         if localname(package.tag) != "package":
             continue
@@ -104,6 +105,12 @@ def select_project_href(
         )
         checksum = checksum_node.text.strip() if checksum_node is not None and checksum_node.text else ""
         checksum_is_sha256 = checksum_node is not None and checksum_node.get("type") == "sha256"
+        recipe_nevra_matches = (
+            not version
+            or (rpm_version is not None
+                and rpm_version.get("ver") == version
+                and rpm_version.get("rel") == release)
+        )
         identity_matches = (
             checksum_is_sha256 and checksum == expected_sha
             if use_published_catalog
@@ -111,16 +118,26 @@ def select_project_href(
             and rpm_version.get("ver") == version
             and rpm_version.get("rel") == release
         )
+        if use_published_catalog and checksum_is_sha256 and checksum == expected_sha and not recipe_nevra_matches:
+            if rpm_version is not None:
+                stale_nevras.append(
+                    f"{rpm_version.get('ver', '?')}-{rpm_version.get('rel', '?')}"
+                )
         if (
             rpm_version is not None
             and package_arch == arch
             and identity_matches
+            and recipe_nevra_matches
             and location is not None
             and location.get("href")
         ):
             matches.append(location.get("href", ""))
     if len(matches) != 1:
         expected = f"SHA256 {expected_sha}" if use_published_catalog else f"{version}-{release}"
+        if stale_nevras:
+            raise StackError(
+                f"published {name} RPM NEVRA {', '.join(stale_nevras)} differs from recipe {version}-{release}"
+            )
         raise StackError(
             f"expected one {name} project RPM ({expected}) in the current repo, found {len(matches)}"
         )
@@ -173,9 +190,8 @@ def resolve(args: argparse.Namespace) -> None:
     output.mkdir(parents=True, exist_ok=True)
     count = 0
     for name in stack:
+        version, release = package_recipe(recipes / name / "build.sh")
         expected_sha = ""
-        version = ""
-        release = ""
         if use_published_catalog:
             project_entry = published_projects[name]
             expected_sha = project_entry.get("rpm_sha256", "") if isinstance(project_entry, dict) else ""

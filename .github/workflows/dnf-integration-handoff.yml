@@ -1,0 +1,36 @@
+name: dnf-integration-handoff
+
+on:
+  push:
+    branches: [qualify/dnf-integration-ready-aa4402]
+    paths:
+      - ".github/workflows/dnf-integration-handoff.yml"
+      - ".github/scripts/dnf-bionic-e2e.sh"
+      - ".github/workflows/repo-full.yml"
+      - "docs/qualifications/**"
+      - "packages/**"
+      - "scripts/resolve-project-stack.py"
+      - "scripts/verify-project-stack-nevra.py"
+      - "tests/test_bootstrap_project_stack.py"
+      - "tests/test_bootstrap_elf_abi.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes gnupg python3-rpm rpm
+      - name: Check shell syntax and focused regressions
+        run: |
+          set -euo pipefail
+          bash -n packages/dnf5/build.sh .github/scripts/dnf-bionic-e2e.sh scripts/generate-bootstrap-dnf5.sh
+          python3 -m unittest tests/test_bootstrap_project_stack.py tests/test_bootstrap_elf_abi.py

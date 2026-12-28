@@ -40,9 +40,30 @@ if grep -Eq '^dnf-hello-[^[:space:]]+$' "$out/rpmdb-before.txt"; then
   exit 1
 fi
 
-run_guest "$prefix/bin/dnf5" --assumeyes install dnf-hello
+# Confirm bootstrap generation imported the repository's pinned key before the
+# first transaction; DNF retains its normal signature checks throughout.
+run_guest "$prefix/bin/rpm" -qa 'gpg-pubkey*' --qf '%{NAME}-%{VERSION}-%{RELEASE}\n' \
+  | tee "$out/guest-initial-pinned-keys.txt"
+grep -E '^gpg-pubkey-6aa25ec9-' "$out/guest-initial-pinned-keys.txt"
+
+run_guest "$prefix/bin/dnf5" --setopt=keepcache=True --assumeyes install dnf-hello
 run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-installed.txt"
 grep -Eq '^dnf-hello-[^[:space:]]+$' "$out/rpmdb-installed.txt"
+run_guest "$prefix/bin/sh" -c 'set -eu
+cached=$(find /data/data/com.termux/files/usr/var/cache/dnf -type f -name "dnf-hello*.rpm" -print -quit)
+[ -n "$cached" ] || { echo "FAIL: signed dnf-hello RPM not retained in cache" >&2; exit 1; }
+tampered=/data/data/com.termux/files/usr/tmp/dnf-hello-tampered.rpm
+cp "$cached" "$tampered"
+printf x >> "$tampered"
+if /data/data/com.termux/files/usr/bin/rpm -K "$tampered" > /data/data/com.termux/files/usr/tmp/tamper-check.txt 2>&1; then
+  cat /data/data/com.termux/files/usr/tmp/tamper-check.txt
+  echo "FAIL: rpm accepted tampered dnf-hello package" >&2
+  exit 1
+fi
+cat /data/data/com.termux/files/usr/tmp/tamper-check.txt
+grep -Eq "NOT OK|BAD" /data/data/com.termux/files/usr/tmp/tamper-check.txt
+rm -f "$tampered" /data/data/com.termux/files/usr/tmp/tamper-check.txt
+echo "PASS: pinned repository key is present and tampered RPM is rejected"'
 run_guest "$prefix/bin/dnf-hello" | tee "$out/dnf-hello-output.txt"
 grep -Fx 'dnf5 funciona en Termux!' "$out/dnf-hello-output.txt"
 
@@ -54,4 +75,5 @@ run_guest "$prefix/bin/dnf5" --assumeyes history undo last
 run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-after-undo.txt"
 cmp "$out/rpmdb-before.txt" "$out/rpmdb-after-undo.txt"
 run_guest "$prefix/bin/dnf5" history list | tee "$out/history-undone.txt"
-echo "PASS: signed dnf-hello install, execution, history, undo, and exact RPM DB restoration"
+echo "PASS: signed dnf-hello install, execution, history, undo, and installed NEVRA inventory restoration"
+echo "RPM database integrity is verified separately; this is the sorted installed NEVRA inventory, not byte-for-byte rpmdb equality."
