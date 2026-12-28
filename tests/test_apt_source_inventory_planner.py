@@ -29,7 +29,7 @@ class InventoryPlannerTests(unittest.TestCase):
             row.update({"_source_id": "main", "_source_abi": "bionic", "_source_priority": 100})
         indexes = {"main": [root, provider]}
         expected = PLANNER.CANARY.resolve_dependency_closure("main", root, indexes, sources, "aarch64")
-        actual = PLANNER.indexed_resolver(indexes, sources, "aarch64")("main", root)
+        actual, _ = PLANNER.indexed_resolver(indexes, sources, "aarch64")("main", root)
         self.assertEqual([(s, p["Package"], p["Version"]) for s, p in actual],
                          [(s, p["Package"], p["Version"]) for s, p in expected])
 
@@ -70,11 +70,35 @@ class InventoryPlannerTests(unittest.TestCase):
             self.assertEqual({(item["source"], item["name"]) for item in result["eligible_pending"]},
                              {("main", "shared"), ("tur", "shared")})
             reasons = {item["reason"] for item in result["blocked"]}
-            self.assertEqual(reasons, {"superseded-version", "dependency-abi-or-collision"})
+            self.assertEqual(reasons, {"superseded-version", "missing-or-versioned-provider"})
             self.assertEqual(result["totals"]["planned_batches"], 2)
             shared = next(row for row in result["source_name_collisions"] if row["name"] == "shared")
             self.assertTrue(shared["cross_source"])
             self.assertEqual(shared["preferred_within_abi"]["bionic"], "main")
+
+    def test_large_solvable_closure_splits_dependency_first(self):
+        leaf = {"Package": "leaf", "Version": "1-1", "Architecture": "aarch64",
+                "Filename": "pool/leaf.deb", "Size": 10, "SHA256": "c" * 64}
+        root = {"Package": "root", "Version": "1-1", "Architecture": "aarch64",
+                "Filename": "pool/root.deb", "Size": 10, "SHA256": "d" * 64,
+                "Depends": "leaf (= 1-1)"}
+        sources = {"main": {"abi": "bionic", "priority": 100,
+                            "allowed_dependencies": ["main"], "cross_abi_policy": "deny",
+                            "cross_abi_allowlist": []}}
+        closure, edges = PLANNER.indexed_resolver({"main": [root, leaf]}, sources, "aarch64")("main", root)
+        stages = PLANNER.dependency_first_stages(closure, edges, 1, 100)
+        self.assertEqual(len(stages), 2)
+        self.assertEqual(stages[0]["package_keys"][0].split("/")[1], "leaf")
+        self.assertEqual(stages[1]["package_keys"][0].split("/")[1], "root")
+
+    def test_dependency_cycle_remains_atomic_and_fails_single_component_cap(self):
+        left = {"Package": "left", "Version": "1-1", "Architecture": "aarch64", "Size": 2}
+        right = {"Package": "right", "Version": "1-1", "Architecture": "aarch64", "Size": 2}
+        closure = [("main", left), ("main", right)]
+        edges = [("main/left/1-1/aarch64", "main/right/1-1/aarch64"),
+                 ("main/right/1-1/aarch64", "main/left/1-1/aarch64")]
+        with self.assertRaisesRegex(PLANNER.CANARY.CanaryError, "dependency cycle/package exceeds cap"):
+            PLANNER.dependency_first_stages(closure, edges, 1, 20)
 
 
 if __name__ == "__main__":

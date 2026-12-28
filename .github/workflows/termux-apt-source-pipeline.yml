@@ -14,6 +14,7 @@ on:
       - "config/termux-apt-sources.json"
       - "config/termux-source-pipeline.json"
       - "config/termux-source-pipeline-x86_64.json"
+      - "config/termux-source-split-canary.json"
       - "config/termux-autobuilds.gpg"
       - "config/tur-autobuilds.gpg"
       - "tests/test_apt_source_pipeline.py"
@@ -57,6 +58,13 @@ jobs:
           coverage="$(python3 scripts/resume-apt-source-pipeline.py --batch coverage-all-apt-sources "${common[@]}")"
           printf '%s\n' "$coverage"
           python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert x["converted"] >= 7 and x["verified_sources"] == 10, x' "$coverage"
+          split=(--plan config/termux-source-split-canary.json --arch aarch64 --work "$RUNNER_TEMP/split-work" \
+            --out "$RUNNER_TEMP/split-out" --checkpoint "$RUNNER_TEMP/split-checkpoint.json")
+          dependency="$(python3 scripts/resume-apt-source-pipeline.py --batch multilib-dependency-first "${split[@]}")"
+          printf '%s\n' "$dependency"
+          root="$(python3 scripts/resume-apt-source-pipeline.py --batch multilib-root-after-dependency "${split[@]}")"
+          printf '%s\n' "$root"
+          python3 -c 'import json,sys; a=json.loads(sys.argv[1]); b=json.loads(sys.argv[2]); assert (a["converted"],b["converted"],b["prerequisites"]) == (1,1,1), (a,b)' "$dependency" "$root"
           mapfile -d '' rpms < <(find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0)
           test "${#rpms[@]}" -ge 10
           python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
@@ -72,10 +80,11 @@ jobs:
           rpm --import "$RUNNER_TEMP/pipeline-public.gpg"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
           find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
-          for out in "$RUNNER_TEMP/source-out"; do
+          find "$RUNNER_TEMP/split-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out"; do
             for rpm_file in "$out"/termux-*/*.rpm; do [ -f "$rpm_file" ] && rpm -K "$rpm_file"; done
           done
-          for out in "$RUNNER_TEMP/source-out"; do
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/split-out"; do
             python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$out"
             gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
               --output "$out/source-manifest.json.asc" "$out/source-manifest.json"
@@ -138,7 +147,20 @@ jobs:
           mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
           test "${#downloads[@]}" -eq 3
           for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json)
+          mkdir -p "$RUNNER_TEMP/split-repos" "$RUNNER_TEMP/split-root" "$RUNNER_TEMP/split-cache" "$RUNNER_TEMP/split-downloads"
+          splitpath="$(realpath "$RUNNER_TEMP/split-out/termux-tur-multilib")"
+          splitkey="$(realpath "$RUNNER_TEMP/split-out/fixture-public.gpg")"
+          printf '[split-multilib]\nname=Split dependency-first multilib canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$splitpath" "$splitkey" > "$RUNNER_TEMP/split-repos/pipeline.repo"
+          rpm --root "$RUNNER_TEMP/split-root" --initdb
+          rpm --root "$RUNNER_TEMP/split-root" --import "$splitkey"
+          sudo dnf --installroot="$RUNNER_TEMP/split-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/split-repos" --setopt="cachedir=$RUNNER_TEMP/split-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' --enablerepo=split-multilib \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/split-downloads" -y bin32-iconv
+          mapfile -t split_downloads < <(find "$RUNNER_TEMP/split-downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
+          test "${#split_downloads[@]}" -eq 2
+          for rpm_file in "${split_downloads[@]}"; do rpm -K "$rpm_file"; done
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json split-out split-checkpoint.json split-work/rpm-cache)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:

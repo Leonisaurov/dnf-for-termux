@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import importlib.machinery
 import json
@@ -36,8 +37,9 @@ def indexed_resolver(indexes: dict[str, list[dict]], sources: dict, arch: str):
                 if parsed:
                     by_atom.setdefault(parsed[0], []).append(record)
 
-    def resolve(seed_source: str, seed: dict) -> list[tuple[str, dict]]:
+    def resolve(seed_source: str, seed: dict) -> tuple[list[tuple[str, dict]], list[tuple[str, str]]]:
         selected: dict[tuple[str, str, str], tuple[str, dict]] = {}
+        edges: set[tuple[str, str]] = set()
         pending = [(seed_source, seed)]
         while pending:
             source_id, package = pending.pop(0)
@@ -74,10 +76,100 @@ def indexed_resolver(indexes: dict[str, list[dict]], sources: dict, arch: str):
                                 raise
                     if resolved is None:
                         raise CANARY.CanaryError(f"cannot resolve {field} of {package['Package']}: {group}")
+                    edges.add((PIPELINE.package_key(source_id, package),
+                               PIPELINE.package_key(resolved["_source_id"], resolved)))
                     pending.append((resolved["_source_id"], resolved))
-        return list(selected.values())
+        return list(selected.values()), sorted(edges)
 
     return resolve
+
+
+def dependency_first_stages(closure: list[tuple[str, dict]], edges: list[tuple[str, str]],
+                            max_packages: int, max_deb_bytes: int) -> list[dict]:
+    """Collapse dependency cycles, then pack SCCs dependency-first under hard caps."""
+    by_key = {PIPELINE.package_key(source, package): (source, package) for source, package in closure}
+    graph = {key: [] for key in by_key}
+    for parent, dependency in edges:
+        if parent in graph and dependency in graph:
+            graph[parent].append(dependency)
+    index = 0
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    indexes: dict[str, int] = {}
+    low: dict[str, int] = {}
+    components: list[list[str]] = []
+
+    def visit(node: str) -> None:
+        nonlocal index
+        indexes[node] = low[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for child in sorted(graph[node]):
+            if child not in indexes:
+                visit(child)
+                low[node] = min(low[node], low[child])
+            elif child in on_stack:
+                low[node] = min(low[node], indexes[child])
+        if low[node] == indexes[node]:
+            component = []
+            while True:
+                child = stack.pop()
+                on_stack.remove(child)
+                component.append(child)
+                if child == node:
+                    break
+            components.append(sorted(component))
+
+    for node in sorted(graph):
+        if node not in indexes:
+            visit(node)
+    owner = {node: idx for idx, component in enumerate(components) for node in component}
+    deps = {idx: set() for idx in range(len(components))}
+    for parent, dependency in edges:
+        if parent in owner and dependency in owner and owner[parent] != owner[dependency]:
+            deps[owner[parent]].add(owner[dependency])
+    ordered: list[int] = []
+    done: set[int] = set()
+
+    def order(component: int) -> None:
+        if component in done:
+            return
+        done.add(component)
+        for dependency in sorted(deps[component], key=lambda item: components[item]):
+            order(dependency)
+        ordered.append(component)
+
+    for component in sorted(range(len(components)), key=lambda item: components[item]):
+        order(component)
+    stages: list[dict] = []
+    current: list[str] = []
+    current_bytes = 0
+    for component in ordered:
+        keys = components[component]
+        size = sum(int(by_key[key][1]["Size"]) for key in keys)
+        if len(keys) > max_packages or size > max_deb_bytes:
+            raise CANARY.CanaryError(f"dependency cycle/package exceeds cap: {len(keys)} packages/{size} bytes")
+        if current and (len(current) + len(keys) > max_packages or current_bytes + size > max_deb_bytes):
+            stages.append({"package_keys": current, "deb_download_bytes": current_bytes})
+            current, current_bytes = [], 0
+        current.extend(keys)
+        current_bytes += size
+    if current:
+        stages.append({"package_keys": current, "deb_download_bytes": current_bytes})
+    seen: set[str] = set()
+    for stage in stages:
+        reachable: set[str] = set()
+        todo = list(stage["package_keys"])
+        while todo:
+            node = todo.pop()
+            for child in graph[node]:
+                if child not in reachable:
+                    reachable.add(child)
+                    todo.append(child)
+        stage["prerequisite_keys"] = sorted(reachable & seen)
+        seen.update(stage["package_keys"])
+    return stages
 
 
 def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
@@ -112,11 +204,12 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
     already: list[dict] = []
     stale: list[dict] = []
     batches: list[dict] = []
+    split_closures: list[dict] = []
 
     for source_id in sorted(indexes):
         records = indexes[source_id]
         count = {"indexed": len(records), "latest_names": 0, "eligible": 0,
-                 "already_identical": 0, "blocked": 0, "pending": 0}
+                 "already_identical": 0, "blocked": 0, "pending": 0, "split_pending": 0}
         per_name: dict[str, list[dict]] = {}
         for record in records:
             per_name.setdefault(record["Package"], []).append(record)
@@ -154,20 +247,17 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                 count["already_identical"] += 1
                 continue
             try:
-                closure = resolve_indexed(source_id, record)
+                closure, edges = resolve_indexed(source_id, record)
                 CANARY.validate_selection_consistency(closure, sources)
                 closure_bytes = sum(int(package["Size"]) for _, package in closure)
-                if len(closure) > max_packages or closure_bytes > max_deb_bytes:
-                    raise CANARY.CanaryError(
-                        f"closure exceeds batch cap: {len(closure)} packages/{closure_bytes} bytes"
-                    )
             except CANARY.CanaryError as error:
-                reason = "dependency-abi-or-collision"
                 message = str(error)
                 if "ambiguous" in message or "conflict" in message:
-                    reason = "dependency-provider-collision"
+                    reason = "source-or-provider-collision"
                 elif "ABI" in message or "source policy" in message:
-                    reason = "dependency-or-abi-policy"
+                    reason = "abi-or-source-policy"
+                else:
+                    reason = "missing-or-versioned-provider"
                 blocked.append({**item, "reason": reason, "detail": message})
                 count["blocked"] += 1
                 continue
@@ -175,9 +265,36 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
             count["eligible"] += 1
             count["pending"] += 1
             batch_digest = hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()[:12]
-            batches.append({"id": f"{source_id}-{record['Package']}-{batch_digest}",
-                            "packages": [{"source": source_id, "name": record["Package"]}],
-                            "closure_count": len(closure), "deb_download_bytes": closure_bytes})
+            closure_key_map = {PIPELINE.package_key(sid, package): (sid, package)
+                               for sid, package in closure}
+            if len(closure) <= max_packages and closure_bytes <= max_deb_bytes:
+                batches.append({"id": f"{source_id}-{record['Package']}-{batch_digest}",
+                                "packages": [{"source": source_id, "name": record["Package"]}],
+                                "closure_count": len(closure), "deb_download_bytes": closure_bytes})
+                continue
+            try:
+                stages = dependency_first_stages(closure, edges, max_packages, max_deb_bytes)
+            except CANARY.CanaryError as error:
+                blocked.append({**item, "reason": "single-package-or-cycle-over-cap", "detail": str(error)})
+                count["blocked"] += 1
+                count["eligible"] -= 1
+                count["pending"] -= 1
+                eligible.pop()
+                continue
+            for stage_index, stage in enumerate(stages, 1):
+                stage_packages = [closure_key_map[key] for key in stage["package_keys"]]
+                prereqs = [identity(*closure_key_map[key]) for key in stage["prerequisite_keys"]]
+                stage_id = f"{source_id}-{record['Package']}-{batch_digest}-stage-{stage_index:03d}"
+                batches.append({"id": stage_id,
+                                "packages": [{"source": sid, "name": pkg["Package"]}
+                                             for sid, pkg in stage_packages],
+                                "prerequisites": prereqs,
+                                "closure_count": len(stage_packages),
+                                "deb_download_bytes": stage["deb_download_bytes"]})
+            split_closures.append({**item, "stage_count": len(stages),
+                                   "closure_count": len(closure),
+                                   "stage_ids": [entry["id"] for entry in batches[-len(stages):]]})
+            count["split_pending"] += 1
 
     current_records = {PIPELINE.package_key(source, record): record["SHA256"]
                        for source, packages in indexes.items() for record in packages}
@@ -186,6 +303,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
             stale.append({"identity": key, "reason": "removed-or-changed-from-signed-index"})
 
     conflicts = CANARY.source_conflicts(indexes, sources)
+    reason_counts = dict(sorted(Counter(row["reason"] for row in blocked).items()))
     return {
         "schema": 1, "arch": arch, "source_registry": config["source_registry"],
         "verified_sources": verified, "source_snapshots": snapshots,
@@ -193,10 +311,14 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         "eligible_pending": eligible, "already_identical": already,
         "blocked": blocked, "stale_checkpoint_rows": stale,
         "source_name_collisions": conflicts, "batches": batches,
+        "split_closures": split_closures,
+        "blocked_reason_counts": reason_counts,
         "totals": {"indexed_records": sum(v["indexed"] for v in source_records.values()),
                    "eligible_pending": len(eligible), "already_identical": len(already),
                    "blocked": len(blocked), "stale_checkpoint_rows": len(stale),
-                   "planned_batches": len(batches)},
+                   "planned_batches": len(batches), "split_closures": len(split_closures),
+                   "split_pending": len(split_closures),
+                   "blocked_reason_counts": reason_counts},
     }
 
 

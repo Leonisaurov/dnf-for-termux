@@ -57,3 +57,11 @@ remain explicit in the report. Cross-source same-name rows stay distinct; the
 report includes configured priority and ABI collision decisions. With a
 checkpoint and cache root, only identical snapshot, converter, DEB digest, and
 unsigned RPM bytes count as already identical.
+
+Closures larger than a batch are not classified as dependency failures. The
+planner builds dependency edges, collapses strongly connected components, and
+packs components dependency-first. A component that itself exceeds the cap is
+blocked with an explicit reason. Later batches can cite exact prior package
+identities as prerequisites; execution rechecks source snapshot, signed DEB
+digest, converter identity, and unsigned RPM cache bytes before excluding a
+prerequisite from the current conversion batch.

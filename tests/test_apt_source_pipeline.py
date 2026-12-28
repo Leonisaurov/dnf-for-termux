@@ -133,6 +133,33 @@ class ResumablePipelineTests(unittest.TestCase):
         self.assertEqual(self.convert_calls, ["first"])
         self.assertEqual(rpm.read_bytes(), b"rpm:first")
 
+    def test_dependency_prerequisite_requires_exact_snapshot_and_verified_cache(self):
+        plan = json.loads(self.plan.read_text())
+        plan["batches"][1]["prerequisites"] = [{
+            "source": "main", "name": "first", "version": "1.0-1", "architecture": "aarch64"
+        }]
+        self.plan.write_text(json.dumps(plan))
+        real_resolve = self.resolve
+
+        def resolve(source_id, seed, indexes, sources, arch):
+            if seed["Package"] == "second":
+                return [("main", self.records["first"]), ("main", seed)]
+            return real_resolve(source_id, seed, indexes, sources, arch)
+
+        with patch.object(self, "resolve", resolve):
+            first = self.execute_batch("one")
+            second = self.execute_batch("two")
+        self.assertEqual(first["converted"], 1)
+        self.assertEqual((second["converted"], second["prerequisites"]), (1, 1))
+
+        checkpoint = json.loads(self.checkpoint.read_text())
+        row = next(row for row in checkpoint["packages"].values() if row["name"] == "first")
+        cache = self.work / "rpm-cache" / "main" / row["rpm_filename"]
+        cache.write_bytes(b"corrupted")
+        with patch.object(self, "resolve", resolve):
+            with self.assertRaisesRegex(PIPELINE.PipelineError, "verified unsigned RPM cache"):
+                self.execute_batch("two")
+
     def test_duplicate_requests_and_batch_cap_fail_closed(self):
         plan = json.loads(self.plan.read_text())
         plan["batches"][0]["packages"].append({"source": "main", "name": "first"})

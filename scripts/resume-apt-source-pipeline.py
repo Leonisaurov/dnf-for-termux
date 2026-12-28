@@ -160,11 +160,30 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
                 if (dep_source, dependency["Package"], dependency["Version"])
                 != (package_source, package["Package"], package["Version"])
             ]
+    all_closure = list(selected)
+    prerequisite_keys = set()
+    for required in batch.get("prerequisites", []):
+        required_key = "/".join((required["source"], required["name"],
+                                 required["version"], required["architecture"]))
+        found = next(((source_id, package) for source_id, package in all_closure
+                      if package_key(source_id, package) == required_key), None)
+        row = checkpoint["packages"].get(required_key)
+        if (not found or not row
+                or row.get("snapshot_id") != snapshots[required["source"]]["snapshot_id"]
+                or row.get("deb_sha256") != found[1]["SHA256"]):
+            raise PipelineError(f"batch prerequisite is not an exact checkpoint package: {required_key}")
+        cached = work / "rpm-cache" / required["source"] / row["rpm_filename"]
+        if (row.get("converter_sha256") != converter_hashes or not cached.is_file()
+                or cached.is_symlink() or sha256(cached) != row.get("rpm_sha256_unsigned")):
+            raise PipelineError(f"batch prerequisite has no verified unsigned RPM cache: {required_key}")
+        prerequisite_keys.add(required_key)
     unique = {}
     for source_id, package in selected:
         unique[(source_id, package["Package"], package["Version"],
                 package["Architecture"], package["SHA256"])] = (source_id, package)
     selected = list(unique.values())
+    selected = [(source_id, package) for source_id, package in selected
+                if package_key(source_id, package) not in prerequisite_keys]
     CANARY.validate_selection_consistency(selected, sources)
     limits = plan["limits"]
     if len(selected) > limits["packages"]:
@@ -240,7 +259,9 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         converted += 1
 
     checkpoint["batches"][batch_id] = {
-        "request_sha256": canonical_hash(batch), "package_keys": sorted(set(batch_keys)),
+        "request_sha256": canonical_hash(batch),
+        "package_keys": sorted({package_key(source_id, package) for source_id, package in all_closure}),
+        "prerequisites": sorted(prerequisite_keys),
         "status": "complete", "deb_download_bytes": total_bytes,
     }
     atomic_json(checkpoint_path, checkpoint)
@@ -257,7 +278,8 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
     (output / "source-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return {"batch": batch_id, "converted": converted, "resumed": resumed,
             "package_count": len(selected), "deb_download_bytes": total_bytes,
-            "verified_sources": len(verifications), "checkpoint": str(checkpoint_path)}
+            "verified_sources": len(verifications), "prerequisites": len(prerequisite_keys),
+            "checkpoint": str(checkpoint_path)}
 
 
 def main() -> int:
