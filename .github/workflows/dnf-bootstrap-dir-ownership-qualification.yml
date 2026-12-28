@@ -132,10 +132,30 @@ jobs:
           DBPATH=/data/data/com.termux/files/usr/var/lib/rpm
           mkdir -p "$PREFIX"
           unzip -q "$RUNNER_TEMP/bootstrap-artifact/bootstrap-aarch64.zip" -d "$PREFIX"
-          rpm --root "$ROOT" --dbpath "$DBPATH" -qa > "$RUNNER_TEMP/dir-policy-evidence/rpmdb-before.txt"
-          grep -Fx 'hello-tur-0.3-0.aarch64' "$RUNNER_TEMP/dir-policy-evidence/rpmdb-before.txt" && exit 1 || true
+          rpm --root "$ROOT" --dbpath "$DBPATH" -qa --qf '[%{FILENAMES}\t%{FILEMODES}\n]' > "$RUNNER_TEMP/dir-policy-evidence/bootstrap-files.tsv"
+          python3 - "$RUNNER_TEMP/dir-policy-evidence/bootstrap-files.tsv" config/termux-bootstrap-owned-directories.txt <<'PY'
+          import pathlib, sys
+          actual = set()
+          for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+              path, mode = line.rsplit("\t", 1)
+              try:
+                  mode = int(mode)
+              except ValueError:
+                  continue
+              if mode & 0o170000 == 0o040000 and path.startswith("/data/data/com.termux/files/usr"):
+                  actual.add(path)
+          policy = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines()
+                    if line.strip() and not line.lstrip().startswith("#")}
+          assert actual == policy, (len(actual), len(policy), sorted(actual - policy)[:10], sorted(policy - actual)[:10])
+          print(f"bootstrap-owned directory inventory matches exact database: {len(actual)} paths")
+          PY
           rpm --root "$ROOT" --dbpath "$DBPATH" --import "$RUNNER_TEMP/source/source-out/fixture-public.gpg"
           rpm --root "$ROOT" --dbpath "$DBPATH" --import "$RUNNER_TEMP/dir-policy-evidence/test-public.asc"
+          rpm --root "$ROOT" --dbpath "$DBPATH" -qa | LC_ALL=C sort > "$RUNNER_TEMP/dir-policy-evidence/rpmdb-before.txt"
+          if grep -Fx 'hello-tur-0.3-0.aarch64' "$RUNNER_TEMP/dir-policy-evidence/rpmdb-before.txt"; then
+            echo "hello-tur unexpectedly exists in the baseline database" >&2
+            exit 1
+          fi
           rpm --root "$ROOT" --dbpath "$DBPATH" -K "$RUNNER_TEMP/source/source-out/termux-tur/hello-tur-0.3-0.aarch64.rpm"
           rpm --root "$ROOT" --dbpath "$DBPATH" -K "$NEW_RPM"
           set +e
@@ -154,7 +174,27 @@ jobs:
           ! grep -Fx '/data/data/com.termux/files/usr/share/doc' "$RUNNER_TEMP/dir-policy-evidence/installed-files.txt"
           grep -Fx '/data/data/com.termux/files/usr/share/doc/hello-tur' "$RUNNER_TEMP/dir-policy-evidence/installed-files.txt"
           test -f "$PREFIX/bin/hello-tur"
-          rpm --root "$ROOT" --dbpath "$DBPATH" -qa | sort > "$RUNNER_TEMP/dir-policy-evidence/rpmdb-after.txt"
+          rpm --root "$ROOT" --dbpath "$DBPATH" -qa | LC_ALL=C sort > "$RUNNER_TEMP/dir-policy-evidence/rpmdb-after.txt"
+          comm -23 "$RUNNER_TEMP/dir-policy-evidence/rpmdb-before.txt" "$RUNNER_TEMP/dir-policy-evidence/rpmdb-after.txt" > "$RUNNER_TEMP/dir-policy-evidence/rpmdb-removed.txt"
+          comm -13 "$RUNNER_TEMP/dir-policy-evidence/rpmdb-before.txt" "$RUNNER_TEMP/dir-policy-evidence/rpmdb-after.txt" > "$RUNNER_TEMP/dir-policy-evidence/rpmdb-added.txt"
+          test ! -s "$RUNNER_TEMP/dir-policy-evidence/rpmdb-removed.txt"
+          test "$(cat "$RUNNER_TEMP/dir-policy-evidence/rpmdb-added.txt")" = 'hello-tur-0.3-0.aarch64'
+          TEST_FPR="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          printf '%s\n' "$TEST_FPR" > "$RUNNER_TEMP/dir-policy-evidence/test-key-fingerprint.txt"
+          sha256sum "$NEW_RPM" > "$RUNNER_TEMP/dir-policy-evidence/fixed-rpm.sha256"
+          printf '%s\n' 'source_deb_sha256=2bfeed340d78de987cff1d82aa5adccc8d59e4027daf18f29d8012b88a230494' \
+            'original_signed_rpm_sha256=460a30b951f992f51a009cd6aaa1156f71f69ee0359acb9eaa4f964843b2f366' \
+            'source=termux-tur; package=hello-tur; version=0.3; arch=aarch64' \
+            > "$RUNNER_TEMP/dir-policy-evidence/provenance.txt"
+          mkdir -p "$RUNNER_TEMP/dir-policy-evidence/repo"
+          cp "$NEW_RPM" "$RUNNER_TEMP/dir-policy-evidence/repo/"
+          bash scripts/mkrepo.sh "$RUNNER_TEMP/dir-policy-evidence/repo"
+          gpg --batch --yes --armor --detach-sign --local-user "$TEST_FPR" \
+            --output "$RUNNER_TEMP/dir-policy-evidence/repo/repodata/repomd.xml.asc" \
+            "$RUNNER_TEMP/dir-policy-evidence/repo/repodata/repomd.xml"
+          gpg --batch --verify "$RUNNER_TEMP/dir-policy-evidence/repo/repodata/repomd.xml.asc" \
+            "$RUNNER_TEMP/dir-policy-evidence/repo/repodata/repomd.xml"
+          cp "$RUNNER_TEMP/dir-policy-evidence/test-public.asc" "$RUNNER_TEMP/dir-policy-evidence/repo/"
           printf '%s\n' "old RPM expected conflict status=$OLD_STATUS" "new RPM transaction test/install passed" > "$RUNNER_TEMP/dir-policy-evidence/result.txt"
       - name: Upload secret-free transaction evidence
         uses: actions/upload-artifact@v4
@@ -163,3 +203,218 @@ jobs:
           path: ${{ runner.temp }}/dir-policy-evidence
           if-no-files-found: error
           retention-days: 7
+
+  bionic-microvm-install-rollback:
+    needs: exact-bootstrap-rpm-transaction
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      PROOT_TERMUX_COMMIT: "0317fa618432d7350f2f2d7a4bc941144cde5643"
+      BOOTSTRAP_RUN_ID: "52390090698"
+      BOOTSTRAP_ARTIFACT_NAME: "dnf-rev2-key-retention-microvm-evidence"
+      BOOTSTRAP_SHA256: "7de029de6f9164725fcf07dcf98f651e9ef584f0753e9053d103e29da059b8ab"
+      BOOTSTRAP_WRAPPER_SHA256: "52b6abdcd2977a14827817d4bbb7bf76ba137b725a3a8beded294ea416d1a5cf"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned runtime build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes binutils build-essential bc bison cpio dpkg-dev \
+            dnf dnf-plugins-core file flex gpg libarchive-tools libelf-dev libssl-dev \
+            libtalloc-dev m4 pkg-config python3-rpm qemu-system-arm qemu-utils rpm sqlite3 xz-utils \
+            zstd zip unzip e2fsprogs fakeroot clang lld jq curl ca-certificates openssl
+          pkg-config --modversion talloc
+          test -s /usr/include/talloc.h
+          for tool in gcc make pkg-config rpm2cpio cpio; do command -v "$tool"; done
+      - name: Download verified transaction payload and pinned bootstrap
+        uses: actions/download-artifact@v4
+        with:
+          name: dnf-bootstrap-dir-ownership-transaction
+          path: ${{ runner.temp }}/dir-policy-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.BOOTSTRAP_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/bootstrap-evidence
+          run-id: ${{ env.BOOTSTRAP_RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Check bootstrap and staged RPM hashes
+        run: |
+          set -euo pipefail
+          bootstrap="$RUNNER_TEMP/bootstrap-evidence/bootstrap-aarch64.zip"
+          printf '%s  %s\n' "$BOOTSTRAP_SHA256" "$bootstrap" | sha256sum -c -
+          cd "$RUNNER_TEMP/dir-policy-evidence"
+          sha256sum --check fixed-rpm.sha256
+          test -s repo/repodata/repomd.xml && test -s repo/repodata/repomd.xml.asc
+          test -s repo/test-public.asc
+          grep -Fx 'old RPM expected conflict status=1' result.txt
+          grep -Fx 'new RPM transaction test/install passed' result.txt
+      - name: Prepare pinned Termux Runtime and revised signed repository overlay
+        run: |
+          set -euo pipefail
+          bootstrap="$RUNNER_TEMP/bootstrap-evidence/bootstrap-aarch64.zip"
+          rootfs="$HOME/.termux-runtime/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unpacked="$RUNNER_TEMP/bootstrap-prefix"
+          evidence="$RUNNER_TEMP/dir-policy-evidence"
+          unzip -q "$bootstrap" -d "$unpacked"
+          git clone https://github.com/Leonisaurov/proot-termux.git "$GITHUB_WORKSPACE/proot-termux"
+          git -C "$GITHUB_WORKSPACE/proot-termux" checkout --detach "$PROOT_TERMUX_COMMIT"
+          test "$(git -C "$GITHUB_WORKSPACE/proot-termux" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
+          runtime="$GITHUB_WORKSPACE/proot-termux"
+          TMPDIR="$RUNNER_TEMP" bash "$runtime/proot/scripts/build-native.sh" --skip-package
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            SELINUX_SOURCE_CACHE="$GITHUB_WORKSPACE/.ci/selinux-src-cache" \
+            bash "$runtime/termux-runtime/scripts/build-selinux-tools.sh"
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            bash "$runtime/termux-runtime/build.sh"
+          bash "$runtime/termux-runtime/termux" setup --arch aarch64
+          if [ -d "$prefix/opt/aosp" ] && [ ! -e "$unpacked/opt/aosp" ]; then
+            mkdir -p "$unpacked/opt"
+            cp -a "$prefix/opt/aosp" "$unpacked/opt/aosp"
+          fi
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$prefix/lib/$lib" ] && [ ! -e "$unpacked/lib/$lib" ]; then
+              mkdir -p "$unpacked/lib"
+              cp -a "$prefix/lib/$lib" "$unpacked/lib/$lib"
+            fi
+          done
+          test -x "$unpacked/opt/aosp/bin/linker64"
+          install -d "$unpacked/var/tmp/dnf-bootstrap-dir-ownership/repo" "$unpacked/etc/yum.repos.d"
+          cp -a "$evidence/repo/." "$unpacked/var/tmp/dnf-bootstrap-dir-ownership/repo/"
+          cat > "$unpacked/etc/yum.repos.d/dnf-bootstrap-dir-ownership.repo" <<'EOF'
+          [dnf-bootstrap-dir-ownership]
+          name=Signed fixed Termux TUR hello-tur canary
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-bootstrap-dir-ownership/repo
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-bootstrap-dir-ownership/repo/test-public.asc
+          metadata_expire=0
+          EOF
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$unpacked/." "$prefix/"
+          test -x "$rootfs/system/bin/linker64"
+          python3 - "$prefix" <<'PY'
+          import os, shutil, sys
+          prefix = sys.argv[1]
+          with open(os.path.join(prefix, "SYMLINKS.txt"), encoding="utf-8") as fh:
+              rows = [line.rstrip("\n") for line in fh if line.strip()]
+          for row in rows:
+              target, sep, relpath = row.partition("←")
+              if not sep or not relpath or os.path.isabs(relpath):
+                  raise SystemExit(f"invalid Termux symlink row: {row!r}")
+              link = os.path.join(prefix, relpath)
+              if os.path.commonpath([prefix, os.path.abspath(link)]) != prefix:
+                  raise SystemExit(f"symlink escapes Termux prefix: {relpath!r}")
+              os.makedirs(os.path.dirname(link), exist_ok=True)
+              if os.path.lexists(link):
+                  if os.path.isdir(link) and not os.path.islink(link): shutil.rmtree(link)
+                  else: os.unlink(link)
+              os.symlink(target, link)
+          print(f"Recreated {len(rows)} bootstrap symlinks")
+          PY
+      - name: Build enforcing ARM64 MicroVM and verify DNF install, execute, tamper rejection, and undo
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux"
+          image="$RUNNER_TEMP/microvm-image"
+          rootfs_image="$RUNNER_TEMP/dnf-rootfs.img"
+          overlay="$RUNNER_TEMP/dnf-bootstrap-dir-ownership.qcow2"
+          out="$RUNNER_TEMP/dnf-bootstrap-dir-runtime-evidence"
+          evidence="$RUNNER_TEMP/dir-policy-evidence"
+          prefix=/data/data/com.termux/files/usr
+          mkdir -p "$out"
+          mkdir -p "$out/transaction"
+          cp -a "$evidence/." "$out/transaction/"
+          {
+            echo "bootstrap_wrapper_sha256=$BOOTSTRAP_WRAPPER_SHA256"
+            echo "bootstrap_inner_sha256=$BOOTSTRAP_SHA256"
+            echo "proot_termux_commit=$PROOT_TERMUX_COMMIT"
+            echo "source_deb_sha256=2bfeed340d78de987cff1d82aa5adccc8d59e4027daf18f29d8012b88a230494"
+            echo "fixed_rpm_sha256=$(awk '{print $1}' "$evidence/fixed-rpm.sha256")"
+            echo "test_key_fingerprint=$(cat "$evidence/test-key-fingerprint.txt")"
+            echo "target=ARM64 Android/Bionic SELinux-enforcing MicroVM; not physical Android"
+          } > "$out/provenance.txt"
+          TMPDIR="$RUNNER_TEMP" bash "$runtime/termux-runtime/microvm/build-microvm.sh" \
+            --arch aarch64 --out "$image" --jobs 4
+          python3 "$runtime/termux-runtime/microvm/build-rootfs-image.py" \
+            --rootfs "$HOME/.termux-runtime/rootfs" --out "$rootfs_image" \
+            --init "$image/microvm-init" \
+            --contexts "$runtime/termux-runtime/policies/selinux/aosp-android13-plat-vendor-ts28/contexts.bin" \
+            --resolver "$runtime/termux-runtime/src/termux-context" \
+            --seccomp-dir "$runtime/termux-runtime/policies/seccomp"
+          run_guest() {
+            local n=0
+            n="$(find "$out" -maxdepth 1 -name 'guest-*.json' | wc -l)"
+            n=$((n + 1))
+            local json="$out/guest-$n.json"
+            python3 "$runtime/termux-runtime/microvm/run-microvm.py" \
+              --image "$image" --arch aarch64 --rootfs-image "$rootfs_image" \
+              --persistent-overlay "$overlay" --mode auto --timeout 1800 --network \
+              --no-pty --json-out "$json" \
+              --env "PATH=$prefix/bin" --env "LD_LIBRARY_PATH=$prefix/lib" -- "$@"
+            python3 - "$json" <<'PY'
+          import json, sys
+          x=json.load(open(sys.argv[1], encoding="utf-8"))
+          assert x.get("ok") is True and x.get("arch") == "aarch64"
+          assert str(x.get("enforce_boot")) == "1" and x.get("exit_code") == 0, x
+          PY
+          }
+          run_guest "$prefix/bin/dnf5" --version | tee "$out/dnf5-version.txt"
+          run_guest "$prefix/bin/rpm" --import "$prefix/var/tmp/dnf-bootstrap-dir-ownership/repo/test-public.asc"
+          run_guest "$prefix/bin/dnf5" repolist --enabled | tee "$out/repolist.txt"
+          grep -F dnf-bootstrap-dir-ownership "$out/repolist.txt"
+          run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-before.txt"
+          if grep -Eq '^hello-tur-[^[:space:]]+$' "$out/rpmdb-before.txt"; then
+            echo "hello-tur unexpectedly exists in the bootstrap" >&2
+            exit 1
+          fi
+          cache="$prefix/var/cache/dnf-bootstrap-dir-ownership"
+          run_guest "$prefix/bin/dnf5" --setopt=keepcache=True --setopt="cachedir=$cache" \
+            --assumeyes --disablerepo='*' --enablerepo=dnf-bootstrap-dir-ownership install hello-tur \
+            2>&1 | tee "$out/dnf-install.txt"
+          run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-installed.txt"
+          grep -Fx 'hello-tur-0.3-0.aarch64' "$out/rpmdb-installed.txt"
+          run_guest "$prefix/bin/hello-tur" | tee "$out/hello-tur-output.txt"
+          grep -Fx 'Hello TUR.' "$out/hello-tur-output.txt"
+          run_guest "$prefix/bin/sh" -c 'set -eu
+          cached=$(find /data/data/com.termux/files/usr/var/cache/dnf-bootstrap-dir-ownership -type f -name "hello-tur-0.3-0.aarch64.rpm" -print -quit)
+          [ -n "$cached" ] || { echo "test-signed RPM was not retained" >&2; exit 1; }
+          cp "$cached" /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm
+          printf x >> /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm
+          if /data/data/com.termux/files/usr/bin/rpm -K /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm > /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt 2>&1; then
+            cat /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt
+            echo "tampered fixed RPM was accepted" >&2
+            exit 1
+          fi
+          cat /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt
+          grep -Eq "NOT OK|BAD" /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt
+          rm -f /data/data/com.termux/files/usr/tmp/hello-tur-tampered.rpm /data/data/com.termux/files/usr/tmp/hello-tur-tamper-check.txt'
+          run_guest "$prefix/bin/dnf5" history list | tee "$out/history-installed.txt"
+          run_guest "$prefix/bin/dnf5" history info last | tee "$out/history-last.txt"
+          grep -Fq hello-tur "$out/history-last.txt"
+          run_guest "$prefix/bin/dnf5" --assumeyes history undo last
+          run_guest "$prefix/bin/rpm" -qa | LC_ALL=C sort > "$out/rpmdb-after-undo.txt"
+          cmp "$out/rpmdb-before.txt" "$out/rpmdb-after-undo.txt"
+          echo "PASS: fixed signed TUR hello-tur installed and executed; tampered cache rejected; DNF undo restored sorted NEVRA inventory" | tee "$out/result.txt"
+      - name: Upload secret-free Bionic runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-bootstrap-dir-ownership-microvm
+          path: ${{ runner.temp }}/dnf-bootstrap-dir-runtime-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Clean disposable runner state
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/dnf-bootstrap-dir-ownership.qcow2" "$RUNNER_TEMP/dnf-rootfs.img"
+          rm -rf "$RUNNER_TEMP/microvm-image" "$RUNNER_TEMP/dnf-bootstrap-dir-runtime-evidence"
+          rm -rf "$HOME/.termux-runtime" "$GITHUB_WORKSPACE/proot-termux"
+          echo "Removed disposable MicroVM overlay, rootfs, generated image, and Termux Runtime checkout."
