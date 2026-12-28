@@ -60,6 +60,37 @@ The earlier revision-2 MicroVM evidence remains tied to the exact qualified
 runtime commit and is unchanged by this merge. No duplicate kernel or DNF
 build was run for this audit.
 
+## Merged-source runtime canary attempt
+
+One bounded runtime attempt was started on the dedicated branch
+qualify/dnf-integration-runtime-canary-2026-12-28. CI run
+52395299820, job 162069862764, pinned the prior revision-2 bootstrap
+artifact wrapper digest
+52b6abdcd2977a14827817d4bbb7bf76ba137b725a3a8beded294ea416d1a5cf and
+inner bootstrap SHA-256
+7de029de6f9164725fcf07dcf98f651e9ef584f0753e9053d103e29da059b8ab. It
+also pinned source artifact 18090632408, wrapper digest
+d0ae62d0968290f84f2b44d25f43f480fc4b425c6e47e17f9bd1b0f49d46d71b, and
+inner archive SHA-256
+96329683e714893e809426809577f9b49aca2cb29b68a9394b2eaaa085e8a6a5.
+Both wrappers and inner payloads matched. GPG verified the source manifest
+and signed repository metadata; host RPM verification reported the selected
+figlet-2.2.5-3.aarch64 RPM digests and signatures OK.
+
+The attempt then failed in runtime provisioning, before a kernel/rootfs
+MicroVM build. At 2026-12-28 22:22:02 UTC, the pinned
+proot/scripts/build-native.sh --skip-package command stopped with:
+
+```text
+ERROR: libtalloc headers/library are missing; install libtalloc-dev (Linux) or libtalloc (Termux).
+```
+
+The workflow did not execute the figlet transaction, command, tamper check,
+or history undo. No runtime evidence artifact was produced. The first
+reproducible fix is to install the pinned runtime build prerequisites,
+including libtalloc-dev, before invoking build-native.sh. This qualification
+attempt was not repeated. It is not evidence of physical Android behavior.
+
 ## Remaining work
 
 The source planner accounts for the full inventory, but it has not converted
