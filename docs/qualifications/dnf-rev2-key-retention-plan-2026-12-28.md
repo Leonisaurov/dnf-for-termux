@@ -22,13 +22,15 @@ staging artifact. It is not used as the replacement RPM.
 
 ## Signature and runtime evidence
 
-The repair workflow creates a fresh ephemeral test signer. Before publishing
-the private-safe artifact, it verifies that the RPM fails trust validation in
-a clean RPM keyring, imports the matching public key, and then requires
-`rpm -K` to report valid signatures. The artifact retains the public key,
-fingerprint, public-key hash, RPM hash, source-package identity, payload
-equivalence result, and both clean-keyring signature results. Private key
-material stays in the disposable runner and is excluded from artifacts.
+The repair workflow creates a fresh ephemeral test signer. That key signs the
+converted test RPMs and the unchanged DNF5 payload RPM; it is not a production
+signing key. Before publishing the private-safe artifact, the workflow verifies
+that the DNF5 RPM fails trust validation in a clean RPM keyring, imports the
+matching public key, and then requires `rpm -K` to report valid signatures.
+The artifact retains the public key, fingerprint, public-key hash, RPM hash,
+source-package identity, payload equivalence result, and both clean-keyring
+signature results. Private key material stays in the disposable runner and is
+removed after artifact upload.
 
 The same job generates a staged bootstrap through the project generator and
 runs the existing pinned `proot-termux` ARM64 Bionic MicroVM gate at

@@ -68,12 +68,14 @@ jobs:
           rpm_sha="$(sha256sum "$rpm_file" | awk '{print $1}')"
           test "$rpm_sha" != "$REJECTED_OLD_RPM_SHA256"
 
-          export GNUPGHOME="$RUNNER_TEMP/test-signing-gnupg"
+          export GNUPGHOME="$HOME/.gnupg"
           install -d -m 700 "$GNUPGHOME"
           gpg --batch --passphrase '' --quick-generate-key \
             'DNF5 revision-2 payload-equivalence test only' rsa2048 sign 0
           key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
           test -n "$key_fpr"
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "RPM_SIGNING_FINGERPRINT=$key_fpr" >> "$GITHUB_ENV"
           gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/stage-rpm-public.asc"
           public_fpr="$(gpg --batch --with-colons --show-keys "$RUNNER_TEMP/stage-rpm-public.asc" | awk -F: '$1 == "fpr" {print $10; exit}')"
           test "$public_fpr" = "$key_fpr"
@@ -90,6 +92,7 @@ jobs:
           cat "$RUNNER_TEMP/rpm-addsign.log"
           test -s "$signed_candidate"
           mv "$signed_candidate" "$rpm_file"
+          rpm_sha="$(sha256sum "$rpm_file" | awk '{print $1}')"
 
           clean_db="$RUNNER_TEMP/rpm-keyring-clean"
           mkdir -p "$clean_db"
@@ -121,6 +124,9 @@ jobs:
         run: |
           set -euo pipefail
           rpm_file="$RUNNER_TEMP/stage-rpm/dnf5-5.4.2.1-2.aarch64.rpm"
+          mkdir -p "$HOME/rpmdb"
+          rpm --define "_dbpath $HOME/rpmdb" --initdb
+          rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/stage-rpm-public.asc"
           ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 \
             --out "$RUNNER_TEMP/bootstrap-out" --work "$RUNNER_TEMP/bootstrap-work" \
             --sign-key config/termux-rpm.gpg \
@@ -255,4 +261,4 @@ jobs:
           rm -rf "$RUNNER_TEMP/source-package" "$RUNNER_TEMP/source-extract" "$RUNNER_TEMP/rpm-extract" \
             "$RUNNER_TEMP/stage-rpm" "$RUNNER_TEMP/bootstrap-work" "$RUNNER_TEMP/bootstrap-out" \
             "$RUNNER_TEMP/bootstrap-prefix" "$RUNNER_TEMP/microvm-image" "$HOME/.termux-runtime" \
-            "$RUNNER_TEMP/test-signing-gnupg" "$RUNNER_TEMP/rpm-keyring-clean"
+            "$HOME/.gnupg" "$HOME/rpmdb" "$HOME/.rpmmacros" "$RUNNER_TEMP/rpm-keyring-clean"
