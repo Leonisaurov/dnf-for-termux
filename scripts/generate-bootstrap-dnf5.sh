@@ -356,7 +356,7 @@ populate_rpmdb() {
   $SUDO rpm --initdb --root "$ROOTFS" --dbpath "$DBREL" \
     || die "rpm --initdb falló"
   $SUDO rpm -ivh --root "$ROOTFS" --dbpath "$DBREL" \
-        --ignorearch --nodeps --noscripts \
+        --ignorearch --nodeps --noscripts --replacefiles \
         "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
     || die "rpm -ivh (población) falló"
   # Importar en la rpmdb del rootfs los mismos bytes cuya huella se fijó antes
