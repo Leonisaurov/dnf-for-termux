@@ -216,6 +216,8 @@ def main() -> int:
                             args.cache_root.resolve() if args.cache_root else None)
     PIPELINE.atomic_json(args.out.resolve(), result)
     print(json.dumps(result["totals"], sort_keys=True))
+    for source_id, counts in sorted(result["source_counts"].items()):
+        print(json.dumps({"source": source_id, **counts}, sort_keys=True))
     return 0
 
 
