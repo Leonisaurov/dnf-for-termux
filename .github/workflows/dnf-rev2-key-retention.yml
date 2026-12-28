@@ -127,9 +127,10 @@ jobs:
           mkdir -p "$HOME/rpmdb"
           rpm --define "_dbpath $HOME/rpmdb" --initdb
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/stage-rpm-public.asc"
+          rpm --define "_dbpath $HOME/rpmdb" --import "$GITHUB_WORKSPACE/config/termux-rpm.gpg"
           ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 \
             --out "$RUNNER_TEMP/bootstrap-out" --work "$RUNNER_TEMP/bootstrap-work" \
-            --sign-key config/termux-rpm.gpg \
+            --sign-key "$HOME/rpmdb" \
             --project-rpm-override "$rpm_file" \
             --project-rpm-override-key "$RUNNER_TEMP/stage-rpm-public.asc" \
             --project-rpm-override-sha256 "$(awk '{print $1}' "$RUNNER_TEMP/dnf5-rpm.sha256")"
@@ -235,7 +236,7 @@ jobs:
           test ! -d "$RUNNER_TEMP/dnf-e2e" || cp -a "$RUNNER_TEMP/dnf-e2e" "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
           (cd "$evidence" && find . -maxdepth 2 -type f -printf '%P\n' | LC_ALL=C sort > artifact-file-list.txt)
           if [ -s "$evidence/dnf5-rpm.sha256" ] && [ -s "$evidence/stage-rpm-public.asc.sha256" ]; then
-            sha256sum --check "$evidence/dnf5-rpm.sha256" "$evidence/stage-rpm-public.asc.sha256"
+            (cd "$evidence" && sha256sum --check dnf5-rpm.sha256 stage-rpm-public.asc.sha256)
           fi
           if [ -d "$RUNNER_TEMP/stage-rpm" ] && find "$RUNNER_TEMP/stage-rpm" -type f \( -iname '*private*' -o -iname '*secret*' \) | grep -q .; then
             echo 'FAIL: private-key material is present in staging output' >&2
