@@ -64,6 +64,18 @@ def build_global_schedule(inventory: dict) -> dict:
         # It need not appear in this transaction schedule and is not an inventory error.
         prior &= set(by_key)
 
+    hard_cap_packages = {}
+    for root_row in inventory.get("deferred", []):
+        for item in root_row.get("hard_cap_packages", []):
+            if item.get("converter_sha256") != converter_hash:
+                raise ValueError("deferred package converter identity does not match inventory")
+            expected = {k: item[k] for k in ("source", "name", "version", "architecture", "sha256", "converter_sha256")}
+            expected["deb_size"] = int(item["deb_size"])
+            key = item["conversion_key"]
+            if PIPELINE.canonical_hash(expected) != key:
+                raise ValueError(f"invalid deferred conversion key: {item['source']}/{item['name']}")
+            hard_cap_packages[key] = item
+
     closure = [by_key[key] for key in sorted(by_key)]
     key_by_object = {id(package): key for key, (_source, package) in by_key.items()}
     total_unique_bytes = sum(int(package["Size"]) for _, package in closure)
@@ -188,10 +200,14 @@ def build_global_schedule(inventory: dict) -> dict:
         "converter_identity_sha256": converter_hash,
         "limits": limits, "batches": batches, "jobs": jobs,
         "root_closures": roots, "verified_prior_conversion_keys": sorted(prior),
+        "hard_cap_deferred_packages": [hard_cap_packages[key] for key in sorted(hard_cap_packages)],
+        "inventory_deferred_roots": inventory.get("deferred", []),
         "deferred": deferred,
         "totals": {
             "root_batches_before_dedup": inventory.get("totals", {}).get("planned_batches", 0),
             "root_jobs_before_dedup": inventory.get("totals", {}).get("planned_jobs", 0),
+            "inventory_deferred_roots": len(inventory.get("deferred", [])),
+            "hard_cap_deferred_unique_packages": len(hard_cap_packages),
             "root_package_references_before_dedup": total_root_refs,
             "root_deb_bytes_before_dedup": root_bytes,
             "unique_conversion_identities": len(by_key),
@@ -199,7 +215,7 @@ def build_global_schedule(inventory: dict) -> dict:
             "new_unique_conversions": len(unique_pending),
             "new_unique_deb_bytes": unique_bytes,
             "scheduled_batches": len(batches), "scheduled_jobs": len(jobs),
-            "deferred_unique_conversions": len(deferred_keys),
+            "deferred_unique_conversions": len(deferred_keys | set(hard_cap_packages)),
         },
     }
 

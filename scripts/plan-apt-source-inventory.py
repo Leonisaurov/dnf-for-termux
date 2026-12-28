@@ -248,6 +248,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
     current_by_key = {PIPELINE.package_key(source_id, package): package
                       for source_id, records in indexes.items() for package in records}
     verified_prior_conversion_keys = set()
+    verified_prior_package_keys = set()
     for prior_key, row in previous_rows.items():
         source_id = row.get("source")
         package = current_by_key.get(prior_key)
@@ -261,6 +262,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                 and PIPELINE.sha256(cached) == row.get("rpm_sha256_unsigned")):
             verified_prior_conversion_keys.add(
                 conversion_identity(source_id, package, converter_hash)["conversion_key"])
+            verified_prior_package_keys.add(prior_key)
 
     for source_id in sorted(indexes):
         records = indexes[source_id]
@@ -303,12 +305,18 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                 CANARY.validate_selection_consistency(closure, sources)
                 closure_bytes = sum(int(package["Size"]) for _, package in closure)
                 stages = dependency_first_stages(closure, edges, max_packages, max_deb_bytes,
-                                                 max_single_package_bytes)
+                                                 max_single_package_bytes,
+                                                 initially_satisfied=verified_prior_package_keys)
             except CANARY.CanaryError as error:
                 message = str(error)
                 reason = message.split(":", 1)[0] if ":" in message else "unsplittable-cycle"
                 if reason == "single-package-over-hard-cap":
-                    deferred.append({**item, "reason": "hard-package-size-cap", "detail": message})
+                    oversized = [conversion_identity(sid, package, converter_hash)
+                                 for sid, package in closure
+                                 if int(package["Size"]) > max_single_package_bytes
+                                 and PIPELINE.package_key(sid, package) not in verified_prior_package_keys]
+                    deferred.append({**item, "reason": "hard-package-size-cap",
+                                     "detail": message, "hard_cap_packages": oversized})
                     count["deferred"] += 1
                     continue
                 if reason.startswith("cycle-over-"):

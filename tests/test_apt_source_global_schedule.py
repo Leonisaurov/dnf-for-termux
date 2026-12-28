@@ -71,6 +71,30 @@ class GlobalScheduleTests(unittest.TestCase):
                                 for row in batch["prerequisites"])
                             for batch in resumed["batches"]))
 
+    def test_inventory_hard_cap_deferral_survives_globalization(self):
+        converter = {"apt_converter": "a" * 64, "source_verifier": "b" * 64,
+                     "pipeline": "c" * 64}
+        converter_hash = GLOBAL.PIPELINE.canonical_hash(converter)
+        item = {"source": "main", "name": "oversized", "version": "1-1",
+                "architecture": "aarch64", "sha256": "d" * 64,
+                "deb_size": 999, "converter_sha256": converter_hash}
+        item["conversion_key"] = GLOBAL.PIPELINE.canonical_hash(item)
+        inventory = {
+            "arch": "aarch64", "source_registry": "fixture@sha",
+            "source_ids": ["main"], "verified_sources": {}, "source_snapshots": {},
+            "converter_identity": converter, "root_closures": [],
+            "verified_prior_conversion_keys": [],
+            "deferred": [{"reason": "hard-package-size-cap", "hard_cap_packages": [item]}],
+            "totals": {"planned_batches": 0, "planned_jobs": 0},
+            "limits": {"packages": 4, "deb_bytes": 100,
+                       "single_package_bytes": 200, "job_deb_bytes": 200},
+        }
+        schedule = GLOBAL.build_global_schedule(inventory)
+        self.assertEqual(schedule["totals"]["inventory_deferred_roots"], 1)
+        self.assertEqual(schedule["totals"]["hard_cap_deferred_unique_packages"], 1)
+        self.assertEqual(schedule["totals"]["deferred_unique_conversions"], 1)
+        self.assertEqual(schedule["batches"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
