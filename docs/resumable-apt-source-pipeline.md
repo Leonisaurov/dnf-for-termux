@@ -6,19 +6,29 @@ Each invocation verifies every source's pinned InRelease signer and the signed
 Packages index checksum before selecting packages. Pacman is deliberately not
 an input.
 
-The plan in `config/termux-source-pipeline.json` is pinned to the same
-termux-nix registry revision as the source config. It defines two small batches
-and limits each batch to four packages and 128 KiB of signed DEB payload. The
-first batch selects `snowflake` from main; the second selects `xcape` from X11
-and `bfm` from stable TUR. Dependency closure and exact-version/source/ABI
-consistency use the source canary's existing resolver and policy.
+The plans are pinned to the same termux-nix registry revision as the source
+config. The aarch64 plan includes two incremental batches and a bounded
+cross-source coverage batch (16 packages, 1 MiB of signed DEB payload maximum).
+The x86_64 plan has a small main-source smoke batch. The aarch64 coverage batch
+selects one canary from main, X11, root, glibc, and each of the six TUR
+components. Dependency closure and exact-version/source/ABI consistency use the
+source canary's existing resolver and policy.
 
 The checkpoint captures the plan hash, converter/verifier hashes, all ten
 signed source snapshot identities, and every converted package's source, ABI,
 priority, DEB digest, unsigned RPM digest, and batch. A retry reuses an RPM only
 when the source snapshot and DEB identity still match and the RPM bytes match
 the checkpoint. A changed snapshot or code/plan hash fails closed; start with a
-new checkpoint for a new snapshot. Checkpoint writes are atomic after each RPM.
+new checkpoint for a new plan. `--roll-forward` explicitly verifies the new
+signed source set, starts a generation, and retains rows only for sources whose
+snapshot and converter identity remain unchanged. Changed-source rows are
+discarded and reconverted; stale unselected rows disappear. Checkpoint writes
+are atomic after each RPM.
+
+Unsigned converted RPMs are kept under `--work/rpm-cache`; the staged output is
+recreated from a verified cache copy. RPM signing mutates only staged output.
+If staged bytes differ, a matching verified unsigned cache entry can safely
+replace them; a changed or absent cache entry triggers conversion again.
 The output manifest includes verified-source metadata and cross-source package
 conflicts for review.
 

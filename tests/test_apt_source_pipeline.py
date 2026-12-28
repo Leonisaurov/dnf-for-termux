@@ -83,7 +83,7 @@ class ResumablePipelineTests(unittest.TestCase):
         result.write_bytes(("rpm:" + package["Package"]).encode())
         return result
 
-    def execute_batch(self, batch):
+    def execute_batch(self, batch, roll_forward=False):
         with (patch.object(PIPELINE.CANARY, "source_packages", self.sources),
               patch.object(PIPELINE.CANARY, "latest_package", self.latest),
               patch.object(PIPELINE.CANARY, "resolve_dependency_closure", self.resolve),
@@ -92,7 +92,8 @@ class ResumablePipelineTests(unittest.TestCase):
               patch.object(PIPELINE.CANARY, "fetch", self.fetch),
               patch.object(PIPELINE.APT, "write_rpm", self.write_rpm)):
             return PIPELINE.run_batch(
-                self.config, self.plan, batch, "aarch64", self.work, self.out, self.checkpoint
+                self.config, self.plan, batch, "aarch64", self.work, self.out,
+                self.checkpoint, roll_forward
             )
 
     def test_incremental_batches_resume_without_reconversion(self):
@@ -116,8 +117,21 @@ class ResumablePipelineTests(unittest.TestCase):
     def test_changed_signed_snapshot_rejects_checkpoint(self):
         self.execute_batch("one")
         self.index_sha = "c" * 64
-        with self.assertRaisesRegex(PIPELINE.PipelineError, "source_snapshots differs"):
+        with self.assertRaisesRegex(PIPELINE.PipelineError, "use --roll-forward"):
             self.execute_batch("two")
+        forwarded = self.execute_batch("one", roll_forward=True)
+        self.assertEqual((forwarded["converted"], forwarded["resumed"]), (1, 0))
+        checkpoint = json.loads(self.checkpoint.read_text())
+        self.assertEqual(checkpoint["generation"], 1)
+
+    def test_signed_stage_mutation_is_replaced_from_valid_unsigned_cache(self):
+        self.execute_batch("one")
+        rpm = next((self.out / "main").glob("*.rpm"))
+        rpm.write_bytes(rpm.read_bytes() + b"signature mutation")
+        result = self.execute_batch("one")
+        self.assertEqual((result["converted"], result["resumed"]), (0, 1))
+        self.assertEqual(self.convert_calls, ["first"])
+        self.assertEqual(rpm.read_bytes(), b"rpm:first")
 
     def test_duplicate_requests_and_batch_cap_fail_closed(self):
         plan = json.loads(self.plan.read_text())

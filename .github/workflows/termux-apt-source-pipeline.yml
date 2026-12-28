@@ -12,6 +12,7 @@ on:
       - "scripts/check-rpm-file-conflicts.py"
       - "config/termux-apt-sources.json"
       - "config/termux-source-pipeline.json"
+      - "config/termux-source-pipeline-x86_64.json"
       - "config/termux-autobuilds.gpg"
       - "config/tur-autobuilds.gpg"
       - "tests/test_apt_source_pipeline.py"
@@ -46,8 +47,16 @@ jobs:
           second="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-02 "${common[@]}")"
           printf '%s\n' "$second"
           python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["resumed"],x["package_count"],x["verified_sources"]) == (2,0,2,10), x' "$second"
+          coverage="$(python3 scripts/resume-apt-source-pipeline.py --batch coverage-all-apt-sources "${common[@]}")"
+          printf '%s\n' "$coverage"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert x["converted"] >= 7 and x["verified_sources"] == 10, x' "$coverage"
+          x86="$(python3 scripts/resume-apt-source-pipeline.py --plan config/termux-source-pipeline-x86_64.json \
+            --arch x86_64 --batch x86-main-smoke --work "$RUNNER_TEMP/x86-work" \
+            --out "$RUNNER_TEMP/x86-out" --checkpoint "$RUNNER_TEMP/x86-checkpoint.json")"
+          printf '%s\n' "$x86"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["package_count"],x["verified_sources"]) == (1,1,10), x' "$x86"
           mapfile -d '' rpms < <(find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0)
-          test "${#rpms[@]}" -eq 3
+          test "${#rpms[@]}" -ge 10
           python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
       - name: Sign staged RPMs and repository metadata with an ephemeral key
         run: |
@@ -61,40 +70,38 @@ jobs:
           rpm --import "$RUNNER_TEMP/pipeline-public.gpg"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
           find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
-          for rpm_file in "$RUNNER_TEMP"/source-out/termux-*/*.rpm; do rpm -K "$rpm_file"; done
-          python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$RUNNER_TEMP/source-out"
-          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
-            --output "$RUNNER_TEMP/source-out/source-manifest.json.asc" \
-            "$RUNNER_TEMP/source-out/source-manifest.json"
-          gpg --batch --verify "$RUNNER_TEMP/source-out/source-manifest.json.asc" \
-            "$RUNNER_TEMP/source-out/source-manifest.json"
-          for source_dir in "$RUNNER_TEMP"/source-out/termux-*; do
-            bash scripts/mkrepo.sh "$source_dir"
-            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
-              --output "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
-            gpg --batch --verify "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+          find "$RUNNER_TEMP/x86-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/x86-out"; do
+            for rpm_file in "$out"/termux-*/*.rpm; do [ -f "$rpm_file" ] && rpm -K "$rpm_file"; done
           done
-          cp "$RUNNER_TEMP/pipeline-public.gpg" "$RUNNER_TEMP/source-out/fixture-public.gpg"
+          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/x86-out"; do
+            python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$out"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$out/source-manifest.json.asc" "$out/source-manifest.json"
+            gpg --batch --verify "$out/source-manifest.json.asc" "$out/source-manifest.json"
+            for source_dir in "$out"/termux-*; do
+              [ -d "$source_dir" ] || continue
+              bash scripts/mkrepo.sh "$source_dir"
+              gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+                --output "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+              gpg --batch --verify "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+            done
+            cp "$RUNNER_TEMP/pipeline-public.gpg" "$out/fixture-public.gpg"
+          done
       - name: Enforce signed metadata and resolve the three package transaction in DNF
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/source-out"
           mkdir -p "$RUNNER_TEMP/repos" "$RUNNER_TEMP/dnf-root" "$RUNNER_TEMP/dnf-cache" "$RUNNER_TEMP/downloads"
-          for source in termux-main termux-x11 termux-tur; do
-            path="$(realpath "$out/$source")"
+          enabled_aarch=()
+          for source_dir in "$out"/termux-*; do
+            [ -d "$source_dir" ] || continue
+            source="$(basename "$source_dir")"
+            path="$(realpath "$source_dir")"
             key="$(realpath "$out/fixture-public.gpg")"
-            cat >> "$RUNNER_TEMP/repos/pipeline.repo" <<EOF
-          [$source]
-          name=Signed $source pipeline canary
-          baseurl=file://$path
-          enabled=1
-          gpgcheck=1
-          repo_gpgcheck=1
-          skip_if_unavailable=0
-          gpgkey=file://$key
-          metadata_expire=0
-
-          EOF
+            printf '[%s]\nname=Signed %s pipeline canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n\n' \
+              "$source" "$source" "$path" "$key" >> "$RUNNER_TEMP/repos/pipeline.repo"
+            enabled_aarch+=("$source")
           done
           rpm --root "$RUNNER_TEMP/dnf-root" --initdb
           rpm --root "$RUNNER_TEMP/dnf-root" --import "$out/fixture-public.gpg"
@@ -112,21 +119,37 @@ jobs:
           mv "$RUNNER_TEMP/repomd.xml.valid" "$repomd"
           if [ "$status" -eq 0 ]; then cat "$RUNNER_TEMP/tampered-dnf.log"; exit 1; fi
           grep -E 'Bad GPG signature|GPG signature verification' "$RUNNER_TEMP/tampered-dnf.log"
+          enabled_csv="$(IFS=,; echo "${enabled_aarch[*]}")"
           query="$(sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
             --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
-            --disablerepo='*' --enablerepo=termux-main,termux-x11,termux-tur \
-            --refresh -y repoquery --qf '%{name}' snowflake xcape bfm)"
+            --disablerepo='*' --enablerepo="$enabled_csv" \
+            --refresh -y repoquery --qf '%{name}' snowflake xorg-fonts-alias authbind libltdl-glibc \
+            hello-tur hello-tur-continuous bin32-iconv hello-tur-on-device nbtscan hello-tur-nightly)"
           printf '%s\n' "$query"
-          for name in snowflake xcape bfm; do grep -Fx "$name" <<< "$query"; done
+          for name in snowflake xorg-fonts-alias authbind libltdl-glibc hello-tur \
+            hello-tur-continuous bin32-iconv hello-tur-on-device nbtscan hello-tur-nightly; do
+            grep -Fx "$name" <<< "$query"
+          done
           sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
             --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
-            --setopt=install_weak_deps=False --disablerepo='*' \
-            --enablerepo=termux-main,termux-x11,termux-tur install --downloadonly \
-            --downloaddir="$RUNNER_TEMP/downloads" -y snowflake xcape bfm
+            --setopt=install_weak_deps=False --disablerepo='*' --enablerepo="$enabled_csv" install --downloadonly \
+            --downloaddir="$RUNNER_TEMP/downloads" -y snowflake xorg-fonts-alias authbind \
+            libltdl-glibc hello-tur hello-tur-continuous bin32-iconv hello-tur-on-device nbtscan hello-tur-nightly
           mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
-          test "${#downloads[@]}" -eq 3
+          test "${#downloads[@]}" -ge 10
           for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json)
+          mkdir -p "$RUNNER_TEMP/x86-repos" "$RUNNER_TEMP/x86-root" "$RUNNER_TEMP/x86-cache" "$RUNNER_TEMP/x86-downloads"
+          x86path="$(realpath "$RUNNER_TEMP/x86-out/termux-main")"
+          x86key="$(realpath "$RUNNER_TEMP/x86-out/fixture-public.gpg")"
+          printf '[termux-main]\nname=Signed x86_64 main canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$x86path" "$x86key" > "$RUNNER_TEMP/x86-repos/pipeline.repo"
+          rpm --root "$RUNNER_TEMP/x86-root" --initdb
+          rpm --root "$RUNNER_TEMP/x86-root" --import "$x86key"
+          sudo dnf --installroot="$RUNNER_TEMP/x86-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/x86-repos" --setopt="cachedir=$RUNNER_TEMP/x86-cache" \
+            --disablerepo='*' --enablerepo=termux-main install --downloadonly \
+            --downloaddir="$RUNNER_TEMP/x86-downloads" -y snowflake
+          find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache x86-out x86-checkpoint.json x86-work/rpm-cache)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:

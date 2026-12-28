@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "source_registry": "Leonisaurov/termux-nix@0e6b689d757985cc84cf03f33d6fa2ef6a730006",
+  "arch": "x86_64",
+  "source_ids": [
+    "termux-main", "termux-x11", "termux-root", "termux-glibc",
+    "termux-tur", "termux-tur-continuous", "termux-tur-multilib",
+    "termux-tur-on-device", "termux-tur-hacking", "termux-tur-nightly"
+  ],
+  "limits": {"packages": 4, "deb_bytes": 131072},
+  "batches": [
+    {"id": "x86-main-smoke", "packages": [{"source": "termux-main", "name": "snowflake"}]}
+  ]
+}

@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import importlib.machinery
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -41,12 +42,22 @@ def atomic_json(path: Path, value: object) -> None:
     temporary.replace(path)
 
 
+def stage_unsigned(source_path: Path, output_path: Path, expected_sha256: str) -> None:
+    if source_path.is_symlink() or not source_path.is_file() or sha256(source_path) != expected_sha256:
+        raise PipelineError(f"unsigned RPM cache validation failed: {source_path}")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output_path.with_name(output_path.name + ".tmp")
+    shutil.copyfile(source_path, temporary)
+    temporary.replace(output_path)
+
+
 def package_key(source: str, package: dict) -> str:
     return "/".join((source, package["Package"], package["Version"], package["Architecture"]))
 
 
 def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
-              work: Path, output: Path, checkpoint_path: Path) -> dict:
+              work: Path, output: Path, checkpoint_path: Path,
+              roll_forward: bool = False) -> dict:
     config = json.loads(config_path.read_text())
     plan = json.loads(plan_path.read_text())
     sources = config["sources"]
@@ -98,16 +109,32 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         checkpoint = json.loads(checkpoint_path.read_text())
         for field, expected in (("schema", 1), ("arch", arch),
                                 ("source_registry", config["source_registry"]),
-                                ("plan_sha256", plan_hash),
-                                ("converter_sha256", converter_hashes),
-                                ("source_snapshots", snapshots)):
+                                ("plan_sha256", plan_hash)):
             if checkpoint.get(field) != expected:
                 raise PipelineError(f"checkpoint {field} differs; start a new checkpoint for this snapshot")
+        converter_changed = checkpoint.get("converter_sha256") != converter_hashes
+        snapshots_changed = checkpoint.get("source_snapshots") != snapshots
+        if (converter_changed or snapshots_changed) and not roll_forward:
+            raise PipelineError("signed source snapshot or converter changed; use --roll-forward to create a new checkpoint generation")
+        if converter_changed or snapshots_changed:
+            previous_rows = checkpoint.get("packages", {})
+            retained = {}
+            if not converter_changed:
+                for key, row in previous_rows.items():
+                    if (row.get("snapshot_id") == snapshots.get(row.get("source"), {}).get("snapshot_id")
+                            and row.get("converter_sha256") == converter_hashes):
+                        retained[key] = row
+            checkpoint = {
+                "schema": 1, "arch": arch, "source_registry": config["source_registry"],
+                "plan_sha256": plan_hash, "converter_sha256": converter_hashes,
+                "source_snapshots": snapshots, "packages": retained,
+                "batches": {}, "generation": int(checkpoint.get("generation", 0)) + 1,
+            }
     else:
         checkpoint = {
             "schema": 1, "arch": arch, "source_registry": config["source_registry"],
             "plan_sha256": plan_hash, "converter_sha256": converter_hashes,
-            "source_snapshots": snapshots, "packages": {}, "batches": {},
+            "source_snapshots": snapshots, "packages": {}, "batches": {}, "generation": 0,
         }
 
     batch = batches[batch_id]
@@ -167,14 +194,20 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         snapshot_id = snapshots[source_id]["snapshot_id"]
         existing = checkpoint["packages"].get(key)
         rpm_dir = output / source_id
+        cache_dir = work / "rpm-cache" / source_id
         _, rpm_version, rpm_release = APT.rpm_version(package["Version"])
         rpm_arch = arch if package["Architecture"] != "all" else "noarch"
-        rpm_path = rpm_dir / f"{package['Package']}-{rpm_version}-{rpm_release}.{rpm_arch}.rpm"
+        rpm_name = f"{package['Package']}-{rpm_version}-{rpm_release}.{rpm_arch}.rpm"
+        rpm_path = rpm_dir / rpm_name
+        cached_rpm = cache_dir / rpm_name
         if existing:
             if (existing["snapshot_id"] != snapshot_id
                     or existing["deb_sha256"] != package["SHA256"]):
                 raise PipelineError(f"checkpoint package identity changed: {key}")
-            if rpm_path.is_file() and sha256(rpm_path) == existing["rpm_sha256_unsigned"]:
+            if (existing.get("converter_sha256") == converter_hashes
+                    and cached_rpm.is_file()
+                    and sha256(cached_rpm) == existing["rpm_sha256_unsigned"]):
+                stage_unsigned(cached_rpm, rpm_path, existing["rpm_sha256_unsigned"])
                 resumed += 1
                 continue
 
@@ -186,15 +219,19 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         if hashlib.sha256(data).hexdigest() != package["SHA256"]:
             raise PipelineError(f"{key}: DEB digest differs from signed index")
         deb_path.write_bytes(data)
-        rpm_dir.mkdir(parents=True, exist_ok=True)
-        rpm_path = APT.write_rpm(package, deb_path, rpm_dir, package_work, arch)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cached_rpm = APT.write_rpm(package, deb_path, cache_dir, package_work, arch)
+        rpm_path = rpm_dir / cached_rpm.name
+        rpm_sha = sha256(cached_rpm)
+        stage_unsigned(cached_rpm, rpm_path, rpm_sha)
         row = {
             "source": source_id, "abi": source["abi"], "priority": source["priority"],
             "trust": source["trust"], "name": package["Package"],
             "version": package["Version"], "architecture": package["Architecture"],
             "deb_size": int(package["Size"]),
             "deb_sha256": package["SHA256"], "snapshot_id": snapshot_id,
-            "rpm_filename": rpm_path.name, "rpm_sha256_unsigned": sha256(rpm_path),
+            "converter_sha256": converter_hashes,
+            "rpm_filename": rpm_path.name, "rpm_sha256_unsigned": rpm_sha,
             "batch_ids": sorted(set((existing or {}).get("batch_ids", [])) | {batch_id}),
             "dependencies": dependency_map.get(key, []),
         }
@@ -232,6 +269,8 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--roll-forward", action="store_true",
+                        help="verify the new signed snapshots, then start a new checkpoint generation")
     args = parser.parse_args()
     args.config = args.config.resolve()
     args.plan = args.plan.resolve()
@@ -240,7 +279,7 @@ def main() -> int:
     args.checkpoint = args.checkpoint.resolve()
     try:
         result = run_batch(args.config, args.plan, args.batch, args.arch,
-                           args.work, args.out, args.checkpoint)
+                           args.work, args.out, args.checkpoint, args.roll_forward)
     except (PipelineError, CANARY.CanaryError, APT.ConversionError, OSError,
             KeyError, ValueError, json.JSONDecodeError) as error:
         print(f"apt-source-pipeline: {error}", file=sys.stderr)
