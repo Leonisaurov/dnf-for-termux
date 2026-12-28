@@ -127,7 +127,6 @@ jobs:
           mkdir -p "$HOME/rpmdb"
           rpm --define "_dbpath $HOME/rpmdb" --initdb
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/stage-rpm-public.asc"
-          rpm --define "_dbpath $HOME/rpmdb" --import "$GITHUB_WORKSPACE/config/termux-rpm.gpg"
           ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 \
             --out "$RUNNER_TEMP/bootstrap-out" --work "$RUNNER_TEMP/bootstrap-work" \
             --sign-key "$HOME/rpmdb" \
