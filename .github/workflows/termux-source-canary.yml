@@ -84,8 +84,7 @@ jobs:
           done
           cp "$RUNNER_TEMP/canary-public.gpg" source-canary-out/fixture-public.gpg
           mkdir -p "$RUNNER_TEMP/canary-repos" "$RUNNER_TEMP/dnf-root" \
-            "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-cache" \
-            "$RUNNER_TEMP/dnf-repogpg"
+            "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-cache"
           repo_path="$(realpath source-canary-out/termux-tur-multilib)"
           key_path="$(realpath source-canary-out/fixture-public.gpg)"
           cat > "$RUNNER_TEMP/canary-repos/canary.repo" <<EOF
@@ -95,21 +94,41 @@ jobs:
           enabled=1
           gpgcheck=1
           repo_gpgcheck=1
+          skip_if_unavailable=0
           gpgkey=file://$key_path
           metadata_expire=0
           EOF
           rpm --root "$RUNNER_TEMP/dnf-root" --initdb
           rpm --root "$RUNNER_TEMP/dnf-root" --import "$key_path"
+          repomd="$repo_path/repodata/repomd.xml"
+          cp "$repomd" "$RUNNER_TEMP/repomd.xml.valid"
+          printf '\n<!-- tampered for fail-closed check -->\n' >> "$repomd"
+          set +e
           sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
             --setopt="reposdir=$RUNNER_TEMP/canary-repos" \
             --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
-            --setopt="gpgdir=$RUNNER_TEMP/dnf-repogpg" \
             --setopt=install_weak_deps=False --disablerepo='*' \
-            --enablerepo=canary-multilib --refresh repoquery --requires bin32-iconv
+            --enablerepo=canary-multilib --refresh -y repoquery --requires bin32-iconv \
+            > "$RUNNER_TEMP/tampered-dnf.log" 2>&1
+          tampered_status=$?
+          set -e
+          mv "$RUNNER_TEMP/repomd.xml.valid" "$repomd"
+          if [ "$tampered_status" -eq 0 ]; then
+            cat "$RUNNER_TEMP/tampered-dnf.log"
+            echo 'DNF accepted modified repomd.xml despite repo_gpgcheck=1' >&2
+            exit 1
+          fi
+          grep -E 'Bad GPG signature|GPG signature verification' "$RUNNER_TEMP/tampered-dnf.log"
+          repoquery_output="$(sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
+            --setopt="reposdir=$RUNNER_TEMP/canary-repos" \
+            --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
+            --setopt=install_weak_deps=False --disablerepo='*' \
+            --enablerepo=canary-multilib --refresh -y repoquery --requires bin32-iconv)"
+          printf '%s\n' "$repoquery_output"
+          grep -Fx 'lib32-libiconv = 1.17-0' <<< "$repoquery_output"
           sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
             --setopt="reposdir=$RUNNER_TEMP/canary-repos" \
             --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
-            --setopt="gpgdir=$RUNNER_TEMP/dnf-repogpg" \
             --setopt=install_weak_deps=False --disablerepo='*' \
             --enablerepo=canary-multilib install --downloadonly \
             --downloaddir="$RUNNER_TEMP/dnf-downloads" -y bin32-iconv
