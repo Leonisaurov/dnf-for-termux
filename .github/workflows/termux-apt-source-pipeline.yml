@@ -2,7 +2,9 @@ name: termux-apt-source-pipeline
 
 on:
   push:
-    branches: [feat/resumable-apt-source-pipeline]
+    branches:
+      - feat/resumable-apt-source-pipeline
+      - qualify/dnf-integration-candidate-2026-12-28
     paths:
       - ".github/workflows/termux-apt-source-pipeline.yml"
       - "scripts/resume-apt-source-pipeline.py"
