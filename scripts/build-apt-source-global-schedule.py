@@ -98,6 +98,27 @@ def build_global_schedule(inventory: dict) -> dict:
     deferred = []
     accepted_stages = []
 
+    # The executor validates checkpoint + new RPM identities cumulatively.
+    # Keep the schedule equally conservative across every job, rather than only
+    # checking conflicts inside an SCC/batch.
+    by_install_name: dict[str, list[str]] = {}
+    for key, (_source, package) in by_key.items():
+        by_install_name.setdefault(package["Package"], []).append(key)
+    for name, keys in sorted(by_install_name.items()):
+        install_identities = set()
+        for key in keys:
+            source, package = by_key[key]
+            install_identities.add((
+                CANARY.APT.rpm_version(package["Version"]), package["Architecture"],
+                inventory["source_abis"][source], source, package["SHA256"],
+            ))
+        if len(install_identities) > 1:
+            ordered = sorted(keys)
+            deferred_keys.update(ordered)
+            deferred.append({"conversion_keys": ordered,
+                             "reason": "global-install-identity-conflict",
+                             "package_name": name})
+
     for stage in stages:
         keys = stage["package_keys"]
         size = sum(int(by_key[key][1]["Size"]) for key in keys)
@@ -186,6 +207,11 @@ def build_global_schedule(inventory: dict) -> dict:
     root_bytes = sum(int(by_key[key][1]["Size"]) for root in roots for key in root["package_keys"])
     unique_pending = [key for key in by_key if key not in prior and key not in deferred_keys]
     unique_bytes = sum(int(by_key[key][1]["Size"]) for key in unique_pending)
+    global_conflict_names = sorted({row["package_name"] for row in deferred
+                                    if row["reason"] == "global-install-identity-conflict"})
+    global_conflict_keys = {key for row in deferred
+                            if row["reason"] == "global-install-identity-conflict"
+                            for key in row["conversion_keys"]}
     for root in roots:
         root["deferred"] = any(key in deferred_keys for key in root["package_keys"])
         if root["deferred"]:
@@ -211,10 +237,15 @@ def build_global_schedule(inventory: dict) -> dict:
             "root_package_references_before_dedup": total_root_refs,
             "root_deb_bytes_before_dedup": root_bytes,
             "unique_conversion_identities": len(by_key),
-            "verified_prior_reuse": len(prior),
+            "verified_prior_reuse": len(prior - deferred_keys),
             "new_unique_conversions": len(unique_pending),
             "new_unique_deb_bytes": unique_bytes,
             "scheduled_batches": len(batches), "scheduled_jobs": len(jobs),
+            "global_conflict_names": len(global_conflict_names),
+            "global_conflict_deferred_roots": sum(
+                any(key in global_conflict_keys for key in root["package_keys"])
+                for root in roots
+            ),
             "deferred_unique_conversions": len(deferred_keys | set(hard_cap_packages)),
         },
     }

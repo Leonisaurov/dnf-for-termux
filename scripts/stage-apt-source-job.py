@@ -17,6 +17,19 @@ GLOBAL = importlib.machinery.SourceFileLoader(
 PIPELINE = PLANNER.PIPELINE
 
 
+def validate_saved_schedule(schedule: dict, arch: str, requested_limits: dict) -> None:
+    if schedule.get("arch") != arch:
+        raise SystemExit("saved schedule architecture differs; use a separate work directory")
+    saved = schedule.get("limits", {})
+    if saved != requested_limits:
+        raise SystemExit(
+            "saved schedule caps differ from requested caps; "
+            f"saved={json.dumps(saved, sort_keys=True)} "
+            f"requested={json.dumps(requested_limits, sort_keys=True)}; "
+            "use a fresh work directory to create a different immutable schedule"
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "config/termux-apt-sources.json")
@@ -50,8 +63,12 @@ def main() -> int:
         PIPELINE.atomic_json(schedule_path, schedule)
         print(f"saved schedule: {schedule_path}")
     schedule = json.loads(schedule_path.read_text())
-    if schedule.get("arch") != args.arch:
-        raise SystemExit("saved schedule architecture differs; use a separate work directory")
+    validate_saved_schedule(schedule, args.arch, {
+        "packages": args.max_packages,
+        "deb_bytes": args.max_deb_bytes,
+        "single_package_bytes": args.max_single_package_bytes,
+        "job_deb_bytes": args.max_job_deb_bytes,
+    })
     if args.list:
         print(json.dumps({"totals": schedule["totals"], "jobs": schedule["jobs"]}, sort_keys=True))
         return 0

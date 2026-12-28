@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -160,6 +161,48 @@ class ResumablePipelineTests(unittest.TestCase):
         with patch.object(self, "resolve", resolve):
             with self.assertRaisesRegex(PIPELINE.PipelineError, "verified unsigned RPM cache"):
                 self.execute_batch("two")
+
+    def test_dependency_prerequisite_transfers_to_fresh_workdir(self):
+        plan = json.loads(self.plan.read_text())
+        plan["batches"][1]["prerequisites"] = [{
+            "source": "main", "name": "first", "version": "1.0-1", "architecture": "aarch64"
+        }]
+        self.plan.write_text(json.dumps(plan))
+        real_resolve = self.resolve
+
+        def resolve(source_id, seed, indexes, sources, arch):
+            if seed["Package"] == "second":
+                return [("main", self.records["first"]), ("main", seed)]
+            return real_resolve(source_id, seed, indexes, sources, arch)
+
+        with patch.object(self, "resolve", resolve):
+            first = self.execute_batch("one")
+        self.assertEqual(first["converted"], 1)
+        first_checkpoint = json.loads(self.checkpoint.read_text())
+
+        fresh_work = self.root / "fresh-work"
+        fresh_out = self.root / "fresh-out"
+        fresh_checkpoint = self.root / "fresh-checkpoint.json"
+        fresh_work.mkdir()
+        (fresh_work / "rpm-cache").mkdir()
+        shutil.copytree(self.work / "rpm-cache", fresh_work / "rpm-cache", dirs_exist_ok=True)
+        fresh_checkpoint.write_text(json.dumps(first_checkpoint))
+        with (patch.object(PIPELINE.CANARY, "source_packages", self.sources),
+              patch.object(PIPELINE.CANARY, "latest_package", self.latest),
+              patch.object(PIPELINE.CANARY, "resolve_dependency_closure", resolve),
+              patch.object(PIPELINE.CANARY, "validate_selection_consistency"),
+              patch.object(PIPELINE.CANARY, "source_conflicts", return_value=[]),
+              patch.object(PIPELINE.CANARY, "fetch", self.fetch),
+              patch.object(PIPELINE.APT, "write_rpm", self.write_rpm)):
+            second = PIPELINE.run_batch(
+                self.config, self.plan, "two", "aarch64", fresh_work, fresh_out,
+                fresh_checkpoint,
+            )
+        self.assertEqual((second["converted"], second["prerequisites"]), (1, 1))
+        self.assertTrue(any((fresh_out / "main").glob("first-*.aarch64.rpm")))
+        manifest = json.loads((fresh_out / "source-manifest.json").read_text())
+        self.assertEqual(manifest["package_count"], 2)
+        self.assertEqual({row["name"] for row in manifest["packages"]}, {"first", "second"})
 
     def test_large_singleton_requires_explicit_plan_cap(self):
         large_payload = b"large but bounded package"

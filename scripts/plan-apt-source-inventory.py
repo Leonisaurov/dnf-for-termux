@@ -439,6 +439,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
     return {
         "schema": 1, "arch": arch, "source_registry": config["source_registry"],
         "source_ids": sorted(sources),
+        "source_abis": {source_id: sources[source_id]["abi"] for source_id in sorted(sources)},
         "verified_sources": verified, "source_snapshots": snapshots,
         "converter_identity": converter, "source_counts": source_records,
         "verified_prior_conversion_keys": sorted(verified_prior_conversion_keys),

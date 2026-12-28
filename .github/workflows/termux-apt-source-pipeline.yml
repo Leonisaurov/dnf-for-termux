@@ -5,6 +5,7 @@ on:
     branches:
       - feat/resumable-apt-source-pipeline
       - qualify/dnf-integration-candidate-2026-12-28
+      - fix/global-schedule-context-gates
     paths:
       - ".github/workflows/termux-apt-source-pipeline.yml"
       - "scripts/resume-apt-source-pipeline.py"
@@ -24,6 +25,7 @@ on:
       - "tests/test_apt_source_pipeline.py"
       - "tests/test_apt_source_inventory_planner.py"
       - "tests/test_apt_source_global_schedule.py"
+      - "tests/test_stage_apt_source_job.py"
 
 permissions:
   contents: read
@@ -40,7 +42,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core python3-rpm
       - name: Run source pipeline regression tests
-        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary tests.test_apt_source_global_schedule -v
+        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_stage_apt_source_job -v
       - name: Verify signed sources and perform two incremental batches
         run: |
           set -euo pipefail
@@ -54,7 +56,7 @@ jobs:
           python3 scripts/build-apt-source-global-schedule.py \
             --inventory-plan "$RUNNER_TEMP/aarch64-inventory-plan.json" \
             --out "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["new_unique_conversions"] <= t["root_package_references_before_dedup"]; assert t["new_unique_deb_bytes"] <= t["root_deb_bytes_before_dedup"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["new_unique_conversions"] <= t["root_package_references_before_dedup"]; assert t["new_unique_deb_bytes"] <= t["root_deb_bytes_before_dedup"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]; names={}; [(names.setdefault(p["name"], set()).add((p["version"], p["architecture"], p["source"], p["sha256"]))) for b in d["batches"] for p in b["packages"]]; assert all(len(v)==1 for v in names.values()), "runnable global schedule contains conflicting install identities"; print(json.dumps({k:t[k] for k in ("scheduled_batches","scheduled_jobs","global_conflict_names","global_conflict_deferred_roots","deferred_unique_conversions")},sort_keys=True))' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
           global_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["batches"][0]["id"])' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json")"
           global_result="$(python3 scripts/stage-apt-source-job.py --arch aarch64 \
             --batch-id "$global_batch" --work "$RUNNER_TEMP/global-work" \
