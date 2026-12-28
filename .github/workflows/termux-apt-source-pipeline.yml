@@ -127,10 +127,9 @@ jobs:
           sudo dnf --installroot="$RUNNER_TEMP/dnf-root" --releasever=1 \
             --setopt="reposdir=$RUNNER_TEMP/repos" --setopt="cachedir=$RUNNER_TEMP/dnf-cache" \
             --setopt=install_weak_deps=False --disablerepo='*' --enablerepo="$enabled_csv" install --downloadonly \
-            --downloaddir="$RUNNER_TEMP/downloads" -y snowflake xorg-fonts-alias authbind \
-            libltdl-glibc hello-tur hello-tur-continuous bin32-iconv hello-tur-on-device nbtscan hello-tur-nightly
+            --downloaddir="$RUNNER_TEMP/downloads" -y snowflake xcape bfm
           mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
-          test "${#downloads[@]}" -ge 10
+          test "${#downloads[@]}" -eq 3
           for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
           (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
