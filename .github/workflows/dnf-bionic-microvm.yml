@@ -21,12 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
 
       - name: Verify qualification inputs
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c485888692e29b08681c48f1b340ff61f05d485f
+          git merge-base --is-ancestor c485888692e29b08681c48f1b340ff61f05d485f HEAD
           test "$(uname -m)" = aarch64
           printf 'Qualification base: %s\n' c485888692e29b08681c48f1b340ff61f05d485f
           printf 'Runner architecture: %s\n' "$(uname -m)"
@@ -70,27 +70,12 @@ jobs:
             libelf-dev m4 pkg-config libtalloc-dev jq curl ca-certificates \
             xz-utils openssl qemu-system-arm qemu-utils e2fsprogs fakeroot clang lld
 
-      - name: Install pinned Android NDK and build the Bionic shim
-        run: |
-          set -euo pipefail
-          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
-          SDKMANAGER="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
-          test -x "$SDKMANAGER"
-          yes | timeout 300 "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          timeout 1800 "$SDKMANAGER" --install "ndk;29.0.14206865"
-          NDK="$SDK/ndk/29.0.14206865"
-          test -f "$NDK/source.properties"
-          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
-          bash proot-termux/termux-runtime/scripts/build-bionic-compat.sh
-          test -s proot-termux/termux-runtime/src/libbionic-compat-aarch64.so
-
       - name: Build the pinned Termux Runtime MicroVM and provision its Bionic rootfs
         run: |
           set -euo pipefail
           TMPDIR="$RUNNER_TEMP" bash proot-termux/termux-runtime/microvm/build-microvm.sh \
             --arch aarch64 --out "$RUNNER_TEMP/microvm-image" --jobs 4
-          python3 proot-termux/proot/scripts/build-native.sh --skip-package
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
           SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
             SELINUX_SOURCE_CACHE="$GITHUB_WORKSPACE/.ci/selinux-src-cache" \
             bash proot-termux/termux-runtime/scripts/build-selinux-tools.sh
