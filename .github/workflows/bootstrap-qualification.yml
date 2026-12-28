@@ -37,6 +37,7 @@ jobs:
           key_fpr="$(gpg --batch --with-colons --list-secret-keys \
             | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
           [ -n "$key_fpr" ]
+          echo "RPM_SIGNING_FINGERPRINT=$key_fpr" >> "$GITHUB_ENV"
           gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/ephemeral-rpm-key.asc"
           mkdir -p "$HOME/rpmdb"
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/ephemeral-rpm-key.asc"

@@ -84,6 +84,9 @@ SUDO="${SUDO:-}"
 # Clave pública del repo dnf-for-termux (fingerprint fijo, m5).
 GPG_KEY_FINGERPRINT="E4AC7735BD60196E19123DB6247EEE5F6AA25EC9"
 GPG_KEY_NAME="dnf-for-termux"
+# Optional signing identity override for isolated qualification runs. The
+# repository metadata trust key above remains pinned and is never overridden.
+RPM_SIGNING_FINGERPRINT="${RPM_SIGNING_FINGERPRINT:-$GPG_KEY_FINGERPRINT}"
 
 # Wrapper pkg → dnf5 (config/pkg.dnf5): termux-tools instala $PREFIX/bin/pkg que
 # despacha a pacman (inexistente en el bootstrap) vía termux-setup-package-manager
@@ -247,9 +250,10 @@ download_pkgs() {
 # --- firma (paso 4, C4/M9) ---------------------------------------------------
 sign_rpms() {
   log "  firmando RPMs convertidos (siempre; no existe --no-sign — M9)"
-  # 1. clave privada en ~/.gnupg con el fingerprint fijo (m5)
-  if ! gpg --batch --list-keys --with-colons "$GPG_KEY_FINGERPRINT" >/dev/null 2>&1; then
-    die "falta la clave privada '$GPG_KEY_FINGERPRINT' en ~/.gnupg (impórtala: gpg --batch --import <clave.asc>)"
+  # 1. clave privada en ~/.gnupg con identidad fija, o la identidad efímera
+  # explícita del workflow de qualification. La confianza del repo sigue fijada.
+  if ! gpg --batch --list-secret-keys --with-colons "$RPM_SIGNING_FINGERPRINT" >/dev/null 2>&1; then
+    die "falta la clave privada '$RPM_SIGNING_FINGERPRINT' en ~/.gnupg (impórtala: gpg --batch --import <clave.asc>)"
   fi
   # 2. macros de firma (patrón probado de deploy.yml, C4): %__gpg_sign_cmd en
   #    ~/.rpmmacros (escape %% en el printf para expansión DIFERIDA), gpg con
