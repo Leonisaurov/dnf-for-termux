@@ -101,9 +101,7 @@ records RPM dependency metadata, and uses DNF download-only against the exact
 bootstrap and isolated signed TUR repository before spending time on the
 MicroVM build. The retry's intended guest gate installs hello-tur, runs its
 executable, rejects a tampered cached RPM, undoes the transaction, and
-compares sorted installed NEVRA inventories. These checks remain unverified
-until that one retry completes. This qualification is not evidence of
-physical Android behavior.
+compares sorted installed NEVRA inventories. At that point the guest gate was still unverified. This qualification is not evidence of physical Android behavior.
 
 The retry run 52399269315, job 162083279446, passed prerequisite checks,
 artifact wrapper and inner hashes, GPG manifest/repository verification,
@@ -126,3 +124,33 @@ and 56 blocked records (30, 12, and 14 in those same categories). Resolving
 those records, staging the complete catalog, and any production repository
 publication remain separate work. The candidate does not claim full-catalog
 or production readiness.
+
+
+## Final bounded runtime result
+
+The prerequisite-corrected run 52399800461, job 162085063070, used workflow
+commit 92baa833f43c1c2a21d752fa5c746ca148329756. It reached the pinned
+ARM64 Android/Bionic, SELinux-enforcing MicroVM (proot-termux
+0317fa618432d7350f2f2d7a4bc941144cde5643; kernel SHA-256
+83d5c24dfa9d9c7d913aa195588bc02098d0804eae679140f869b41425ca4331).
+The exact bootstrap wrapper and inner hashes and the merged ARM64 source
+artifact wrapper and inner hashes recorded above matched. Signed manifest,
+repository metadata, and selected RPM verification passed. The guest reported
+DNF5/libdnf5 5.4.2.1, loaded the signed TUR repository after importing its
+fixture public key, and selected hello-tur-0.3-0.aarch64.
+
+The real RPM transaction then failed closed before installing hello-tur.
+RPM reported directory ownership conflicts for the shared Termux prefix and
+share directories against installed packages including libsmartcols,
+libblkid, libmount, xz-utils, bzip2, ncurses-ui-libs, curl, and file. This
+is a package ownership/integration blocker, not a DNF launch or repository
+signature failure. The package was not installed or executed. The guest
+tampered-cache rejection, DNF history undo, and post-undo sorted NEVRA
+comparison therefore did not run. The expected “Hello TUR.” output was only
+checked in package metadata/static binary inspection, not observed from
+execution.
+
+The CI uploaded partial evidence artifact 18093518430, wrapper SHA-256
+bb86395916f21346bfc1a8e20346232f4d1fba97119fbe80bc0ded7a3d97c046.
+The runner cleanup completed. No further runtime attempt was made. This is
+genuine isolated MicroVM evidence, not a physical-device test.
