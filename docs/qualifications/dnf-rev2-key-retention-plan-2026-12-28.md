@@ -48,3 +48,25 @@ workspace and does not alter the branch recipe or published repository.
 The resulting RPM has the same NEVRA as the old artifact and is a separate
 test artifact with a different signature. It is evidence for the immutable
 compiled revision-2 payload only. It is not a production RPM or release.
+
+## Completed run evidence
+
+The successful qualification was run `52390090698`, job `162052143955`, at
+workflow head `4da00b8b90760c11f9f2bb1955e74e151f89dbb0` on the dedicated
+branch. The source package SHA-256 was
+`3b6aabb4c7a9512f1cc40c7876c4f22c66a24b193bade127a76ce914644a7042`.
+The separately signed RPM is `dnf5-5.4.2.1-2.aarch64.rpm`, SHA-256
+`e97c3563b3e6c2ed278dff6fd49138746caef7c959292a2385eff1eb5295a737`.
+Its ephemeral test public key fingerprint is
+`72B84267DB634D5241A415CEFCCEC502A960067C`, and the public key SHA-256 is
+`c0e5f41f313f310f1c7bd2a32449edeb74d38ffb48a661d637ca0d8602523093`.
+
+The private-safe evidence artifact is `18091176036`, SHA-256
+`52b6abdcd2977a14827817d4bbb7bf76ba137b725a3a8beded294ea416d1a5cf`. It
+contains the RPM and public key, their checksums, clean-keyring negative and
+positive signature results, payload equivalence result, bootstrap checksum,
+and guest evidence. The guest gate passed on ARM64 Bionic with SELinux
+enforcing: `dnf5 --version`, the pinned repository key check, signed canary
+install and execution, tampered RPM rejection, DNF history undo, and restored
+sorted installed-NEVRA inventory. The RPM database integrity check is separate
+from that inventory comparison.
