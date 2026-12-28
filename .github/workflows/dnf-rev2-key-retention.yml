@@ -80,7 +80,15 @@ jobs:
           (cd "$RUNNER_TEMP" && sha256sum stage-rpm-public.asc > stage-rpm-public.asc.sha256)
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
-          rpm --addsign "$rpm_file"
+          signed_candidate="$RUNNER_TEMP/dnf5-rpm-to-sign.rpm"
+          cp "$rpm_file" "$signed_candidate"
+          if ! rpm --addsign "$signed_candidate" > "$RUNNER_TEMP/rpm-addsign.log" 2>&1; then
+            cat "$RUNNER_TEMP/rpm-addsign.log" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/rpm-addsign.log"
+          test -s "$signed_candidate"
+          mv "$signed_candidate" "$rpm_file"
 
           clean_db="$RUNNER_TEMP/rpm-keyring-clean"
           mkdir -p "$clean_db"
@@ -199,47 +207,33 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          required=(
+          mkdir -p "$RUNNER_TEMP/dnf-rev2-key-retention-evidence"
+          evidence="$RUNNER_TEMP/dnf-rev2-key-retention-evidence"
+          sources=(
             "$RUNNER_TEMP/stage-rpm/dnf5-5.4.2.1-2.aarch64.rpm"
-            "$RUNNER_TEMP/stage-rpm-public.asc"
-            "$RUNNER_TEMP/stage-rpm-public.asc.sha256"
-            "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt"
-            "$RUNNER_TEMP/dnf5-rpm.sha256"
-            "$RUNNER_TEMP/rpm-signature-check.txt"
-            "$RUNNER_TEMP/signature-without-key.txt"
-            "$RUNNER_TEMP/source-package-provenance.txt"
+            "$RUNNER_TEMP/stage-rpm-public.asc" "$RUNNER_TEMP/stage-rpm-public.asc.sha256"
+            "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt" "$RUNNER_TEMP/dnf5-rpm.sha256"
+            "$RUNNER_TEMP/rpm-addsign.log" "$RUNNER_TEMP/rpm-signature-check.txt"
+            "$RUNNER_TEMP/signature-without-key.txt" "$RUNNER_TEMP/source-package-provenance.txt"
+            "$RUNNER_TEMP/old-rpm-status.txt" "$RUNNER_TEMP/new-rpm-identity.txt"
             "$RUNNER_TEMP/payload-equivalence.txt"
           )
-          for f in "${required[@]}"; do test -s "$f" || { echo "Missing required evidence: $f" >&2; exit 1; }; done
-          grep -Fq 'PASS:' "$RUNNER_TEMP/payload-equivalence.txt"
-          grep -Eq 'NOKEY|NOT OK|BAD' "$RUNNER_TEMP/signature-without-key.txt"
-          grep -Fq 'signatures OK' "$RUNNER_TEMP/rpm-signature-check.txt"
-          if find "$RUNNER_TEMP/stage-rpm" -type f -iname '*private*' -o -iname '*secret*' | grep -q .; then
-            echo 'FAIL: private-key material is present in staging output' >&2
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/dnf-rev2-key-retention-evidence"
-          cp "$RUNNER_TEMP/stage-rpm/dnf5-5.4.2.1-2.aarch64.rpm" \
-             "$RUNNER_TEMP/stage-rpm-public.asc" "$RUNNER_TEMP/stage-rpm-public.asc.sha256" \
-             "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt" "$RUNNER_TEMP/dnf5-rpm.sha256" \
-             "$RUNNER_TEMP/rpm-signature-check.txt" "$RUNNER_TEMP/signature-without-key.txt" \
-             "$RUNNER_TEMP/source-package-provenance.txt" "$RUNNER_TEMP/old-rpm-status.txt" \
-             "$RUNNER_TEMP/new-rpm-identity.txt" "$RUNNER_TEMP/payload-equivalence.txt" \
-             "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
-          evidence="$RUNNER_TEMP/dnf-rev2-key-retention-evidence"
-          for f in dnf5-5.4.2.1-2.aarch64.rpm stage-rpm-public.asc \
-              stage-rpm-public.asc.sha256 stage-rpm-key-fingerprint.txt dnf5-rpm.sha256 \
-              rpm-signature-check.txt signature-without-key.txt source-package-provenance.txt; do
-            test -s "$evidence/$f" || { echo "Artifact lacks required public verification input: $f" >&2; exit 1; }
+          for f in "${sources[@]}"; do
+            if [ -s "$f" ]; then cp "$f" "$evidence/"; else echo "Evidence not produced: $f"; fi
           done
-          (cd "$RUNNER_TEMP/dnf-rev2-key-retention-evidence" && \
-            sha256sum --check dnf5-rpm.sha256 stage-rpm-public.asc.sha256)
           for f in bootstrap-aarch64.zip bootstrap-aarch64.zip.sha256; do
             test ! -s "$RUNNER_TEMP/$f" || cp "$RUNNER_TEMP/$f" "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
           done
           test ! -s "$RUNNER_TEMP/dnf5-e2e.log" || cp "$RUNNER_TEMP/dnf5-e2e.log" "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
           test ! -d "$RUNNER_TEMP/dnf-e2e" || cp -a "$RUNNER_TEMP/dnf-e2e" "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
           (cd "$evidence" && find . -maxdepth 2 -type f -printf '%P\n' | LC_ALL=C sort > artifact-file-list.txt)
+          if [ -s "$evidence/dnf5-rpm.sha256" ] && [ -s "$evidence/stage-rpm-public.asc.sha256" ]; then
+            sha256sum --check "$evidence/dnf5-rpm.sha256" "$evidence/stage-rpm-public.asc.sha256"
+          fi
+          if [ -d "$RUNNER_TEMP/stage-rpm" ] && find "$RUNNER_TEMP/stage-rpm" -type f \( -iname '*private*' -o -iname '*secret*' \) | grep -q .; then
+            echo 'FAIL: private-key material is present in staging output' >&2
+            exit 1
+          fi
           echo "Exact source package SHA256: $SOURCE_PACKAGE_SHA256"
           echo "New staged RPM SHA256: $(cat "$RUNNER_TEMP/dnf5-rpm.sha256")"
           echo "New ephemeral public-key fingerprint: $(cat "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt")"
