@@ -1,6 +1,19 @@
 name: termux-source-canary
 
 on:
+  push:
+    branches:
+      - feat/termux-multisource-slice
+    paths:
+      - ".github/workflows/termux-source-canary.yml"
+      - "scripts/termux-apt-source-canary.py"
+      - "scripts/termux-apt-to-rpm.py"
+      - "scripts/mkrepo.sh"
+      - "config/termux-apt-sources.json"
+      - "config/termux-source-canary.json"
+      - "config/termux-autobuilds.gpg"
+      - "config/tur-autobuilds.gpg"
+      - "tests/test_apt_source_canary.py"
   workflow_dispatch:
 
 permissions:
