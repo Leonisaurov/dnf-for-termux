@@ -50,11 +50,6 @@ jobs:
           coverage="$(python3 scripts/resume-apt-source-pipeline.py --batch coverage-all-apt-sources "${common[@]}")"
           printf '%s\n' "$coverage"
           python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert x["converted"] >= 7 and x["verified_sources"] == 10, x' "$coverage"
-          x86="$(python3 scripts/resume-apt-source-pipeline.py --plan config/termux-source-pipeline-x86_64.json \
-            --arch x86_64 --batch x86-main-smoke --work "$RUNNER_TEMP/x86-work" \
-            --out "$RUNNER_TEMP/x86-out" --checkpoint "$RUNNER_TEMP/x86-checkpoint.json")"
-          printf '%s\n' "$x86"
-          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["package_count"],x["verified_sources"]) == (1,1,10), x' "$x86"
           mapfile -d '' rpms < <(find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0)
           test "${#rpms[@]}" -ge 10
           python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
@@ -70,8 +65,7 @@ jobs:
           rpm --import "$RUNNER_TEMP/pipeline-public.gpg"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
           find "$RUNNER_TEMP/source-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
-          find "$RUNNER_TEMP/x86-out" -type f -name '*.rpm' -print0 | xargs -0 -r rpm --addsign
-          for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/x86-out"; do
+          for out in "$RUNNER_TEMP/source-out"; do
             for rpm_file in "$out"/termux-*/*.rpm; do [ -f "$rpm_file" ] && rpm -K "$rpm_file"; done
           done
           for out in "$RUNNER_TEMP/source-out" "$RUNNER_TEMP/x86-out"; do
@@ -138,22 +132,64 @@ jobs:
           mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
           test "${#downloads[@]}" -ge 10
           for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
-          mkdir -p "$RUNNER_TEMP/x86-repos" "$RUNNER_TEMP/x86-root" "$RUNNER_TEMP/x86-cache" "$RUNNER_TEMP/x86-downloads"
-          x86path="$(realpath "$RUNNER_TEMP/x86-out/termux-main")"
-          x86key="$(realpath "$RUNNER_TEMP/x86-out/fixture-public.gpg")"
-          printf '[termux-main]\nname=Signed x86_64 main canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$x86path" "$x86key" > "$RUNNER_TEMP/x86-repos/pipeline.repo"
-          rpm --root "$RUNNER_TEMP/x86-root" --initdb
-          rpm --root "$RUNNER_TEMP/x86-root" --import "$x86key"
-          sudo dnf --installroot="$RUNNER_TEMP/x86-root" --releasever=1 \
-            --setopt="reposdir=$RUNNER_TEMP/x86-repos" --setopt="cachedir=$RUNNER_TEMP/x86-cache" \
-            --disablerepo='*' --enablerepo=termux-main install --downloadonly \
-            --downloaddir="$RUNNER_TEMP/x86-downloads" -y snowflake
-          find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache x86-out x86-checkpoint.json x86-work/rpm-cache)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: termux-apt-source-pipeline-aarch64
           path: ${{ runner.temp }}/termux-apt-source-pipeline.zip
+          if-no-files-found: error
+          retention-days: 7
+  x86_64-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install x86_64 conversion and DNF tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core
+      - name: Convert a signed x86_64 main package
+        run: |
+          set -euo pipefail
+          result="$(python3 scripts/resume-apt-source-pipeline.py \
+            --plan config/termux-source-pipeline-x86_64.json --arch x86_64 \
+            --batch x86-main-smoke --work "$RUNNER_TEMP/x86-work" \
+            --out "$RUNNER_TEMP/x86-out" --checkpoint "$RUNNER_TEMP/x86-checkpoint.json")"
+          printf '%s\n' "$result"
+          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["package_count"],x["verified_sources"]) == (1,1,10), x' "$result"
+      - name: Sign x86_64 canary and perform DNF download-only transaction
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/x86-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF Termux x86 fixture <fixture@invalid>' rsa2048 sign 1d
+          fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          gpg --batch --armor --export "$fpr" > "$RUNNER_TEMP/x86-public.gpg"
+          rpm --import "$RUNNER_TEMP/x86-public.gpg"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          find "$RUNNER_TEMP/x86-out" -type f -name '*.rpm' -print0 | xargs -0 rpm --addsign
+          python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$RUNNER_TEMP/x86-out"
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/source-manifest.json.asc" "$RUNNER_TEMP/x86-out/source-manifest.json"
+          cp "$RUNNER_TEMP/x86-public.gpg" "$RUNNER_TEMP/x86-out/fixture-public.gpg"
+          bash scripts/mkrepo.sh "$RUNNER_TEMP/x86-out/termux-main"
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/termux-main/repodata/repomd.xml.asc" "$RUNNER_TEMP/x86-out/termux-main/repodata/repomd.xml"
+          mkdir -p "$RUNNER_TEMP/x86-repos" "$RUNNER_TEMP/x86-root" "$RUNNER_TEMP/x86-cache" "$RUNNER_TEMP/x86-downloads"
+          path="$(realpath "$RUNNER_TEMP/x86-out/termux-main")"
+          key="$(realpath "$RUNNER_TEMP/x86-out/fixture-public.gpg")"
+          printf '[termux-main]\nname=Signed x86_64 main canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$path" "$key" > "$RUNNER_TEMP/x86-repos/pipeline.repo"
+          rpm --root "$RUNNER_TEMP/x86-root" --initdb
+          rpm --root "$RUNNER_TEMP/x86-root" --import "$key"
+          sudo dnf --installroot="$RUNNER_TEMP/x86-root" --releasever=1 --setopt="reposdir=$RUNNER_TEMP/x86-repos" \
+            --setopt="cachedir=$RUNNER_TEMP/x86-cache" --disablerepo='*' --enablerepo=termux-main \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/x86-downloads" -y snowflake
+          find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache)
+          sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline-x86_64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: termux-apt-source-pipeline-x86_64
+          path: ${{ runner.temp }}/termux-apt-source-pipeline-x86_64.zip
           if-no-files-found: error
           retention-days: 7
