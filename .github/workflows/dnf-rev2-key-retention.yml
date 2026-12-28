@@ -47,8 +47,9 @@ jobs:
       - name: Repackage unchanged compiled payload with an ephemeral test signer
         run: |
           set -euo pipefail
-          pkg="$RUNNER_TEMP/source-package/dnf5-5.4.2.1-2-aarch64.pkg.tar.xz"
-          test -s "$pkg"
+          find "$RUNNER_TEMP/source-package" -type f -print
+          pkg="$(find "$RUNNER_TEMP/source-package" -type f -name 'dnf5-5.4.2.1-2-aarch64.pkg.tar.xz' -print -quit)"
+          test -n "$pkg" && test -s "$pkg"
           printf '%s  %s\n' "$SOURCE_PACKAGE_SHA256" "$pkg" | sha256sum --check
           test "$(tar -xOf "$pkg" .PKGINFO | awk -F' = ' '$1 == "pkgname" {print $2; exit}')" = dnf5
           test "$(tar -xOf "$pkg" .PKGINFO | awk -F' = ' '$1 == "pkgver" {print $2; exit}')" = 5.4.2.1-2
