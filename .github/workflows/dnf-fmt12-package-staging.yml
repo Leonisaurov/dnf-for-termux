@@ -60,7 +60,7 @@ jobs:
           printf '%s  %s\n' "$FMT_HEADER_SHA256" "$work/extracted/data/data/com.termux/files/usr/include/fmt/base.h" | sha256sum --check
           printf '%s  %s\n' "$FMT_LIBRARY_SHA256" "$work/extracted/data/data/com.termux/files/usr/lib/libfmt.so" | sha256sum --check
 
-      - name: Checkout pinned Termux build system and DNF dependency recipes
+      - name: Checkout pinned Termux build system and overlay project recipes
         run: |
           set -euo pipefail
           repo="$GITHUB_WORKSPACE/termux-packages"
@@ -69,9 +69,11 @@ jobs:
           git -C "$repo" fetch --depth=1 origin "$TERMUX_PACKAGES_COMMIT"
           git -C "$repo" checkout --detach FETCH_HEAD
           test "$(git -C "$repo" rev-parse HEAD)" = "$TERMUX_PACKAGES_COMMIT"
-          for name in libsolv dnf5; do
-            rm -rf -- "$repo/packages/$name"
-            cp -a "packages/$name" "$repo/packages/$name"
+          for recipe in packages/*/; do
+            name="${recipe%/}"
+            destination="$repo/packages/${name##*/}"
+            rm -rf -- "$destination"
+            cp -a -- "$recipe" "$destination"
           done
           echo "Termux packages source: $TERMUX_PACKAGES_COMMIT"
           echo "Termux builder OCI: $TERMUX_BUILDER_IMAGE"
