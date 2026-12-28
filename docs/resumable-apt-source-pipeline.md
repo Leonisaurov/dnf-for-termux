@@ -47,3 +47,13 @@ tampered repomd.xml, and asks DNF to query and download the three-package
 transaction from the staged signed repositories. It is nonpublishing and does
 not use production signing secrets. This canary qualifies the small batch and
 pipeline mechanics, not full repository conversion or Android runtime behavior.
+
+`scripts/plan-apt-source-inventory.py --arch aarch64 --out inventory.json`
+verifies all ten signed indexes, resolves each source's latest package identity
+against the full signed index set, and emits deterministic one-seed bounded
+batches plus complete indexed/eligible/already-identical/blocked/stale counts.
+Older versions, failed dependency or ABI policy checks, and ambiguous providers
+remain explicit in the report. Cross-source same-name rows stay distinct; the
+report includes configured priority and ABI collision decisions. With a
+checkpoint and cache root, only identical snapshot, converter, DEB digest, and
+unsigned RPM bytes count as already identical.

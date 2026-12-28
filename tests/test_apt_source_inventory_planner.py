@@ -1,0 +1,63 @@
+import hashlib
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "apt_inventory_planner", ROOT / "scripts/plan-apt-source-inventory.py"
+)
+PLANNER = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PLANNER)
+
+
+class InventoryPlannerTests(unittest.TestCase):
+    def test_complete_accounting_keeps_source_identity_and_blocked_dependencies(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config_path = Path(temp) / "sources.json"
+            config_path.write_text(json.dumps({"source_registry": "fixture@abc", "sources": {
+                "main": {"abi": "bionic", "priority": 100, "trust": "official",
+                         "distribution": "stable", "component": "main",
+                         "architectures": ["aarch64"], "allowed_dependencies": ["main"],
+                         "cross_abi_policy": "deny", "cross_abi_allowlist": []},
+                "tur": {"abi": "bionic", "priority": 70, "trust": "community",
+                        "distribution": "tur", "component": "tur",
+                        "architectures": ["aarch64"], "allowed_dependencies": ["tur"],
+                        "cross_abi_policy": "deny", "cross_abi_allowlist": []},
+            }}))
+
+            def package(source, name, version, depends=""):
+                data = f"{source}/{name}/{version}".encode()
+                return {"Package": name, "Version": version, "Architecture": "aarch64",
+                        "Filename": f"pool/{name}-{version}.deb", "Size": len(data),
+                        "SHA256": hashlib.sha256(data).hexdigest(), "Depends": depends}
+
+            records = {
+                "main": [package("main", "shared", "1.0-1"), package("main", "shared", "2.0-1"),
+                         package("main", "broken", "1-1", "missing-dep (= 1-1)")],
+                "tur": [package("tur", "shared", "1.5-1")],
+            }
+            proof = {"key_fingerprint": "F" * 40, "inrelease_sha256": "a" * 64,
+                     "index_sha256": "b" * 64}
+            with patch.object(PLANNER.CANARY, "source_packages",
+                              side_effect=lambda source, *_: (records[source], proof)):
+                result = PLANNER.plan_inventory(config_path, "aarch64", 4, 1000)
+
+            self.assertEqual(result["totals"]["indexed_records"], 4)
+            self.assertEqual(result["totals"]["eligible_pending"], 2)
+            self.assertEqual(result["totals"]["blocked"], 2)
+            self.assertEqual({(item["source"], item["name"]) for item in result["eligible_pending"]},
+                             {("main", "shared"), ("tur", "shared")})
+            reasons = {item["reason"] for item in result["blocked"]}
+            self.assertEqual(reasons, {"superseded-version", "dependency-abi-or-collision"})
+            self.assertEqual(result["totals"]["planned_batches"], 2)
+            shared = next(row for row in result["source_name_collisions"] if row["name"] == "shared")
+            self.assertTrue(shared["cross_source"])
+            self.assertEqual(shared["preferred_within_abi"]["bionic"], "main")
+
+
+if __name__ == "__main__":
+    unittest.main()

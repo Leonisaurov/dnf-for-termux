@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/termux-apt-source-pipeline.yml"
       - "scripts/resume-apt-source-pipeline.py"
+      - "scripts/plan-apt-source-inventory.py"
       - "scripts/termux-apt-source-canary.py"
       - "scripts/termux-apt-to-rpm.py"
       - "scripts/mkrepo.sh"
@@ -16,6 +17,7 @@ on:
       - "config/termux-autobuilds.gpg"
       - "config/tur-autobuilds.gpg"
       - "tests/test_apt_source_pipeline.py"
+      - "tests/test_apt_source_inventory_planner.py"
 
 permissions:
   contents: read
@@ -23,7 +25,7 @@ permissions:
 jobs:
   bounded-resume-and-consumer:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install non-publishing tools
@@ -31,11 +33,16 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core python3-rpm
-      - name: Run resume regression tests
-        run: python3 -m unittest tests.test_apt_source_pipeline -v
+      - name: Run source pipeline regression tests
+        run: python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner tests.test_apt_source_canary -v
       - name: Verify signed sources and perform two incremental batches
         run: |
           set -euo pipefail
+          python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
+            --checkpoint "$RUNNER_TEMP/source-checkpoint.json" \
+            --cache-root "$RUNNER_TEMP/source-work/rpm-cache" \
+            --out "$RUNNER_TEMP/aarch64-inventory-plan.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["verified_sources"]) == 10; assert sum(x["indexed"] for x in d["source_counts"].values()) == d["totals"]["indexed_records"]; assert d["totals"]["eligible_pending"] + d["totals"]["already_identical"] + d["totals"]["blocked"] == d["totals"]["indexed_records"]' "$RUNNER_TEMP/aarch64-inventory-plan.json"
           common=(--arch aarch64 --work "$RUNNER_TEMP/source-work" \
             --out "$RUNNER_TEMP/source-out" --checkpoint "$RUNNER_TEMP/source-checkpoint.json")
           first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
@@ -131,7 +138,7 @@ jobs:
           mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
           test "${#downloads[@]}" -eq 3
           for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -152,9 +159,11 @@ jobs:
       - name: Convert a signed x86_64 main package
         run: |
           set -euo pipefail
+          python3 scripts/plan-apt-source-inventory.py --arch x86_64 \
+            --out "$RUNNER_TEMP/x86-inventory-plan.json"
           result="$(python3 scripts/resume-apt-source-pipeline.py \
             --plan config/termux-source-pipeline-x86_64.json --arch x86_64 \
-            --batch x86-main-smoke --work "$RUNNER_TEMP/x86-work" \
+            --batch x86-optional-smoke --work "$RUNNER_TEMP/x86-work" \
             --out "$RUNNER_TEMP/x86-out" --checkpoint "$RUNNER_TEMP/x86-checkpoint.json")"
           printf '%s\n' "$result"
           python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["package_count"],x["verified_sources"]) == (1,1,10), x' "$result"
@@ -172,19 +181,19 @@ jobs:
           python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$RUNNER_TEMP/x86-out"
           gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/source-manifest.json.asc" "$RUNNER_TEMP/x86-out/source-manifest.json"
           cp "$RUNNER_TEMP/x86-public.gpg" "$RUNNER_TEMP/x86-out/fixture-public.gpg"
-          bash scripts/mkrepo.sh "$RUNNER_TEMP/x86-out/termux-main"
-          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/termux-main/repodata/repomd.xml.asc" "$RUNNER_TEMP/x86-out/termux-main/repodata/repomd.xml"
+          bash scripts/mkrepo.sh "$RUNNER_TEMP/x86-out/termux-x11"
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/termux-x11/repodata/repomd.xml.asc" "$RUNNER_TEMP/x86-out/termux-x11/repodata/repomd.xml"
           mkdir -p "$RUNNER_TEMP/x86-repos" "$RUNNER_TEMP/x86-root" "$RUNNER_TEMP/x86-cache" "$RUNNER_TEMP/x86-downloads"
-          path="$(realpath "$RUNNER_TEMP/x86-out/termux-main")"
+          path="$(realpath "$RUNNER_TEMP/x86-out/termux-x11")"
           key="$(realpath "$RUNNER_TEMP/x86-out/fixture-public.gpg")"
-          printf '[termux-main]\nname=Signed x86_64 main canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$path" "$key" > "$RUNNER_TEMP/x86-repos/pipeline.repo"
+          printf '[termux-x11]\nname=Signed x86_64 X11 canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$path" "$key" > "$RUNNER_TEMP/x86-repos/pipeline.repo"
           rpm --root "$RUNNER_TEMP/x86-root" --initdb
           rpm --root "$RUNNER_TEMP/x86-root" --import "$key"
           sudo dnf --installroot="$RUNNER_TEMP/x86-root" --releasever=1 --setopt="reposdir=$RUNNER_TEMP/x86-repos" \
-            --setopt="cachedir=$RUNNER_TEMP/x86-cache" --disablerepo='*' --enablerepo=termux-main \
-            install --downloadonly --downloaddir="$RUNNER_TEMP/x86-downloads" -y snowflake
+            --setopt="cachedir=$RUNNER_TEMP/x86-cache" --disablerepo='*' --enablerepo=termux-x11 \
+            install --downloadonly --downloaddir="$RUNNER_TEMP/x86-downloads" -y xcape
           find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache x86-inventory-plan.json)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline-x86_64.zip"
       - uses: actions/upload-artifact@v4
         with:

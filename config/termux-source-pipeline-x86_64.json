@@ -9,6 +9,6 @@
   ],
   "limits": {"packages": 4, "deb_bytes": 131072},
   "batches": [
-    {"id": "x86-main-smoke", "packages": [{"source": "termux-main", "name": "snowflake"}]}
+    {"id": "x86-optional-smoke", "packages": [{"source": "termux-x11", "name": "xcape"}]}
   ]
 }
