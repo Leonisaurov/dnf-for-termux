@@ -1,0 +1,42 @@
+# Revision-2 DNF5 key-retention qualification
+
+This isolated qualification branch starts from
+`62fd43256766fc6224b3d52bc6bf2ac611837ea3`. It repairs staging evidence for
+the exact revision-2 DNF5 payload; it does not rebuild DNF5 or change a
+production release.
+
+## Immutable payload input
+
+The workflow downloads `dnf5-fmt12-revision2-pacman` from Actions run
+`52261450220`, artifact `18037665739`. It requires the compiled
+`dnf5-5.4.2.1-2-aarch64.pkg.tar.xz` SHA-256 to equal
+`3b6aabb4c7a9512f1cc40c7876c4f22c66a24b193bade127a76ce914644a7042`, then
+converts those unchanged package bytes to RPM. A payload comparison checks
+path, mode, content hash, and symlink target for every file under the Termux
+prefix. This is a package-format conversion, not a DNF5 rebuild.
+
+The previous RPM SHA-256
+`185918fd12da60b22562ab386ac68e16d5be7dc6f89900a770cd21bf61ea366e` remains
+unqualified because its ephemeral public key was omitted from the original
+staging artifact. It is not used as the replacement RPM.
+
+## Signature and runtime evidence
+
+The repair workflow creates a fresh ephemeral test signer. Before publishing
+the private-safe artifact, it verifies that the RPM fails trust validation in
+a clean RPM keyring, imports the matching public key, and then requires
+`rpm -K` to report valid signatures. The artifact retains the public key,
+fingerprint, public-key hash, RPM hash, source-package identity, payload
+equivalence result, and both clean-keyring signature results. Private key
+material stays in the disposable runner and is excluded from artifacts.
+
+The same job generates a staged bootstrap through the project generator and
+runs the existing pinned `proot-termux` ARM64 Bionic MicroVM gate at
+`0317fa618432d7350f2f2d7a4bc941144cde5643`. The gate checks actual `dnf5`
+execution, the pinned repository key, signed `dnf-hello` install and execution,
+history undo, restored sorted installed-NEVRA inventory, and cached RPM
+tamper rejection. This MicroVM is not a physical Android device.
+
+The resulting RPM has the same NEVRA as the old artifact and is a separate
+test artifact with a different signature. It is evidence for the immutable
+compiled revision-2 payload only. It is not a production RPM or release.

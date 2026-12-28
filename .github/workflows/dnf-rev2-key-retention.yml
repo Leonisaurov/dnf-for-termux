@@ -1,0 +1,263 @@
+name: dnf-rev2-key-retention
+
+on:
+  push:
+    branches: [qualify/dnf-rev2-key-retention]
+    paths:
+      - ".github/workflows/dnf-rev2-key-retention.yml"
+      - "scripts/verify-pacman-rpm-payload.py"
+      - ".github/scripts/dnf-bionic-e2e.sh"
+      - "scripts/generate-bootstrap-dnf5.sh"
+      - "scripts/pkg2rpm.sh"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  repackage-and-bionic-microvm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      SOURCE_RUN_ID: "52261450220"
+      SOURCE_ARTIFACT_ID: "18037665739"
+      SOURCE_PACKAGE_SHA256: "3b6aabb4c7a9512f1cc40c7876c4f22c66a24b193bade127a76ce914644a7042"
+      REJECTED_OLD_RPM_SHA256: "185918fd12da60b22562ab386ac68e16d5be7dc6f89900a770cd21bf61ea366e"
+      PROOT_TERMUX_COMMIT: "0317fa618432d7350f2f2d7a4bc941144cde5643"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and verify the immutable compiled revision-2 package
+        uses: actions/download-artifact@v4
+        with:
+          name: dnf5-fmt12-revision2-pacman
+          path: ${{ runner.temp }}/source-package
+          run-id: 52261450220
+          github-token: ${{ github.token }}
+
+      - name: Install packaging, runtime, and MicroVM tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes binutils build-essential bc bison cpio dpkg-dev \
+            file flex gpg libarchive-tools libelf-dev libssl-dev libtalloc-dev m4 \
+            pkg-config python3-rpm qemu-system-arm qemu-utils rpm sqlite3 xz-utils \
+            zstd zip unzip e2fsprogs fakeroot clang lld jq curl ca-certificates openssl
+
+      - name: Repackage unchanged compiled payload with an ephemeral test signer
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/source-package/dnf5-5.4.2.1-2-aarch64.pkg.tar.xz"
+          test -s "$pkg"
+          printf '%s  %s\n' "$SOURCE_PACKAGE_SHA256" "$pkg" | sha256sum --check
+          test "$(tar -xOf "$pkg" .PKGINFO | awk -F' = ' '$1 == "pkgname" {print $2; exit}')" = dnf5
+          test "$(tar -xOf "$pkg" .PKGINFO | awk -F' = ' '$1 == "pkgver" {print $2; exit}')" = 5.4.2.1-2
+          test "$(tar -xOf "$pkg" .PKGINFO | awk -F' = ' '$1 == "arch" {print $2; exit}')" = aarch64
+          mkdir -p "$RUNNER_TEMP/stage-rpm" "$RUNNER_TEMP/source-extract" "$RUNNER_TEMP/rpm-extract"
+          tar -xf "$pkg" -C "$RUNNER_TEMP/source-extract"
+          bash scripts/pkg2rpm.sh "$pkg" "$RUNNER_TEMP/stage-rpm"
+          rpm_file="$RUNNER_TEMP/stage-rpm/dnf5-5.4.2.1-2.aarch64.rpm"
+          test -s "$rpm_file"
+          test "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file")" = dnf5-5.4.2.1-2.aarch64
+          rpm2cpio "$rpm_file" | (cd "$RUNNER_TEMP/rpm-extract" && cpio -idm --quiet)
+          python3 scripts/verify-pacman-rpm-payload.py \
+            "$RUNNER_TEMP/source-extract/data/data/com.termux/files/usr" \
+            "$RUNNER_TEMP/rpm-extract/data/data/com.termux/files/usr" \
+            | tee "$RUNNER_TEMP/payload-equivalence.txt"
+          rpm_sha="$(sha256sum "$rpm_file" | awk '{print $1}')"
+          test "$rpm_sha" != "$REJECTED_OLD_RPM_SHA256"
+
+          export GNUPGHOME="$RUNNER_TEMP/test-signing-gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key \
+            'DNF5 revision-2 payload-equivalence test only' rsa2048 sign 0
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/stage-rpm-public.asc"
+          public_fpr="$(gpg --batch --with-colons --show-keys "$RUNNER_TEMP/stage-rpm-public.asc" | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test "$public_fpr" = "$key_fpr"
+          printf '%s\n' "$key_fpr" > "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt"
+          (cd "$RUNNER_TEMP" && sha256sum stage-rpm-public.asc > stage-rpm-public.asc.sha256)
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          rpm --addsign "$rpm_file"
+
+          clean_db="$RUNNER_TEMP/rpm-keyring-clean"
+          mkdir -p "$clean_db"
+          rpm --define "_dbpath $clean_db" --initdb
+          if rpm --define "_dbpath $clean_db" -K "$rpm_file" > "$RUNNER_TEMP/signature-without-key.txt" 2>&1; then
+            :
+          fi
+          if grep -Fq 'signatures OK' "$RUNNER_TEMP/signature-without-key.txt"; then
+            echo 'FAIL: signed RPM verified before its public key was imported' >&2
+            exit 1
+          fi
+          grep -Eq 'NOKEY|NOT OK|BAD' "$RUNNER_TEMP/signature-without-key.txt"
+          rpm --define "_dbpath $clean_db" --import "$RUNNER_TEMP/stage-rpm-public.asc"
+          rpm --define "_dbpath $clean_db" -K "$rpm_file" | tee "$RUNNER_TEMP/rpm-signature-check.txt"
+          grep -F 'signatures OK' "$RUNNER_TEMP/rpm-signature-check.txt"
+          (cd "$RUNNER_TEMP/stage-rpm" && sha256sum dnf5-5.4.2.1-2.aarch64.rpm > "$RUNNER_TEMP/dnf5-rpm.sha256")
+          printf 'source_run_id=%s\nsource_artifact_id=%s\nsource_package_sha256=%s\n' \
+            "$SOURCE_RUN_ID" "$SOURCE_ARTIFACT_ID" "$SOURCE_PACKAGE_SHA256" \
+            > "$RUNNER_TEMP/source-package-provenance.txt"
+          printf 'old_revision2_rpm_sha256=%s\nqualification_status=unqualified_missing_original_public_key\n' \
+            "$REJECTED_OLD_RPM_SHA256" > "$RUNNER_TEMP/old-rpm-status.txt"
+          printf 'new_rpm_nevra=%s\nnew_rpm_sha256=%s\npublic_key_fingerprint=%s\n' \
+            "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file")" \
+            "$rpm_sha" "$key_fpr" > "$RUNNER_TEMP/new-rpm-identity.txt"
+
+      - name: Generate the bootstrap with only public test verification material
+        env:
+          SUDO: sudo
+        run: |
+          set -euo pipefail
+          rpm_file="$RUNNER_TEMP/stage-rpm/dnf5-5.4.2.1-2.aarch64.rpm"
+          ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 \
+            --out "$RUNNER_TEMP/bootstrap-out" --work "$RUNNER_TEMP/bootstrap-work" \
+            --sign-key config/termux-rpm.gpg \
+            --project-rpm-override "$rpm_file" \
+            --project-rpm-override-key "$RUNNER_TEMP/stage-rpm-public.asc" \
+            --project-rpm-override-sha256 "$(awk '{print $1}' "$RUNNER_TEMP/dnf5-rpm.sha256")"
+          unzip -q "$RUNNER_TEMP/bootstrap-out/bootstrap-aarch64.zip" -d "$RUNNER_TEMP/bootstrap-prefix"
+          python3 scripts/verify-bootstrap-elf-abi.py "$RUNNER_TEMP/bootstrap-prefix"
+          cp "$RUNNER_TEMP/bootstrap-out/bootstrap-aarch64.zip" "$RUNNER_TEMP/bootstrap-aarch64.zip"
+          (cd "$RUNNER_TEMP" && sha256sum bootstrap-aarch64.zip > bootstrap-aarch64.zip.sha256)
+
+      - name: Provision pinned Bionic runtime and preserving runtime-only linker files
+        run: |
+          set -euo pipefail
+          git clone https://github.com/Leonisaurov/proot-termux.git "$RUNNER_TEMP/proot-termux"
+          git -C "$RUNNER_TEMP/proot-termux" checkout --detach "$PROOT_TERMUX_COMMIT"
+          test "$(git -C "$RUNNER_TEMP/proot-termux" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
+          runtime="$RUNNER_TEMP/proot-termux"
+          TMPDIR="$RUNNER_TEMP" bash "$runtime/proot/scripts/build-native.sh" --skip-package
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            SELINUX_SOURCE_CACHE="$GITHUB_WORKSPACE/.ci/selinux-src-cache" \
+            bash "$runtime/termux-runtime/scripts/build-selinux-tools.sh"
+          SELINUX_PREFIX="$GITHUB_WORKSPACE/.ci/selinux-prefix" \
+            bash "$runtime/termux-runtime/build.sh"
+          bash "$runtime/termux-runtime/termux" setup --arch aarch64
+          rootfs="$HOME/.termux-runtime/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          bootstrap="$RUNNER_TEMP/bootstrap-prefix"
+          if [ -d "$prefix/opt/aosp" ] && [ ! -e "$bootstrap/opt/aosp" ]; then
+            mkdir -p "$bootstrap/opt"
+            cp -a "$prefix/opt/aosp" "$bootstrap/opt/aosp"
+          fi
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$prefix/lib/$lib" ] && [ ! -e "$bootstrap/lib/$lib" ]; then
+              mkdir -p "$bootstrap/lib"
+              cp -a "$prefix/lib/$lib" "$bootstrap/lib/$lib"
+            fi
+          done
+          test -x "$bootstrap/opt/aosp/bin/linker64"
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$bootstrap/." "$prefix/"
+          test -x "$rootfs/system/bin/linker64"
+          echo "Guest /system linker resolves to $(readlink -e "$rootfs/system/bin/linker64")"
+          python3 - "$prefix" <<'PY'
+          import os, shutil, sys
+          prefix = sys.argv[1]
+          with open(os.path.join(prefix, "SYMLINKS.txt"), encoding="utf-8") as fh:
+              rows = [line.rstrip("\n") for line in fh if line.strip()]
+          for row in rows:
+              target, sep, relpath = row.partition("←")
+              if not sep or not relpath or os.path.isabs(relpath):
+                  raise SystemExit(f"invalid Termux symlink row: {row!r}")
+              link = os.path.join(prefix, relpath)
+              if os.path.commonpath([prefix, os.path.abspath(link)]) != prefix:
+                  raise SystemExit(f"symlink escapes Termux prefix: {relpath!r}")
+              os.makedirs(os.path.dirname(link), exist_ok=True)
+              if os.path.lexists(link):
+                  if os.path.isdir(link) and not os.path.islink(link): shutil.rmtree(link)
+                  else: os.unlink(link)
+              os.symlink(target, link)
+          print(f"Recreated {len(rows)} bootstrap symlinks")
+          PY
+
+      - name: Build enforcing ARM64 MicroVM and run signed install, execution, undo, and tamper checks
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/proot-termux"
+          TMPDIR="$RUNNER_TEMP" bash "$runtime/termux-runtime/microvm/build-microvm.sh" \
+            --arch aarch64 --out "$RUNNER_TEMP/microvm-image" --jobs 4
+          python3 "$runtime/termux-runtime/microvm/build-rootfs-image.py" \
+            --rootfs "$HOME/.termux-runtime/rootfs" --out "$RUNNER_TEMP/dnf-rootfs.img" \
+            --init "$RUNNER_TEMP/microvm-image/microvm-init" \
+            --contexts "$runtime/termux-runtime/policies/selinux/aosp-android13-plat-vendor-ts28/contexts.bin" \
+            --resolver "$runtime/termux-runtime/src/termux-context" \
+            --seccomp-dir "$runtime/termux-runtime/policies/seccomp"
+          bash .github/scripts/dnf-bionic-e2e.sh \
+            "$RUNNER_TEMP/microvm-image" "$RUNNER_TEMP/dnf-rootfs.img" \
+            "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" "$RUNNER_TEMP/dnf-e2e" \
+            2>&1 | tee "$RUNNER_TEMP/dnf5-e2e.log"
+
+      - name: Assert public verification evidence is complete and upload private-safe artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          required=(
+            "$RUNNER_TEMP/stage-rpm/dnf5-5.4.2.1-2.aarch64.rpm"
+            "$RUNNER_TEMP/stage-rpm-public.asc"
+            "$RUNNER_TEMP/stage-rpm-public.asc.sha256"
+            "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt"
+            "$RUNNER_TEMP/dnf5-rpm.sha256"
+            "$RUNNER_TEMP/rpm-signature-check.txt"
+            "$RUNNER_TEMP/signature-without-key.txt"
+            "$RUNNER_TEMP/source-package-provenance.txt"
+            "$RUNNER_TEMP/payload-equivalence.txt"
+          )
+          for f in "${required[@]}"; do test -s "$f" || { echo "Missing required evidence: $f" >&2; exit 1; }; done
+          grep -Fq 'PASS:' "$RUNNER_TEMP/payload-equivalence.txt"
+          grep -Eq 'NOKEY|NOT OK|BAD' "$RUNNER_TEMP/signature-without-key.txt"
+          grep -Fq 'signatures OK' "$RUNNER_TEMP/rpm-signature-check.txt"
+          if find "$RUNNER_TEMP/stage-rpm" -type f -iname '*private*' -o -iname '*secret*' | grep -q .; then
+            echo 'FAIL: private-key material is present in staging output' >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/dnf-rev2-key-retention-evidence"
+          cp "$RUNNER_TEMP/stage-rpm/dnf5-5.4.2.1-2.aarch64.rpm" \
+             "$RUNNER_TEMP/stage-rpm-public.asc" "$RUNNER_TEMP/stage-rpm-public.asc.sha256" \
+             "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt" "$RUNNER_TEMP/dnf5-rpm.sha256" \
+             "$RUNNER_TEMP/rpm-signature-check.txt" "$RUNNER_TEMP/signature-without-key.txt" \
+             "$RUNNER_TEMP/source-package-provenance.txt" "$RUNNER_TEMP/old-rpm-status.txt" \
+             "$RUNNER_TEMP/new-rpm-identity.txt" "$RUNNER_TEMP/payload-equivalence.txt" \
+             "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
+          evidence="$RUNNER_TEMP/dnf-rev2-key-retention-evidence"
+          for f in dnf5-5.4.2.1-2.aarch64.rpm stage-rpm-public.asc \
+              stage-rpm-public.asc.sha256 stage-rpm-key-fingerprint.txt dnf5-rpm.sha256 \
+              rpm-signature-check.txt signature-without-key.txt source-package-provenance.txt; do
+            test -s "$evidence/$f" || { echo "Artifact lacks required public verification input: $f" >&2; exit 1; }
+          done
+          (cd "$RUNNER_TEMP/dnf-rev2-key-retention-evidence" && \
+            sha256sum --check dnf5-rpm.sha256 stage-rpm-public.asc.sha256)
+          for f in bootstrap-aarch64.zip bootstrap-aarch64.zip.sha256; do
+            test ! -s "$RUNNER_TEMP/$f" || cp "$RUNNER_TEMP/$f" "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
+          done
+          test ! -s "$RUNNER_TEMP/dnf5-e2e.log" || cp "$RUNNER_TEMP/dnf5-e2e.log" "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
+          test ! -d "$RUNNER_TEMP/dnf-e2e" || cp -a "$RUNNER_TEMP/dnf-e2e" "$RUNNER_TEMP/dnf-rev2-key-retention-evidence/"
+          (cd "$evidence" && find . -maxdepth 2 -type f -printf '%P\n' | LC_ALL=C sort > artifact-file-list.txt)
+          echo "Exact source package SHA256: $SOURCE_PACKAGE_SHA256"
+          echo "New staged RPM SHA256: $(cat "$RUNNER_TEMP/dnf5-rpm.sha256")"
+          echo "New ephemeral public-key fingerprint: $(cat "$RUNNER_TEMP/stage-rpm-key-fingerprint.txt")"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf-rev2-key-retention-microvm-evidence
+          path: ${{ runner.temp }}/dnf-rev2-key-retention-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Clean disposable runtime and transaction files
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/dnf-rootfs-overlay.qcow2" "$RUNNER_TEMP/dnf-rootfs.img"
+          rm -rf "$RUNNER_TEMP/source-package" "$RUNNER_TEMP/source-extract" "$RUNNER_TEMP/rpm-extract" \
+            "$RUNNER_TEMP/stage-rpm" "$RUNNER_TEMP/bootstrap-work" "$RUNNER_TEMP/bootstrap-out" \
+            "$RUNNER_TEMP/bootstrap-prefix" "$RUNNER_TEMP/microvm-image" "$HOME/.termux-runtime" \
+            "$RUNNER_TEMP/test-signing-gnupg" "$RUNNER_TEMP/rpm-keyring-clean"
