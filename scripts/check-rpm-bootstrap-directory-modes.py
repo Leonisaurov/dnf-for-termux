@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
 
 
@@ -28,6 +29,9 @@ def read_rpm(path: Path) -> tuple[str, list[tuple[str, int, str, str]]]:
         import rpm
     except ImportError as error:
         raise RuntimeError("python3-rpm is required for the bootstrap directory header gate") from error
+    db_path = os.environ.get("RPM_DB_PATH")
+    if db_path:
+        rpm.addMacro("_dbpath", db_path)
     fd = path.open("rb")
     try:
         header = rpm.TransactionSet().hdrFromFdno(fd.fileno())

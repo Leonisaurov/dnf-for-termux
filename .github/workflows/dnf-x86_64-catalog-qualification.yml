@@ -68,7 +68,14 @@ jobs:
           unzip -q "$outer" -d "$RUNNER_TEMP/x86-legacy-catalog"
           old_rpm="$(find "$RUNNER_TEMP/x86-legacy-catalog" -type f -name 'wakatime-cli-2.28.5-0.x86_64.rpm' -print -quit)"
           test -n "$old_rpm"
-          if python3 scripts/check-rpm-bootstrap-directory-modes.py \
+          public_key="$(find "$RUNNER_TEMP/x86-legacy-catalog" -type f -name 'x86-catalog-public.asc' -print -quit)"
+          test -n "$public_key"
+          legacy_db="$RUNNER_TEMP/x86-legacy-rpmdb"
+          mkdir -p "$legacy_db"
+          rpm --dbpath "$legacy_db" --initdb
+          rpm --dbpath "$legacy_db" --import "$public_key"
+          rpm --dbpath "$legacy_db" -K "$old_rpm"
+          if RPM_DB_PATH="$legacy_db" python3 scripts/check-rpm-bootstrap-directory-modes.py \
               config/termux-bootstrap-shared-directories-x86_64.tsv "$old_rpm" \
               > "$RUNNER_TEMP/x86-legacy-header-gate.txt" 2>&1; then
             echo 'immutable legacy signed Wakatime RPM unexpectedly passed the corrected baseline gate' >&2
