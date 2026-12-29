@@ -424,6 +424,7 @@ jobs:
       - name: Install staged stack in disposable Bionic prefix and run dnf5 entrypoint
         run: |
           set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
           store="$RUNNER_TEMP/termux-runtime-store"
           rootfs="$store/rootfs"
           prefix="$rootfs/data/data/com.termux/files/usr"
@@ -438,8 +439,10 @@ jobs:
           mkdir -p "$prefix/tmp/dnf-x86-rpms"
           cp "$work"/rpm/*.x86_64.rpm "$prefix/tmp/dnf-x86-rpms/"
           cp "$work/test-public.asc" "$prefix/tmp/dnf-x86-rpms/"
+          rpm --import "$work/test-public.asc"
           rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm --initdb
           rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm --import "$prefix/tmp/dnf-x86-rpms/test-public.asc"
+          rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm -qa 'gpg-pubkey*' | grep -F 'gpg-pubkey-'
           rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm -Uvh "$prefix/tmp/dnf-x86-rpms"/*.rpm
           expected="$RUNNER_TEMP/expected-nevra.txt"
           actual="$RUNNER_TEMP/actual-nevra.txt"
