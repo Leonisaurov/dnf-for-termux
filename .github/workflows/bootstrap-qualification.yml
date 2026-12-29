@@ -153,7 +153,9 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" bash proot-termux/termux-runtime/termux setup --arch aarch64
           rootfs="$store/rootfs"
           test -e "$rootfs/system/bin/linker64"
+          test -e "$rootfs/system/bin/sh"
           file "$rootfs/system/bin/linker64" | tee "$RUNNER_TEMP/arm64-bionic-linker.txt"
+          file "$rootfs/system/bin/sh" | tee "$RUNNER_TEMP/arm64-bionic-system-sh.txt"
           readelf -h "$rootfs/system/bin/linker64" | grep -E 'Machine:.*AArch64'
       - name: Run DNF5 and signed local canary transaction in ARM64 Bionic
         run: |
@@ -193,7 +195,6 @@ jobs:
           Summary: Disposable DNF ARM64 runtime canary
           License: Public Domain
           BuildArch: aarch64
-          Requires: /system/bin/sh
           %description
           Disposable package for an isolated ARM64 Bionic DNF qualification.
           %prep
@@ -274,6 +275,7 @@ jobs:
             bootstrap-qualification/
             ${{ runner.temp }}/bootstrap-aarch64.sha256
             ${{ runner.temp }}/arm64-bionic-linker.txt
+            ${{ runner.temp }}/arm64-bionic-system-sh.txt
             ${{ runner.temp }}/arm64-symlinks-restored.txt
             ${{ runner.temp }}/arm64-bootstrap-bash.txt
             ${{ runner.temp }}/arm64-dnf5-version.txt
