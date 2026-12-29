@@ -25,6 +25,8 @@ class ResumablePipelineTests(unittest.TestCase):
         self.assertIn("--roll-forward \\", stage)
         signing = workflow.split("Sign staged output with an ephemeral key and verify source repos", 1)[1]
         self.assertIn('rpm --import "$RUNNER_TEMP/prior-input/fixture-public.gpg"', signing)
+        self.assertIn('rpm --dbpath "$rpm_db" --import "$RUNNER_TEMP/prior-input/fixture-public.gpg"', signing)
+        self.assertIn('rpm --dbpath "$rpm_db" -K "$rpm_file"', signing)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -133,6 +135,23 @@ class ResumablePipelineTests(unittest.TestCase):
         self.assertEqual((forwarded["converted"], forwarded["resumed"]), (1, 0))
         checkpoint = json.loads(self.checkpoint.read_text())
         self.assertEqual(checkpoint["generation"], 1)
+
+    def test_unrelated_verified_checkpoint_package_does_not_block_independent_batch(self):
+        first = self.execute_batch("one")
+        self.assertEqual(first["converted"], 1)
+        second = self.execute_batch("two")
+        self.assertEqual((second["converted"], second["prerequisites"]), (1, 0))
+        manifest = json.loads((self.out / "source-manifest.json").read_text())
+        self.assertEqual({row["name"] for row in manifest["packages"]}, {"first", "second"})
+
+    def test_declared_required_prerequisite_missing_from_resolved_closure_fails_closed(self):
+        plan = json.loads(self.plan.read_text())
+        plan["batches"][1]["prerequisites"] = [{
+            "source": "main", "name": "first", "version": "1.0-1", "architecture": "aarch64"
+        }]
+        self.plan.write_text(json.dumps(plan))
+        with self.assertRaisesRegex(PIPELINE.PipelineError, "batch prerequisite is not an exact checkpoint package"):
+            self.execute_batch("two")
 
     def test_signed_stage_mutation_is_replaced_from_valid_unsigned_cache(self):
         self.execute_batch("one")

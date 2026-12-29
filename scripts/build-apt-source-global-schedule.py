@@ -98,9 +98,9 @@ def build_global_schedule(inventory: dict) -> dict:
     deferred = []
     accepted_stages = []
 
-    # The executor validates checkpoint + new RPM identities cumulatively.
-    # Keep the schedule equally conservative across every job, rather than only
-    # checking conflicts inside an SCC/batch.
+    # Reject conflicting install identities globally before execution. This is
+    # separate from prerequisites: each batch carries only graph-reachable
+    # dependencies that were not already satisfied by verified checkpoint rows.
     by_install_name: dict[str, list[str]] = {}
     for key, (_source, package) in by_key.items():
         by_install_name.setdefault(package["Package"], []).append(key)
@@ -163,7 +163,7 @@ def build_global_schedule(inventory: dict) -> dict:
         if not keys:
             continue
         size = sum(int(by_key[key][1]["Size"]) for key in keys)
-        prereqs = sorted((set(stage["prerequisite_keys"]) | prior) - set(keys))
+        prereqs = sorted(set(stage["prerequisite_keys"]) - set(keys))
         if any(key in deferred_keys for key in prereqs):
             deferred_keys.update(keys)
             deferred.append({"conversion_keys": keys, "reason": "deferred-prerequisite"})

@@ -54,6 +54,12 @@ class GlobalScheduleTests(unittest.TestCase):
                           if any(row["conversion_key"] == shared["conversion_key"]
                                  for row in batch["packages"])]
         self.assertEqual(len(shared_batches), 1)
+        shared_key = shared["conversion_key"]
+        for root in (root_a, root_b):
+            root_batch = next(batch for batch in schedule["batches"]
+                              if any(row["conversion_key"] == root["conversion_key"]
+                                     for row in batch["packages"]))
+            self.assertEqual([row["conversion_key"] for row in root_batch["prerequisites"]], [shared_key])
         roots_by_key = {root["root"]: root for root in schedule["root_closures"]}
         for root in (root_a, root_b):
             closure = roots_by_key[root["conversion_key"]]
@@ -71,6 +77,35 @@ class GlobalScheduleTests(unittest.TestCase):
         self.assertTrue(all(any(row["conversion_key"] == shared["conversion_key"]
                                 for row in batch["prerequisites"])
                             for batch in resumed["batches"]))
+
+    def test_prior_conversion_is_not_added_as_unrelated_batch_prerequisite(self):
+        converter = {"apt_converter": "a" * 64, "source_verifier": "b" * 64,
+                     "pipeline": "c" * 64}
+        converter_hash = GLOBAL.PIPELINE.canonical_hash(converter)
+
+        def package(name):
+            row = {"source": "main", "name": name, "version": "1-1",
+                   "architecture": "aarch64", "sha256": hashlib.sha256(name.encode()).hexdigest(),
+                   "deb_size": 10, "converter_sha256": converter_hash}
+            row["conversion_key"] = GLOBAL.PIPELINE.canonical_hash(row)
+            return row
+
+        prior, independent = package("prior-package"), package("independent-root")
+        inventory = {
+            "arch": "aarch64", "source_registry": "fixture@sha", "source_ids": ["main"],
+            "source_abis": {"main": "bionic"}, "verified_sources": {}, "source_snapshots": {},
+            "converter_identity": converter,
+            "root_closures": [
+                {"root": prior, "package_identities": [prior], "dependency_edges": [], "status": "pending"},
+                {"root": independent, "package_identities": [independent], "dependency_edges": [], "status": "pending"},
+            ],
+            "verified_prior_conversion_keys": [prior["conversion_key"]],
+            "limits": {"packages": 4, "deb_bytes": 100, "single_package_bytes": 200, "job_deb_bytes": 200},
+        }
+        schedule = GLOBAL.build_global_schedule(inventory)
+        batch = next(row for row in schedule["batches"]
+                     if any(pkg["conversion_key"] == independent["conversion_key"] for pkg in row["packages"]))
+        self.assertEqual(batch["prerequisites"], [])
 
     def test_inventory_hard_cap_deferral_survives_globalization(self):
         converter = {"apt_converter": "a" * 64, "source_verifier": "b" * 64,

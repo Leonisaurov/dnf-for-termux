@@ -470,6 +470,36 @@ class RPMFileConflictTests(unittest.TestCase):
         ))
         self.assertEqual((len(dirs), identical), (1, 0))
 
+    def test_header_reader_uses_the_rpm_database_selected_by_the_workflow(self):
+        tags = {
+            1: "fixture", 2: "1", 3: "1", 4: ["/prefix/bin/fixture"],
+            5: [0o100755], 6: ["abcd"], 7: [""], 8: ["root"], 9: ["root"], 10: 8,
+        }
+        macros = []
+
+        class TransactionSet:
+            def hdrFromFdno(self, fd):
+                self.assert_fd = fd
+                return tags
+
+        fake_rpm = SimpleNamespace(
+            RPMTAG_NAME=1, RPMTAG_VERSION=2, RPMTAG_RELEASE=3, RPMTAG_FILENAMES=4,
+            RPMTAG_FILEMODES=5, RPMTAG_FILEDIGESTS=6, RPMTAG_FILELINKTOS=7,
+            RPMTAG_FILEUSERNAME=8, RPMTAG_FILEGROUPNAME=9, RPMTAG_FILEDIGESTALGO=10,
+            error=Exception, TransactionSet=TransactionSet,
+            addMacro=lambda name, value: macros.append((name, value)),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            path = home / "fixture.rpm"
+            path.write_bytes(b"test fixture")
+            with (patch.dict(sys.modules, {"rpm": fake_rpm}),
+                  patch.object(Path, "home", return_value=home)):
+                package, entries = file_conflicts.read_rpm(path)
+        self.assertIn("fixture-1-1", package)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(macros, [("_dbpath", str(home / "rpmdb"))])
+
     def test_identical_regular_file_is_allowed(self):
         left = self.file("/prefix/lib/shared.so", 0o100644, digest="abc")
         right = self.file("/prefix/lib/shared.so", 0o100644, digest="abc")
