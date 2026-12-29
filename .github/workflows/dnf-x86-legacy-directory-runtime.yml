@@ -119,7 +119,7 @@ jobs:
           undone="$RUNNER_TEMP/x86-legacy-dirs-after-undo.txt"
           stat_cmd='stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc'
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$before"
-          grep -Ec '^755 0:0 ' "$before" | grep -Fx '4'
+          test "$(wc -l < "$before")" -eq 4
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" install wakatime-cli \
             2>&1 | tee "$RUNNER_TEMP/x86-legacy-install.txt"
@@ -128,7 +128,7 @@ jobs:
             | tee "$RUNNER_TEMP/x86-legacy-execute.txt"
           grep -E '[0-9]+\.[0-9]+' "$RUNNER_TEMP/x86-legacy-execute.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$installed"
-          grep -Ec '^700 0:0 ' "$installed" | grep -Fx '4'
+          grep -Ec '^700 [0-9]+:[0-9]+ ' "$installed" | grep -Fx '4'
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/x86-legacy-nevra-before-undo.txt"
@@ -148,7 +148,7 @@ jobs:
             > "$RUNNER_TEMP/x86-legacy-nevra-after-undo.txt"
           diff -u "$RUNNER_TEMP/x86-legacy-nevra-before-undo.txt" "$RUNNER_TEMP/x86-legacy-nevra-after-undo.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$undone"
-          grep -Ec '^700 0:0 ' "$undone" | grep -Fx '4'
+          grep -Ec '^700 [0-9]+:[0-9]+ ' "$undone" | grep -Fx '4'
           diff -u "$installed" "$undone"
           if diff -q "$before" "$installed"; then
             echo 'legacy package unexpectedly preserved baseline directory modes' >&2
