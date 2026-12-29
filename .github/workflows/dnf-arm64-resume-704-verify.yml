@@ -272,7 +272,7 @@ jobs:
           old_ids={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) for p in base['packages']}
           if any((p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) in old_ids for p in new):
             raise SystemExit('new tranche overlaps a prior exact identity')
-          result={**base,'artifact_state':'rpms-signed-and-hashed','packages':base['packages']+new}
+          result={**base,'packages':base['packages']+new}
           result['package_count']=len(result['packages'])
           out_path.write_text(json.dumps(result,indent=2,sort_keys=True)+'\n')
           print(json.dumps({'assembled_total':len(result['packages']),'new_signed':len(new),'new_signer':package_fpr},sort_keys=True))
@@ -334,7 +334,7 @@ jobs:
           [ ! -f "$RUNNER_TEMP/new-tranche-plan.json" ] || cp "$RUNNER_TEMP/new-tranche-plan.json" "$RUNNER_TEMP/advance-evidence/"
           if [ -f "$root/global-out/source-manifest-signed.json" ]; then
             cp "$root/global-out/source-manifest-signed.json" "$root/global-out/source-manifest-signed.json.asc" \
-               "$root/global-out/metadata-fixture-public.gpg" "$RUNNER_TEMP/advance-evidence/"
+               "$root/metadata-fixture-public.gpg" "$RUNNER_TEMP/advance-evidence/"
             if [ -f "$RUNNER_TEMP/new-tranche-plan.json" ] && [ -f "$RUNNER_TEMP/advance-checkpoint.json" ]; then
               mkdir -p "$RUNNER_TEMP/advance-export"
               python3 scripts/package-apt-source-tranches.py export-tranches \
