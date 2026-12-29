@@ -1,0 +1,25 @@
+name: DNF RPM URL security qualification
+
+on:
+  push:
+    branches:
+      - qualify/dnf-x86_64-bootstrap-2026-12-29
+    paths:
+      - scripts/rpm_repo_paths.py
+      - tests/test_rpm_repo_urls.py
+      - .github/workflows/dnf-rpm-url-security-qualification.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trusted-url-resolution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Run URL allowlist regression cases
+        run: python3 -m unittest discover -s tests -p 'test_rpm_repo_urls.py' -v
