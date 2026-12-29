@@ -165,10 +165,27 @@ jobs:
             --converter-identity 5d5458fd9d6029d0a99228ed3fddb6b205952ed158bcd9067d4dd871c9dbb3f7 \
             --output "$RUNNER_TEMP/advance-checkpoint.json" \
             | tee "$RUNNER_TEMP/advance-reattest-report.json"
-          python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
-            --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" --cache-root "$root/rpm-cache" \
-            --out "$RUNNER_TEMP/advance-inventory.json" \
-            | tee "$RUNNER_TEMP/advance-inventory.log"
+          python3 - "$RUNNER_TEMP/inventory-before-rollforward.json" "$RUNNER_TEMP/advance-checkpoint.json" \
+            "$RUNNER_TEMP/advance-inventory.json" <<'PY' | tee "$RUNNER_TEMP/advance-inventory.log"
+          import json,sys
+          from pathlib import Path
+          inventory_path,checkpoint_path,out_path=map(Path,sys.argv[1:])
+          inventory=json.load(open(inventory_path)); checkpoint=json.load(open(checkpoint_path))
+          retained={(row['source'],row['name'],row['version'],row['architecture'],row['deb_sha256'])
+                    for row in checkpoint['packages'].values()}
+          prior=set()
+          for closure in inventory['root_closures']:
+            for row in closure['package_identities']:
+              identity=(row['source'],row['name'],row['version'],row['architecture'],row['sha256'])
+              if identity in retained: prior.add(row['conversion_key'])
+          inventory['verified_prior_conversion_keys']=sorted(prior)
+          result={'fresh_signed_indexes_reused_once':len(inventory['verified_sources']),
+                  'verified_prior_conversion_keys':len(prior),
+                  'checkpoint_records_reattested':len(checkpoint['packages']),
+                  'source_snapshots':inventory['source_snapshots']}
+          out_path.write_text(json.dumps(inventory,indent=2,sort_keys=True)+'\n')
+          print(json.dumps(result,sort_keys=True))
+          PY
           python3 scripts/build-apt-source-global-schedule.py \
             --inventory-plan "$RUNNER_TEMP/advance-inventory.json" \
             --quarantine-json "$RESUME_INPUT/state/state/source-quarantine.json" \
