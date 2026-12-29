@@ -286,7 +286,7 @@ jobs:
           curl --fail --location --silent --show-error "$base/pool/main/f/fmt/fmt_1:12.2.1_x86_64.deb" -o "$work/fmt_1:12.2.1_x86_64.deb"
           status="$(gpg --batch --no-default-keyring --keyring "$GITHUB_WORKSPACE/config/termux-autobuilds.gpg" --status-fd 1 --verify "$work/InRelease" 2>"$work/gpg.log")"
           printf '%s\n' "$status" | grep -F '[GNUPG:] VALIDSIG CC72CF8BA7DBFA0182877D045A897D96E57CF20C' >/dev/null
-          python3 scripts/verify-termux-apt-package.py --inrelease "$work/InRelease" --packages-gz "$work/Packages.gz" --deb "$work/fmt_1:12.2.1_x86_64.deb" --expected-sha256 "$FMT_DEB_SHA256"
+          python3 scripts/verify-termux-apt-package.py --inrelease "$work/InRelease" --packages-gz "$work/Packages.gz" --deb "$work/fmt_1:12.2.1_x86_64.deb" --expected-sha256 "$FMT_DEB_SHA256" --arch x86_64 --filename "pool/main/f/fmt/fmt_1:12.2.1_x86_64.deb"
           test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Package)" = fmt
           test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Version)" = 1:12.2.1
           test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Architecture)" = x86_64
