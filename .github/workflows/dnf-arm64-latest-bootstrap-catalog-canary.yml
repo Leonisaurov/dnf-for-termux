@@ -24,8 +24,12 @@ jobs:
       SOURCE_RUN_ID: "52393700232"
       SOURCE_ARTIFACT_NAME: "termux-apt-source-pipeline-aarch64"
       SOURCE_PIPELINE_SHA256: "96329683e714893e809426809577f9b49aca2cb29b68a9394b2eaaa085e8a6a5"
-      HELLO_TUR_SHA256: "460a30b951f992f51a009cd6aaa1156f71f69ee0359acb9eaa4f964843b2f366"
+      ORIGINAL_HELLO_TUR_SHA256: "460a30b951f992f51a009cd6aaa1156f71f69ee0359acb9eaa4f964843b2f366"
       SOURCE_KEY_FINGERPRINT: "29F4CC72190347E90388D6924F1861D703910C4C"
+      FIXED_RUN_ID: "52405476074"
+      FIXED_ARTIFACT_NAME: "dnf-bootstrap-dir-ownership-transaction"
+      FIXED_RPM_SHA256: "b03cd62875e469ec71a7c1450c7a1287e08f8b6ece373272d74ba08e38923a29"
+      FIXED_KEY_FINGERPRINT: "5939A7A4F01558FFCCCEA6F572453968093DC250"
     steps:
       - uses: actions/checkout@v4
       - name: Install PRoot and verification tools
@@ -48,6 +52,13 @@ jobs:
           path: ${{ runner.temp }}/source-artifact
           run-id: ${{ env.SOURCE_RUN_ID }}
           github-token: ${{ github.token }}
+      - name: Download fixed conversion candidate from the same signed source DEB
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.FIXED_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/fixed-artifact
+          run-id: ${{ env.FIXED_RUN_ID }}
+          github-token: ${{ github.token }}
       - name: Verify archive, RPM and signed repository metadata
         env:
           GNUPGHOME: ${{ runner.temp }}/source-gnupg
@@ -69,17 +80,46 @@ jobs:
           key="$source_out/fixture-public.gpg"
           metadata="$source_out/termux-tur/repodata/repomd.xml"
           signature="$metadata.asc"
-          echo "$HELLO_TUR_SHA256  $rpm_file" | sha256sum -c -
+          echo "$ORIGINAL_HELLO_TUR_SHA256  $rpm_file" | sha256sum -c -
           gpg --batch --import "$key"
           actual_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
           test "$actual_fpr" = "$SOURCE_KEY_FINGERPRINT"
           gpg --batch --verify "$signature" "$metadata"
           rpm --import "$key"
           rpm --checksig "$rpm_file"
-          rpm -qp --qf '[%{FILENAMES}\t%{FILEMODES}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\n]' "$rpm_file" \
+          fixed_dir="$RUNNER_TEMP/fixed-artifact"
+          fixed_rpm="$fixed_dir/hello-tur-0.3-0.aarch64.rpm"
+          fixed_key="$fixed_dir/test-public.asc"
+          fixed_repomd="$fixed_dir/repo/repodata/repomd.xml"
+          echo "$FIXED_RPM_SHA256  $fixed_rpm" | sha256sum -c -
+          fixed_home="$RUNNER_TEMP/fixed-rpm-gnupg"
+          mkdir -m 700 "$fixed_home"
+          gpg --batch --homedir "$fixed_home" --import "$fixed_key"
+          fixed_fpr="$(gpg --batch --homedir "$fixed_home" --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$fixed_fpr" = "$FIXED_KEY_FINGERPRINT"
+          gpg --batch --homedir "$fixed_home" --verify "$fixed_repomd.asc" "$fixed_repomd"
+          rpm --import "$fixed_key"
+          rpm --checksig "$fixed_rpm"
+          grep -Fx 'source_deb_sha256=2bfeed340d78de987cff1d82aa5adccc8d59e4027daf18f29d8012b88a230494' "$fixed_dir/provenance.txt"
+          grep -Fx "original_signed_rpm_sha256=$ORIGINAL_HELLO_TUR_SHA256" "$fixed_dir/provenance.txt"
+          rpm -qp --qf '[%{FILENAMES}\t%{FILEMODES}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\n]' "$fixed_rpm" \
             > "$evidence/hello-tur-rpm-file-metadata.txt"
-          printf 'bootstrap_sha256=%s\nsource_pipeline_sha256=%s\nhello_tur_rpm_sha256=%s\nsource_key_fingerprint=%s\n' \
-            "$BOOTSTRAP_SHA256" "$SOURCE_PIPELINE_SHA256" "$HELLO_TUR_SHA256" "$actual_fpr" > "$evidence/source-verification.txt"
+          python3 - "$evidence/hello-tur-rpm-file-metadata.txt" <<'PY'
+          import pathlib, sys
+          shared = {
+              "/data/data/com.termux/files/usr",
+              "/data/data/com.termux/files/usr/bin",
+              "/data/data/com.termux/files/usr/share",
+              "/data/data/com.termux/files/usr/share/doc",
+          }
+          rows = pathlib.Path(sys.argv[1]).read_text().splitlines()
+          owned_shared = [row for row in rows if row.split("\t", 1)[0] in shared]
+          assert not owned_shared, owned_shared
+          print("fixed RPM leaves shared baseline directories unowned")
+          PY
+          printf 'bootstrap_sha256=%s\nsource_pipeline_sha256=%s\noriginal_rpm_sha256=%s\nsource_key_fingerprint=%s\nfixed_rpm_sha256=%s\nfixed_key_fingerprint=%s\n' \
+            "$BOOTSTRAP_SHA256" "$SOURCE_PIPELINE_SHA256" "$ORIGINAL_HELLO_TUR_SHA256" "$actual_fpr" \
+            "$FIXED_RPM_SHA256" "$fixed_fpr" > "$evidence/source-verification.txt"
       - name: Build pinned native ARM64 Termux Runtime PRoot
         run: |
           set -euo pipefail
@@ -147,24 +187,24 @@ jobs:
           store="$RUNNER_TEMP/termux-runtime-store"
           prefix="$store/rootfs/data/data/com.termux/files/usr"
           evidence="$RUNNER_TEMP/evidence"
-          source_out="$RUNNER_TEMP/source/source-out"
-          repo_dir="$prefix/var/tmp/dnf-arm64-catalog-canary"
+          fixed_dir="$RUNNER_TEMP/fixed-artifact"
+          repo_dir="$prefix/var/tmp/dnf-arm64-fixed-conversion-canary"
           mkdir -p "$repo_dir"
-          cp -a "$source_out/termux-tur/." "$repo_dir/"
-          cp "$source_out/fixture-public.gpg" "$repo_dir/fixture-public.gpg"
+          cp -a "$fixed_dir/repo/." "$repo_dir/"
+          cp "$fixed_dir/test-public.asc" "$repo_dir/test-public.asc"
           cat > "$prefix/etc/yum.repos.d/dnf-arm64-catalog-canary.repo" <<'EOF'
           [termux-tur-canary]
           name=Signed TUR source pipeline canary
-          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-fixed-conversion-canary
           enabled=1
           gpgcheck=1
           repo_gpgcheck=1
           skip_if_unavailable=0
-          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/fixture-public.gpg
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-fixed-conversion-canary/test-public.asc
           metadata_expire=0
           EOF
           run_guest() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
-          run_guest rpm --import /data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/fixture-public.gpg
+          run_guest rpm --import /data/data/com.termux/files/usr/var/tmp/dnf-arm64-fixed-conversion-canary/test-public.asc
           if run_guest rpm -q hello-tur > "$evidence/hello-tur-before.txt" 2>&1; then
             echo 'hello-tur already installed in baseline' >&2
             exit 1
@@ -178,7 +218,7 @@ jobs:
           )
           run_guest stat -c '%a %u:%g %F %n' "${shared_paths[@]}" > "$evidence/shared-dirs-before.txt"
           run_guest dnf5 --assumeyes --disablerepo='*' --enablerepo=termux-tur-canary \
-            --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/cache \
+            --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-fixed-conversion-canary/cache \
             --refresh install hello-tur > "$evidence/dnf-install.txt" 2>&1
           run_guest rpm -q hello-tur > "$evidence/installed-nevra.txt"
           grep -Fx 'hello-tur-0.3-0.aarch64' "$evidence/installed-nevra.txt"
@@ -192,7 +232,7 @@ jobs:
           test -s "$evidence/hello-tur-execution.txt"
           run_guest file /data/data/com.termux/files/usr/bin/hello-tur > "$evidence/hello-tur-file-type.txt"
           run_guest dnf5 --assumeyes --disablerepo='*' --enablerepo=termux-tur-canary \
-            --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/cache \
+            --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-fixed-conversion-canary/cache \
             history undo last > "$evidence/dnf-history-undo.txt" 2>&1
           if run_guest rpm -q hello-tur > "$evidence/hello-tur-after-undo.txt" 2>&1; then
             echo 'hello-tur remains installed after DNF history undo' >&2
