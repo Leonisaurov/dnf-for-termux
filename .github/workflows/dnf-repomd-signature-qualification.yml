@@ -379,7 +379,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install --yes build-essential curl dpkg-dev file gpg libtalloc-dev rpm unzip
+          sudo apt-get install --yes build-essential curl dpkg-dev file gpg libarchive-tools libtalloc-dev rpm unzip
           pkg-config --modversion talloc
       - name: Download exact x86_64 stack artifact
         uses: actions/download-artifact@v4
