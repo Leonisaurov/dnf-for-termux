@@ -79,19 +79,35 @@ jobs:
           set -euo pipefail
           runtime="$GITHUB_WORKSPACE/proot-termux"
           store="$RUNNER_TEMP/termux-runtime-store"
-          rootfs="$store/rootfs"
-          prefix="$rootfs/data/data/com.termux/files/usr"
-          mkdir -p "$RUNNER_TEMP/runtime-evidence" "$rootfs/data/data/com.termux/files/home" "$prefix"
+          mkdir -p "$RUNNER_TEMP/runtime-evidence"
           git clone --quiet https://github.com/Leonisaurov/proot-termux.git "$runtime"
           git -C "$runtime" checkout --detach "$PROOT_TERMUX_COMMIT"
           test "$(git -C "$runtime" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
           printf 'proot_termux_commit=%s\n' "$PROOT_TERMUX_COMMIT" > "$RUNNER_TEMP/runtime-evidence/runtime.txt"
           bash "$runtime/proot/scripts/build-native.sh" --skip-package
           bash "$runtime/termux-runtime/build.sh"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime/termux-runtime/termux" setup --arch aarch64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
           bootstrap="$RUNNER_TEMP/bootstrap/bootstrap-aarch64.zip"
-          unzip -q "$bootstrap" -d "$prefix"
-          test -x "$prefix/opt/aosp/bin/linker64"
-          ln -s data/data/com.termux/files/usr/opt/aosp "$rootfs/system"
+          unpacked="$RUNNER_TEMP/bootstrap-prefix"
+          mkdir -p "$unpacked"
+          unzip -q "$bootstrap" -d "$unpacked"
+          if [ -d "$prefix/opt/aosp" ] && [ ! -e "$unpacked/opt/aosp" ]; then
+            mkdir -p "$unpacked/opt"
+            cp -a "$prefix/opt/aosp" "$unpacked/opt/aosp"
+          fi
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$prefix/lib/$lib" ] && [ ! -e "$unpacked/lib/$lib" ]; then
+              mkdir -p "$unpacked/lib"
+              cp -a "$prefix/lib/$lib" "$unpacked/lib/$lib"
+            fi
+          done
+          test -x "$unpacked/opt/aosp/bin/linker64"
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$unpacked/." "$prefix/"
+          test -x "$rootfs/system/bin/linker64"
           python3 - "$prefix" <<'PY'
           import os, pathlib, sys
           prefix = pathlib.Path(sys.argv[1]).resolve()
@@ -115,7 +131,6 @@ jobs:
               made += 1
           print(f"recreated {made} bootstrap symlinks")
           PY
-          test -x "$rootfs/system/bin/linker64"
           termux="$runtime/termux-runtime/termux"
           TERMUX_RUNTIME_STORE="$store" "$termux" doctor --arch aarch64 > "$RUNNER_TEMP/runtime-evidence/doctor.txt" 2>&1
           TERMUX_RUNTIME_STORE="$store" "$termux" run --backend proot --isolated=net -- dnf5 --version             > "$RUNNER_TEMP/runtime-evidence/dnf5-version.txt" 2>&1
