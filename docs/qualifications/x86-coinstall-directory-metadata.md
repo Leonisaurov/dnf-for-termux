@@ -132,3 +132,58 @@ RPM transaction returned success and the daemon executable worked. That
 scriptlet command/path remains a package-level follow-up; this run proves the
 shared-directory and DNF transaction behavior, not a fully clean dbus
 post-install lifecycle.
+
+## Expanded signed x86 tranche and current Bionic transaction gate
+
+Run `52489766930`, job `162384684834`, passed on branch commit
+`b062c17cd5c0999c332a09ffbe6f9b741cebeb25`. The planner selected 133 exact
+roots (the historical 108 plus 25 named additions) and 166 unique conversion
+identities. It reused 149 exact prior conversions after checking the prior
+signed manifest, signer fingerprint, every RPM signature, cache digests, and
+current signed DEB identities; 17 identities were newly converted. All 17
+batches completed, with zero failed batches. The complete 166-RPM header gate
+passed against the pinned 659-path x86 filesystem baseline. The earlier run
+`52489225609` had already shown why the merged stage is necessary: fresh
+conversions completed, but exact verified cache hits had remained outside the
+RPM output tree. Commit `b062c17` now stages those exact cache bytes beside the
+freshly converted RPMs before the header, signing, and runtime gates.
+
+The live inventory reports 59 blocked records (30 missing/versioned provider,
+12 source/provider collision, 17 superseded versions) and 2,270 records
+deferred by the hard package-size cap outside the selected roots. Those are
+not claimed as converted or runtime-qualified. The qualification signer was
+ephemeral, fingerprint `F43C1C057CF855B11DFD752DBFAA84C559372730`.
+
+The signed staged catalog artifact is `18132161397`, digest
+`sha256:2c7ace3c05a757237b83735340b44e5c030b1e2bbfdb3275d4b44146088b11d3`.
+The evidence artifact is `18131083978`, digest
+`sha256:00c38bb1dbe90f43534e581758e813d7e2cbb35d123ade407a5c077ea3bd7801`;
+resumable state is `18132051770` (`sha256:dda37722652368597d6ce70732656b7b65df20861860c73518a7b5b7d587673a`)
+and the unsigned cache is `18130888401`
+(`sha256:949ab454708ef278b2d6578a91efb2b8e0163c12b6ede308cc6b726ddb901ec7`).
+All are qualification artifacts; no production key or publication workflow
+was used.
+
+In the pinned native x86_64 Termux Runtime PRoot, with network isolation and
+only explicitly enabled signed local repositories, the literal command
+`dnf5 --version` printed `dnf5 version 5.4.2.1`, `libdnf5 version 5.4.2.1`,
+and the plugin API lines. The workflow then ran the equivalent of
+`dnf5 --assumeyes --disablerepo='*' --enablerepo=<signed-local-ids> install
+wakatime-cli`, confirmed the exact repoquery NEVRA, executed
+`wakatime-cli --version` (`2.28.5`), and used `dnf5 history undo <id>`.
+Normalized installed NEVRA lists matched before install and after undo.
+The actual expanded-root `hello` and `htop` transactions also installed,
+executed (`hello (GNU Hello) 2.12.3`, `htop 3.5.3`), and undid successfully.
+The X11 static/dynamic pairs were installed in both request orders and
+history-undone; the four sampled directory mode/owner snapshots remained
+stable across both orders and undo. The libelf/libdw and dbus/libunbound
+directory checks also passed in their dedicated runs above. Thus both
+WakaTime and htop are real DNF consumers of the freshly staged local catalog,
+not just packages selected from metadata.
+
+This is an isolated PRoot qualification, not a physical-device or
+SELinux-enforcing MicroVM result. The earlier dbus `dbus-uuidgen: not found`
+scriptlet warning remains open; the dbus daemon itself ran, the RPM was
+removed by history undo, and the normalized inventory returned to baseline.
+The 166-RPM artifact is still not a production release, and the blocked and
+size-deferred inventory records remain outside this coverage.
