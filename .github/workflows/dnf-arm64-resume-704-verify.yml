@@ -24,7 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y rpm gpg python3-rpm unzip docker.io
+          sudo apt-get install -y rpm gpg python3-rpm unzip
+          docker --version
       - name: Download exact 470-record and 234-record artifacts
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -84,7 +85,7 @@ jobs:
       - name: DNF5 query and download-only glibc closure
         run: |
           set -euo pipefail
-          root="$RESUME_INPUT/output"
+          root="${RESUME_INPUT:-$RUNNER_TEMP/resume-input}/output"
           mkdir -p "$RUNNER_TEMP/dnf-repos" "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-keys"
           cp "$root/continuation-public.gpg" "$RUNNER_TEMP/dnf-keys/current.gpg"
           cp "$RESUME_INPUT/prior/continuation-public.gpg" "$RUNNER_TEMP/dnf-keys/prior.gpg"
