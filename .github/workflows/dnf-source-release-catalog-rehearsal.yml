@@ -65,7 +65,7 @@ jobs:
             'DNF source catalog rehearsal <rehearsal@example.invalid>' rsa2048 sign 1d
           fingerprint="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
           test -n "$fingerprint"
-          gpg --batch --export "$fingerprint" > "$RUNNER_TEMP/rehearsal-public.gpg"
+          gpg --batch --armor --export "$fingerprint" > "$RUNNER_TEMP/rehearsal-public.gpg"
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
           gpg --batch --yes --armor --detach-sign \
             --local-user "$fingerprint" \
