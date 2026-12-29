@@ -226,6 +226,7 @@ jobs:
           wrong_fpr="$(gpg --batch --homedir "$wrong_home" --with-colons --list-secret-keys |
             awk -F: '$1 == "fpr" {print $10; exit}')"
           test -n "$wrong_fpr" && test "$wrong_fpr" != "$TEST_KEY_FINGERPRINT"
+          rm -f "$repo_dir/unknown/repodata/repomd.xml.asc"
           gpg --batch --homedir "$wrong_home" --armor --detach-sign --local-user "$wrong_fpr"             --output "$repo_dir/unknown/repodata/repomd.xml.asc" "$repo_dir/unknown/repodata/repomd.xml"
           gpg --batch --homedir "$wrong_home" --verify             "$repo_dir/unknown/repodata/repomd.xml.asc" "$repo_dir/unknown/repodata/repomd.xml"
           if query unknown "$prefix/var/tmp/dnf-repomd-signature/cache-unknown" refresh               > "$evidence/unknown-signer.txt" 2>&1; then
