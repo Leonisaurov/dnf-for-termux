@@ -168,13 +168,26 @@ jobs:
             exit 1
           fi
           run_guest rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > "$evidence/nevra-before.txt"
+          shared_paths=(
+            /data/data/com.termux/files/usr
+            /data/data/com.termux/files/usr/bin
+            /data/data/com.termux/files/usr/share
+            /data/data/com.termux/files/usr/share/doc
+          )
+          run_guest stat -c '%a %u:%g %F %n' "${shared_paths[@]}" > "$evidence/shared-dirs-before.txt"
           run_guest dnf5 --assumeyes --disablerepo='*' --enablerepo=termux-tur-canary \
             --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/cache \
             --refresh install hello-tur > "$evidence/dnf-install.txt" 2>&1
           run_guest rpm -q hello-tur > "$evidence/installed-nevra.txt"
           grep -Fx 'hello-tur-0.3-0.aarch64' "$evidence/installed-nevra.txt"
+          run_guest rpm -ql hello-tur > "$evidence/installed-files.txt"
+          grep -Fx '/data/data/com.termux/files/usr/bin/hello-tur' "$evidence/installed-files.txt"
+          run_guest rpm -q --requires hello-tur > "$evidence/installed-requires.txt"
+          run_guest stat -c '%a %u:%g %F %n' "${shared_paths[@]}" > "$evidence/shared-dirs-after-install.txt"
+          diff -u "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-install.txt"
           run_guest /data/data/com.termux/files/usr/bin/hello-tur > "$evidence/hello-tur-execution.txt" 2>&1
           test -s "$evidence/hello-tur-execution.txt"
+          run_guest file /data/data/com.termux/files/usr/bin/hello-tur > "$evidence/hello-tur-file-type.txt"
           run_guest dnf5 --assumeyes --disablerepo='*' --enablerepo=termux-tur-canary \
             --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/cache \
             history undo last > "$evidence/dnf-history-undo.txt" 2>&1
@@ -184,6 +197,12 @@ jobs:
           fi
           run_guest rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > "$evidence/nevra-after-undo.txt"
           diff -u "$evidence/nevra-before.txt" "$evidence/nevra-after-undo.txt"
+          run_guest stat -c '%a %u:%g %F %n' "${shared_paths[@]}" > "$evidence/shared-dirs-after-undo.txt"
+          diff -u "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-undo.txt"
+          if run_guest test -e /data/data/com.termux/files/usr/bin/hello-tur; then
+            echo 'hello-tur payload file remains after undo' >&2
+            exit 1
+          fi
           printf 'PASS: signed source-view RPM installed, executed, and history-undone; sorted NEVRA baseline restored\n' > "$evidence/result.txt"
       - name: Upload qualification evidence
         if: always()
