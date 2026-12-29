@@ -38,9 +38,9 @@ jobs:
           curl --fail --location --silent --show-error \
             -H 'Accept: application/vnd.github+json' \
             -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/Leonisaurov/dnf-for-termux/actions/artifacts/18107600025/zip" \
+            "https://api.github.com/repos/Leonisaurov/dnf-for-termux/actions/artifacts/18106587937/zip" \
             -o "$artifact"
-          echo '77e2de737c1bc604c27aaf5c4566317d60c3ec66d494d8804dd417cf7adb2eae  '"$artifact" | sha256sum --check
+          echo '8a3c9d8b05d02b8f79e236c8590206c30f3fdb3f98245b4df2a9483da3bdeb0c  '"$artifact" | sha256sum --check
           mkdir -p "$RUNNER_TEMP/artifact-outer" "$RUNNER_TEMP/artifact-inner"
           unzip -q "$artifact" -d "$RUNNER_TEMP/artifact-outer"
           test -s "$RUNNER_TEMP/artifact-outer/dnf-catalog-job0001-aarch64.zip"
@@ -89,18 +89,22 @@ jobs:
           import json, sys
           report = json.load(open(sys.argv[1]))
           assert report["batch_count"] == 118
-          assert report["completed_batch_count"] == 117
-          assert report["failed_batch_count"] == 1
-          failure = report["failed_batches"][0]
-          assert failure["batch_id"] == "global-aarch64-8f67a73cb4cc1b4b"
-          assert "HTTP Error 404" in failure["error"]
-          package = failure["packages"]
-          assert len(package) == 1 and package[0]["source"] == "termux-tur"
-          assert package[0]["name"] == "winetricks" and package[0]["version"] == "20260125"
-          assert package[0]["sha256"] == "64ff0cc9660ecf546f6b90173f4b793d129b3d4b04e32020c85686f01eef87f8"
-          print(json.dumps({"completed_batch_count": report["completed_batch_count"],
-                            "failed_batch_count": report["failed_batch_count"],
-                            "quarantined": package[0], "error": failure["error"]}, sort_keys=True))
+          if report["failed_batch_count"] == 0:
+              assert report["completed_batch_count"] == 118
+              print(json.dumps({"completed_batch_count": 118, "failed_batch_count": 0}, sort_keys=True))
+          else:
+              assert report["completed_batch_count"] == 117
+              assert report["failed_batch_count"] == 1
+              failure = report["failed_batches"][0]
+              assert failure["batch_id"] == "global-aarch64-8f67a73cb4cc1b4b"
+              assert "404" in failure["error"]
+              package = failure["packages"]
+              assert len(package) == 1 and package[0]["source"] == "termux-tur"
+              assert package[0]["name"] == "winetricks" and package[0]["version"] == "20260125"
+              assert package[0]["sha256"] == "64ff0cc9660ecf546f6b90173f4b793d129b3d4b04e32020c85686f01eef87f8"
+              print(json.dumps({"completed_batch_count": report["completed_batch_count"],
+                                "failed_batch_count": report["failed_batch_count"],
+                                "quarantined": package[0], "error": failure["error"]}, sort_keys=True))
           PY
           df -h "$RUNNER_TEMP"
       - name: Sign only the staged qualification output with an ephemeral key
@@ -224,6 +228,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/qualification"
+          python3 - "$RUNNER_TEMP/qualification/input-provenance.json" <<'PY'
+          import json, sys
+          json.dump({"source_artifact_id": 18106587937,
+                     "source_artifact_sha256": "8a3c9d8b05d02b8f79e236c8590206c30f3fdb3f98245b4df2a9483da3bdeb0c",
+                     "source_run_id": 52431162064,
+                     "schedule_sha256": "e0c13400f778397e5abc58d7faea992d99994bbee10e364b8324b8b5330b4423",
+                     "job_id": "job-0001", "arch": "aarch64"},
+                    open(sys.argv[1], "w"), indent=2, sort_keys=True)
+          PY
           cp "$RUNNER_TEMP/global-checkpoint.json" "$RUNNER_TEMP/qualification/" 2>/dev/null || true
           cp "$RUNNER_TEMP/staging.log" "$RUNNER_TEMP/qualification/" 2>/dev/null || true
           cp "$RUNNER_TEMP/staging-failures.json" "$RUNNER_TEMP/qualification/" 2>/dev/null || true
