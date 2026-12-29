@@ -28,7 +28,7 @@ jobs:
       - name: Install isolated rehearsal tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y dnf5 dnf5-plugins rpm gnupg curl unzip python3
+          sudo apt-get install -y rpm gnupg curl unzip python3
       - name: Verify and unpack the completed source tranche
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,8 +119,6 @@ jobs:
             --rehearsal-signer-fingerprint "$REHEARSAL_FINGERPRINT" \
             --rpm-dbpath "$RUNNER_TEMP/rpmdb" | tee "$RUNNER_TEMP/final-summary.json"
       - name: Query and download each Box2D source view with DNF5
-        env:
-          REHEARSAL_FINGERPRINT: ${{ steps.signing.outputs.fingerprint }}
         run: |
           set -euo pipefail
           repo_dir="$RUNNER_TEMP/dnf-repos"
@@ -129,29 +127,40 @@ jobs:
             cat > "$repo_dir/$source.repo" <<EOF
           [$source]
           name=$source rehearsal
-          baseurl=file://$RUNNER_TEMP/views/$source
+          baseurl=file:///mnt/views/$source
           enabled=1
           gpgcheck=1
           repo_gpgcheck=1
-          gpgkey=file://$RUNNER_TEMP/rehearsal-public.gpg
+          gpgkey=file:///mnt/rehearsal-public.gpg
           skip_if_unavailable=0
           EOF
-            dnf5 --assumeyes --setopt="reposdir=$repo_dir" --setopt="cachedir=$RUNNER_TEMP/dnf-cache/$source" \
-              repoquery --repoid="$source" --queryformat='%{name}-%{version}-%{release}.%{arch}' box2d \
-              | tee "$RUNNER_TEMP/$source.query"
-            test "$(wc -l < "$RUNNER_TEMP/$source.query")" -eq 1
-            expected='box2d-3.2.0-1.aarch64'
-            if [ "$source" = termux-x11 ]; then expected='box2d-3.2.0-0.aarch64'; fi
-            grep -Fxq "$expected" "$RUNNER_TEMP/$source.query"
-            target="$RUNNER_TEMP/dnf-download-main"
-            test "$source" != termux-x11 || target="$RUNNER_TEMP/dnf-download-x11"
-            dnf5 --assumeyes --setopt="reposdir=$repo_dir" --setopt="cachedir=$RUNNER_TEMP/dnf-cache/$source" \
-              download --repoid="$source" --destdir="$target" box2d
-            test "$(find "$target" -maxdepth 1 -type f -name '*.rpm' | wc -l)" -eq 1
           done
-          main_nevra="$(cat "$RUNNER_TEMP/termux-main.query")"
-          x11_nevra="$(cat "$RUNNER_TEMP/termux-x11.query")"
-          test "$main_nevra" != "$x11_nevra"
+          docker run --rm \
+            -v "$RUNNER_TEMP/views:/mnt/views:ro" \
+            -v "$RUNNER_TEMP/rehearsal-public.gpg:/mnt/rehearsal-public.gpg:ro" \
+            -v "$repo_dir:/mnt/repos:ro" \
+            -v "$RUNNER_TEMP/dnf-cache:/mnt/cache" \
+            -v "$RUNNER_TEMP/dnf-download-main:/mnt/download-main" \
+            -v "$RUNNER_TEMP/dnf-download-x11:/mnt/download-x11" \
+            fedora:latest bash -euc '
+              dnf5 install -y dnf5 dnf5-plugins
+              for source in termux-main termux-x11; do
+                query="$(dnf5 --assumeyes --setopt=reposdir=/mnt/repos --setopt=cachedir=/mnt/cache/$source \
+                  repoquery --repoid="$source" --queryformat="%{name}-%{version}-%{release}.%{arch}" box2d)"
+                test "$(printf "%s\\n" "$query" | wc -l)" -eq 1
+                expected=box2d-3.2.0-1.aarch64
+                target=/mnt/download-main
+                if [ "$source" = termux-x11 ]; then
+                  expected=box2d-3.2.0-0.aarch64
+                  target=/mnt/download-x11
+                fi
+                test "$query" = "$expected"
+                printf "%s\\n" "$query" > "/mnt/cache/$source.query"
+                dnf5 download --repoid="$source" --destdir="$target" box2d
+                test "$(find "$target" -maxdepth 1 -type f -name "*.rpm" | wc -l)" -eq 1
+              done
+              test "$(cat /mnt/cache/termux-main.query)" != "$(cat /mnt/cache/termux-x11.query)"
+            '
       - name: Report local rehearsal measurements
         run: |
           set -euo pipefail
