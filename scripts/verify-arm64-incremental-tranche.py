@@ -59,6 +59,7 @@ def verify(root: Path, output: Path, run_id: str, expected_count: int | None = N
     full_signature = root / "source-manifest-signed.json.asc"
     full_key = root / "metadata-fixture-public.gpg"
     package_key = root / "new-package-public.gpg"
+    full_manifest = json.loads(full_manifest_path.read_text())
     metadata_report = json.loads((root / "advance-repodata-report.json").read_text())
     if cache_manifest.get("job_id") != "job-0001" or cache_manifest.get("kind") != "cache":
         raise TrancheVerifyError("cache manifest job/kind mismatch")
@@ -73,6 +74,19 @@ def verify(root: Path, output: Path, run_id: str, expected_count: int | None = N
         raise TrancheVerifyError("planned/cache/signed tranche identity counts differ")
     if set(cache_rows) != set(signed_rows) or set(signed_rows) != set(planned_rows):
         raise TrancheVerifyError("planned/cache/signed tranche exact identities differ")
+    full_rows = {identity(row): row for row in full_manifest.get("packages", [])}
+    if (full_manifest.get("artifact_state") != "verified-rpms-exact-union"
+            or len(full_rows) != full_manifest.get("package_count")):
+        raise TrancheVerifyError("detached-signed full manifest has invalid state/count/identity set")
+    state_rows = {identity(row) for row in state.get("new_packages", [])}
+    if (int(state.get("prior_package_count", -1)) + len(signed_rows) != len(full_rows)
+            or state_rows != set(signed_rows)):
+        raise TrancheVerifyError("full signed manifest does not equal the exact prior plus tranche union")
+    for key, row in signed_rows.items():
+        full = full_rows.get(key)
+        if full is None or any(full.get(field) != row.get(field) for field in (
+                "rpm_filename", "rpm_sha256_signed", "rpm_size_signed", "rpm_signer_fingerprint")):
+            raise TrancheVerifyError(f"signed tranche row differs from full manifest: {key}")
     if expected_count is not None and len(signed_rows) != expected_count:
         raise TrancheVerifyError(f"tranche count differs from fixture: {len(signed_rows)} != {expected_count}")
     package_fpr = key_fingerprint(package_key)
