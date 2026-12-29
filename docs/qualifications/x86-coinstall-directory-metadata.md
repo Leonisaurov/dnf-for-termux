@@ -311,3 +311,52 @@ records all 327 verified DEB identities, 167,586,548 bytes, signed source
 index proofs, and 1,391 exact directory claims across the 24 conflicting
 paths. This scan is evidence for the selected source snapshot, not a claim
 that future indexes or package tranches have the same conflict set.
+
+## Final 327-package x86 qualification
+
+The final policy-qualified run succeeded: GitHub Actions run `52501476048`
+on branch `qualify/x86-coinstall-directory-policy-2026-12-29`, commit
+`fea196801c9a69c064dcff13ce8a46046f6d9b4e`. All 327 selected conversions
+completed with zero failed batches. The signed catalog artifact is
+`18137885500` (GitHub digest
+`sha256:64658517cf3a95cca8e86135adc6071feb8eae6ab6356c0666357be1eadcc64c`);
+the matching cache, state, and evidence artifacts are `18136941794`,
+`18136932795`, and `18136409362`. Their GitHub digests are respectively
+`sha256:1b285dea5e6e0c20e1d7f0cff511680ff3a0fd02361a83f1d39ba9de7312b076`,
+`sha256:4822081be5e2ffe16d175b255d1dce98f584b9ee8ef2e2b2bac11ef416cc8cc0`,
+and `sha256:980777f8ed08d5bdeafd14aa10e251410573c8aa273377da09d8a121762894be`.
+The 327-record signed source manifest has SHA-256
+`b712dc584b3f4fbb3e08cf08475f32fe4718ee97c4eeff90715a5325c06abb3`.
+The ephemeral qualification key fingerprint is
+`696B92F000CEAA4897A53050DADDF97CC4C18F0D`; catalog and source-manifest
+signatures verified against that retained public key. It is a test key.
+
+Preflight verified 327 exact DEBs from signed APT indexes (167,586,548 bytes),
+found 24 shared directory mode conflict paths, classified 11 as existing in
+the bootstrap filesystem and 13 under the exact pinned x86 directory policy,
+and passed the strict RPM header gate. The general RPM file preflight found
+674 shared directories and zero identical shared files. The preflight scan
+artifact is `evidence/x86_64-327-source-directory-mode-scan.json` with SHA-256
+`f20075753a1791b539e5c715a441eda0d6d28919fa0d53798f4c4fcac06e8a53`.
+
+The actual runtime backend was pinned native x86_64 Termux Runtime PRoot
+Bionic, isolated to signed local repositories; it was not a physical Android
+device or an SELinux-enforcing MicroVM. The gate ran `dnf5 --version`
+(`dnf5 version 5.4.2.1`, `libdnf5 version 5.4.2.1`), installed and ran
+WakaTime (`wakatime-cli --version` → `2.28.5`), GNU Hello
+(`hello (GNU Hello) 2.12.3`), and D-Bus (`D-Bus Message Bus Daemon 1.16.6`),
+then undid each transaction. The D-Bus scriptlet created machine-id without
+the prior `dbus-uuidgen: not found` warning. Before/after normalized RPM
+inventory hashes matched for the transactions
+(`bfee7cb29c13d886ac3ee04756938ee4398d9aed704e3ccb089ee400bbb18948`).
+The co-installation and directory snapshot gate also passed; its snapshot
+hash was
+`4ea38e783f88961b5d9939cc77ef3abbbb5bac5f4db189aeee557f0bb6d8b74f`.
+
+This qualifies the exact selected 327-package tranche and runtime scenarios.
+It does not qualify the entire indexed catalog: the run snapshot still had
+1,680 deferred records (1,650 individual package size-cap cases and 30
+dependency-closure storage-cap cases) and 63 blocked records (30
+missing/versioned providers, 12 source/provider collisions, and 21
+superseded versions). These need explicit follow-up before a full-catalog
+claim or production release.
