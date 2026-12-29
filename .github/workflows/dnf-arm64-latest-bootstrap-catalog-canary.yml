@@ -1,0 +1,195 @@
+name: DNF ARM64 latest bootstrap catalog canary
+
+on:
+  push:
+    branches:
+      - qualify/dnf-arm64-latest-base-hello-tur-2026-12-29
+    paths:
+      - ".github/workflows/dnf-arm64-latest-bootstrap-catalog-canary.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  latest-bootstrap-signed-catalog-transaction:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      PROOT_TERMUX_COMMIT: "0317fa618432d7350f2f2d7a4bc941144cde5643"
+      BOOTSTRAP_RUN_ID: "52445783568"
+      BOOTSTRAP_ARTIFACT_NAME: "dnf5-aarch64-rev2-bootstrap-qualification"
+      BOOTSTRAP_SHA256: "48d0b31dc0d37325453c6ca7c76de161c87bbcaffb8d06c9a693d13ba3346388"
+      SOURCE_RUN_ID: "52393700232"
+      SOURCE_ARTIFACT_NAME: "termux-apt-source-pipeline-aarch64"
+      SOURCE_PIPELINE_SHA256: "96329683e714893e809426809577f9b49aca2cb29b68a9394b2eaaa085e8a6a5"
+      HELLO_TUR_SHA256: "460a30b951f992f51a009cd6aaa1156f71f69ee0359acb9eaa4f964843b2f366"
+      SOURCE_KEY_FINGERPRINT: "29F4CC72190347E90388D6924F1861D703910C4C"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PRoot and verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes build-essential gpg libtalloc-dev rpm unzip
+          pkg-config --modversion talloc
+      - name: Download exact bootstrap and signed source-view artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.BOOTSTRAP_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/bootstrap-artifact
+          run-id: ${{ env.BOOTSTRAP_RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Download exact signed source pipeline artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.SOURCE_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/source-artifact
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Verify archive, RPM and signed repository metadata
+        env:
+          GNUPGHOME: ${{ runner.temp }}/source-gnupg
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/evidence"
+          mkdir -p "$evidence" "$GNUPGHOME"
+          chmod 700 "$GNUPGHOME"
+          bootstrap="$(find "$RUNNER_TEMP/bootstrap-artifact" -type f -name bootstrap-aarch64.zip -print -quit)"
+          source_zip="$(find "$RUNNER_TEMP/source-artifact" -type f -name termux-apt-source-pipeline.zip -print -quit)"
+          test -s "$bootstrap" && test -s "$source_zip"
+          echo "$BOOTSTRAP_SHA256  $bootstrap" | sha256sum -c -
+          echo "$SOURCE_PIPELINE_SHA256  $source_zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bootstrap-extracted" "$RUNNER_TEMP/source"
+          unzip -q "$bootstrap" -d "$RUNNER_TEMP/bootstrap-extracted"
+          unzip -q "$source_zip" -d "$RUNNER_TEMP/source"
+          source_out="$RUNNER_TEMP/source/source-out"
+          rpm_file="$source_out/termux-tur/hello-tur-0.3-0.aarch64.rpm"
+          key="$source_out/fixture-public.gpg"
+          metadata="$source_out/termux-tur/repodata/repomd.xml"
+          signature="$metadata.asc"
+          echo "$HELLO_TUR_SHA256  $rpm_file" | sha256sum -c -
+          gpg --batch --import "$key"
+          actual_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$actual_fpr" = "$SOURCE_KEY_FINGERPRINT"
+          gpg --batch --verify "$signature" "$metadata"
+          rpm --import "$key"
+          rpm --checksig "$rpm_file"
+          printf 'bootstrap_sha256=%s\nsource_pipeline_sha256=%s\nhello_tur_rpm_sha256=%s\nsource_key_fingerprint=%s\n' \
+            "$BOOTSTRAP_SHA256" "$SOURCE_PIPELINE_SHA256" "$HELLO_TUR_SHA256" "$actual_fpr" > "$evidence/source-verification.txt"
+      - name: Build pinned native ARM64 Termux Runtime PRoot
+        run: |
+          set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux"
+          store="$RUNNER_TEMP/termux-runtime-store"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          git clone --quiet https://github.com/Leonisaurov/proot-termux.git "$runtime"
+          git -C "$runtime" checkout --detach "$PROOT_TERMUX_COMMIT"
+          test "$(git -C "$runtime" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
+          bash "$runtime/proot/scripts/build-native.sh" --skip-package
+          bash "$runtime/termux-runtime/build.sh"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime/termux-runtime/termux" setup --arch aarch64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          bootstrap="$(find "$RUNNER_TEMP/bootstrap-artifact" -type f -name bootstrap-aarch64.zip -print -quit)"
+          unpacked="$RUNNER_TEMP/bootstrap-prefix"
+          mkdir -p "$unpacked"
+          unzip -q "$bootstrap" -d "$unpacked"
+          if [ -d "$prefix/opt/aosp" ] && [ ! -e "$unpacked/opt/aosp" ]; then
+            mkdir -p "$unpacked/opt"
+            cp -a "$prefix/opt/aosp" "$unpacked/opt/aosp"
+          fi
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$prefix/lib/$lib" ] && [ ! -e "$unpacked/lib/$lib" ]; then
+              mkdir -p "$unpacked/lib"
+              cp -a "$prefix/lib/$lib" "$unpacked/lib/$lib"
+            fi
+          done
+          test -x "$unpacked/opt/aosp/bin/linker64"
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$unpacked/." "$prefix/"
+          test -x "$rootfs/system/bin/linker64"
+          python3 - "$prefix" <<'PY'
+          import os, pathlib, sys
+          prefix = pathlib.Path(sys.argv[1]).resolve()
+          made = 0
+          for row in prefix.joinpath("SYMLINKS.txt").read_text(encoding="utf-8").splitlines():
+              target, sep, rel = row.partition("←")
+              if not sep or not rel or os.path.isabs(rel):
+                  raise SystemExit(f"invalid bootstrap symlink row: {row!r}")
+              link = prefix / rel
+              if os.path.commonpath([str(prefix), str(link.parent.resolve())]) != str(prefix):
+                  raise SystemExit(f"bootstrap symlink path escapes prefix: {rel!r}")
+              link.parent.mkdir(parents=True, exist_ok=True)
+              if os.path.lexists(link):
+                  if link.is_dir() and not link.is_symlink():
+                      import shutil
+                      shutil.rmtree(link)
+                  else:
+                      link.unlink()
+              link.symlink_to(target)
+              made += 1
+          print(f"recreated {made} bootstrap symlinks")
+          PY
+          runtime_cli="$runtime/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" "$runtime_cli" doctor --arch aarch64 > "$RUNNER_TEMP/evidence/runtime-doctor.txt" 2>&1
+          TERMUX_RUNTIME_STORE="$store" "$runtime_cli" run --backend proot --isolated=net -- dnf5 --version > "$RUNNER_TEMP/evidence/dnf5-version.txt" 2>&1
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/evidence/dnf5-version.txt"
+          printf 'runtime=Termux Runtime PRoot; native ARM64 Bionic; pinned proot-termux %s\n' "$PROOT_TERMUX_COMMIT" > "$RUNNER_TEMP/evidence/runtime.txt"
+      - name: Install the exact signed TUR RPM with DNF, execute it, and undo
+        run: |
+          set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          store="$RUNNER_TEMP/termux-runtime-store"
+          prefix="$store/rootfs/data/data/com.termux/files/usr"
+          evidence="$RUNNER_TEMP/evidence"
+          source_out="$RUNNER_TEMP/source/source-out"
+          repo_dir="$prefix/var/tmp/dnf-arm64-catalog-canary"
+          mkdir -p "$repo_dir"
+          cp -a "$source_out/termux-tur/." "$repo_dir/"
+          cp "$source_out/fixture-public.gpg" "$repo_dir/fixture-public.gpg"
+          cat > "$prefix/etc/yum.repos.d/dnf-arm64-catalog-canary.repo" <<'EOF'
+          [termux-tur-canary]
+          name=Signed TUR source pipeline canary
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/fixture-public.gpg
+          metadata_expire=0
+          EOF
+          run_guest() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
+          run_guest rpm --import /data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/fixture-public.gpg
+          if run_guest rpm -q hello-tur > "$evidence/hello-tur-before.txt" 2>&1; then
+            echo 'hello-tur already installed in baseline' >&2
+            exit 1
+          fi
+          run_guest rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > "$evidence/nevra-before.txt"
+          run_guest dnf5 --assumeyes --disablerepo='*' --enablerepo=termux-tur-canary \
+            --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/cache \
+            --refresh install hello-tur > "$evidence/dnf-install.txt" 2>&1
+          run_guest rpm -q hello-tur > "$evidence/installed-nevra.txt"
+          grep -Fx 'hello-tur-0.3-0.aarch64' "$evidence/installed-nevra.txt"
+          run_guest /data/data/com.termux/files/usr/bin/hello-tur > "$evidence/hello-tur-execution.txt" 2>&1
+          test -s "$evidence/hello-tur-execution.txt"
+          run_guest dnf5 --assumeyes --disablerepo='*' --enablerepo=termux-tur-canary \
+            --setopt=cachedir=/data/data/com.termux/files/usr/var/tmp/dnf-arm64-catalog-canary/cache \
+            history undo last > "$evidence/dnf-history-undo.txt" 2>&1
+          if run_guest rpm -q hello-tur > "$evidence/hello-tur-after-undo.txt" 2>&1; then
+            echo 'hello-tur remains installed after DNF history undo' >&2
+            exit 1
+          fi
+          run_guest rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > "$evidence/nevra-after-undo.txt"
+          diff -u "$evidence/nevra-before.txt" "$evidence/nevra-after-undo.txt"
+          printf 'PASS: signed source-view RPM installed, executed, and history-undone; sorted NEVRA baseline restored\n' > "$evidence/result.txt"
+      - name: Upload qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-arm64-latest-bootstrap-catalog-canary
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
+          retention-days: 14
