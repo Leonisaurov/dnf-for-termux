@@ -482,7 +482,8 @@ jobs:
           extra_hello_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
           test -n "$extra_hello_id"
-          dnf_coinstall history undo "$extra_hello_id" \
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" history undo "$extra_hello_id" \
             2>&1 | tee "$RUNNER_TEMP/x86-extra-hello-undo.txt"
           if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q hello; then
             echo 'hello remains installed after history undo' >&2; exit 1
