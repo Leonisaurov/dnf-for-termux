@@ -14,7 +14,7 @@ on:
       - tests/test_source_release_rehearsal.py
 
 permissions:
-  actions: read
+  actions: write
   contents: read
 
 jobs:
@@ -108,6 +108,7 @@ jobs:
           REHEARSAL_FINGERPRINT: ${{ steps.signing.outputs.fingerprint }}
         run: |
           set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/rehearsal-gnupg"
           python3 scripts/build-source-release-catalog.py finalize \
             --pins config/source-release-rehearsal.json \
             --staged-root "$RUNNER_TEMP/staged/qualification" \
@@ -118,6 +119,11 @@ jobs:
             --rehearsal-public-key "$RUNNER_TEMP/rehearsal-public.gpg" \
             --rehearsal-signer-fingerprint "$REHEARSAL_FINGERPRINT" \
             --rpm-dbpath "$RUNNER_TEMP/rpmdb" | tee "$RUNNER_TEMP/final-summary.json"
+          for metadata in "$RUNNER_TEMP/release-plan/release-catalog.json" "$RUNNER_TEMP/release-plan/asset-plan.json"; do
+            gpg --batch --yes --armor --detach-sign --local-user "$REHEARSAL_FINGERPRINT" \
+              --output "$metadata.asc" "$metadata"
+            gpg --batch --verify "$metadata.asc" "$metadata"
+          done
       - name: Query and download each Box2D source view with DNF5
         run: |
           set -euo pipefail
@@ -160,6 +166,8 @@ jobs:
                 dnf5 --setopt=reposdir=/mnt/repos/$source --setopt=cachedir=/mnt/cache/$source \
                   download --destdir="$target" box2d
                 test "$(find "$target" -maxdepth 1 -type f -name "*.rpm" | wc -l)" -eq 1
+                printf '%s\n' "$source: $query" >> "/mnt/cache/dnf-consumer.log"
+                sha256sum "$target"/*.rpm >> "/mnt/cache/dnf-consumer.log"
               done
               test "$(cat /mnt/cache/termux-main.query)" != "$(cat /mnt/cache/termux-x11.query)"
             '
@@ -176,5 +184,47 @@ jobs:
           box2d = [record for record in catalog['packages_by_identity'].values() if record['identity']['name'] == 'box2d']
           print(f"- Box2D source-specific records: {len(box2d)} ({', '.join(sorted(r['identity']['source'] for r in box2d))})")
           print(f"- Planned assets: {plan['asset_count']} in {plan['release_count']} chunk(s); local links resolved: {summary['assets_resolved_locally']}")
+          print(f"- RPM signatures verified: {summary['all_rpm_signatures_verified']}; repomd signatures verified: {summary['all_repomd_signatures_verified']}")
           print(f"- Catalog/plan bytes: {__import__('os').path.getsize(sys.argv[1]) + __import__('os').path.getsize(sys.argv[2])}")
           PY
+      - name: Assemble secret-free qualification evidence
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/evidence"
+          mkdir -p "$evidence/input" "$evidence/outputs" "$evidence/dnf"
+          cp "$RUNNER_TEMP/release-plan/release-catalog.json" "$evidence/"
+          cp "$RUNNER_TEMP/release-plan/asset-plan.json" "$evidence/"
+          cp "$RUNNER_TEMP/release-plan/release-catalog.json.asc" "$RUNNER_TEMP/release-plan/asset-plan.json.asc" "$evidence/"
+          cp -a "$RUNNER_TEMP/release-plan/assets" "$evidence/outputs/release-assets"
+          cp -a "$RUNNER_TEMP/views" "$evidence/source-views"
+          cp "$RUNNER_TEMP/box2d/box2d-source-pair.json" "$evidence/input/"
+          cp "$RUNNER_TEMP/box2d/box2d-source-pair.json.asc" "$evidence/input/"
+          cp "$RUNNER_TEMP/rehearsal-public.gpg" "$evidence/"
+          cp config/source-release-rehearsal.json config/termux-apt-sources.json \
+            config/termux-bootstrap-target-policy.json config/termux-bootstrap-owned-directories.txt \
+            config/termux-autobuilds.gpg "$evidence/input/"
+          cp "$RUNNER_TEMP/staged/qualification/global-schedule-aarch64.json" \
+            "$RUNNER_TEMP/staged/qualification/global-checkpoint.json" \
+            "$RUNNER_TEMP/staged/qualification/global-out/source-manifest.json" \
+            "$RUNNER_TEMP/staged/qualification/global-out/source-manifest.json.asc" \
+            "$RUNNER_TEMP/staged/qualification/global-out/fixture-public.gpg" "$evidence/input/"
+          cp -a "$RUNNER_TEMP/dnf-download-main" "$RUNNER_TEMP/dnf-download-x11" "$evidence/dnf/"
+          cp "$RUNNER_TEMP/dnf-cache/dnf-consumer.log" "$evidence/dnf/"
+          cp "$RUNNER_TEMP/final-summary.json" "$evidence/"
+          {
+            echo "qualification_run=$GITHUB_RUN_ID"
+            echo "qualification_commit=$GITHUB_SHA"
+            echo "staged_artifact_id=18105719639"
+            echo "staged_artifact_sha256=76b10fa88dd1d315acd4a564f0564c001d94275cb0566b1408aca0c521255b91"
+            echo "private_signing_keys_included=false"
+            cat "$RUNNER_TEMP/final-summary.json"
+            cat "$RUNNER_TEMP/dnf-cache/dnf-consumer.log"
+          } > "$evidence/rehearsal.log"
+          (cd "$evidence" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Retain secret-free qualification artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-source-release-rehearsal-${{ github.run_id }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14

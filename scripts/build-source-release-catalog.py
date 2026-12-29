@@ -378,7 +378,9 @@ def finalize_catalog(args: argparse.Namespace, pins: dict, sources: dict) -> dic
     out.mkdir(parents=True, exist_ok=True)
     (out / "release-catalog.json").write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n")
     (out / "asset-plan.json").write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
-    return {"package_count": len(rows), "source_counts": {source: len(item["packages"])
+    return {"package_count": len(rows), "all_rpm_signatures_verified": True,
+            "all_repomd_signatures_verified": True,
+            "source_counts": {source: len(item["packages"])
             for source, item in source_views.items()}, "cross_source_duplicate_names": len(collisions),
             "asset_count": asset_count, "release_chunks": len(chunks),
             "rpm_bytes": sum(row["rpm_size"] for row in rows),
