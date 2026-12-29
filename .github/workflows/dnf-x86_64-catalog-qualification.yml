@@ -219,7 +219,7 @@ jobs:
           python3 scripts/select-apt-source-root-expansion.py \
             --base "$work/expanded-current-closures.json" \
             --inventory "$work/inventory-x86_64.json" \
-            --target-new-conversions 200 \
+            --target-new-conversions 160 \
             --max-new-deb-bytes 67108864 \
             --max-single-deb-bytes 33554432 \
             --max-root-additions 300 \
