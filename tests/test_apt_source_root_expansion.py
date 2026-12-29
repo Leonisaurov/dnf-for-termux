@@ -119,6 +119,18 @@ class RootExpansionTests(unittest.TestCase):
         self.assertEqual(expanded["source_snapshots"], inventory["source_snapshots"])
         self.assertEqual(report["new_unique_conversion_count"], 1)
 
+    def test_current_dependency_added_to_cached_root_counts_as_new_work(self) -> None:
+        prior_root = package("termux-main", "cached-root")
+        new_dependency = package("termux-main", "new-dependency", 500)
+        current_closure = closure(prior_root, new_dependency)
+        base = {"arch": "x86_64", "root_closures": [current_closure]}
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": [prior_root["conversion_key"]],
+                     "root_closures": [current_closure]}
+        expanded, report = expand(base, inventory, 1, 1000, 1000, 10)
+        self.assertEqual(report["new_unique_conversion_count"], 1)
+        self.assertEqual(report["new_deb_bytes"], new_dependency["deb_size"])
+        self.assertEqual(expanded["root_closures"], [current_closure])
+
 
 if __name__ == "__main__":
     unittest.main()

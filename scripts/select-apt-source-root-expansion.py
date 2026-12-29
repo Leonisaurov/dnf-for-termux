@@ -125,10 +125,26 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         else:
             eligible.append(closure)
 
-    base_keys = {
-        package.get("conversion_key")
+    # Count growth against verified, byte-matched cache identities.  Current
+    # baseline closures may also contain dependencies newly required by today's
+    # signed indexes; those are scheduled by this same output and must count as
+    # new work even though they sit under a previously cached root.
+    verified_prior = inventory.get("verified_prior_conversion_keys")
+    if verified_prior is None:
+        base_keys = {
+            package.get("conversion_key")
+            for row in rows for package in row.get("package_identities", [])
+        }
+    else:
+        base_keys = set(verified_prior)
+    base_packages = {
+        package["conversion_key"]: package
         for row in rows for package in row.get("package_identities", [])
     }
+    total_new_bytes = sum(
+        int(package.get("deb_size", 0)) for key, package in base_packages.items()
+        if key not in base_keys
+    )
     while eligible and len(added) < max_root_additions and len(selected_keys - base_keys) < target_new_conversions:
         ranked = []
         for closure in eligible:

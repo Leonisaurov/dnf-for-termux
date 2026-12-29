@@ -25,9 +25,11 @@ on:
       - scripts/seed-verified-x86-resume.py
       - scripts/extend-apt-source-inventory.py
       - scripts/select-apt-source-root-expansion.py
+      - scripts/select-current-prior-x86-closures.py
       - scripts/scan-apt-source-directory-conflicts.py
       - tests/test_dbus_scriptlet_translation.py
       - tests/test_apt_source_root_expansion.py
+      - tests/test_select_current_prior_x86_closures.py
       - tests/test_apt_source_directory_conflict_scan.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
@@ -242,8 +244,13 @@ jobs:
             'prior_cache_keys':len(json.load(open(root/'catalog-state.json'))['packages']),
             'source':'exact signed prior scaled-current-closures.json'},sort_keys=True))
           PY
+          python3 scripts/select-current-prior-x86-closures.py \
+            --inventory "$work/inventory-x86_64.json" \
+            --previous "$RUNNER_TEMP/x86-prior-state/scaled-current-closures.json" \
+            --out "$work/current-prior-closures.json" \
+            --report "$work/current-prior-closure-rebind.json"
           python3 scripts/select-apt-source-root-expansion.py \
-            --base "$RUNNER_TEMP/x86-prior-state/scaled-current-closures.json" \
+            --base "$work/current-prior-closures.json" \
             --inventory "$work/inventory-x86_64.json" \
             --target-new-conversions 200 \
             --max-new-deb-bytes 536870912 \
