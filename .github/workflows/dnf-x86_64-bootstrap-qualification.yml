@@ -47,7 +47,7 @@ jobs:
             "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${STACK_ARTIFACT_ID}/zip" > "$archive"
           echo "$STACK_ARCHIVE_SHA256  $archive" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/dnf5-x86-stack"
-          unzip -q "$archive" -d "$RUNNER_TEMP/dnf5-x86-stack"
+          unzip -oq "$archive" -d "$RUNNER_TEMP/dnf5-x86-stack"
           test -s "$RUNNER_TEMP/dnf5-x86-stack/test-public.asc"
           test -s "$RUNNER_TEMP/dnf5-x86-stack/rpm-sha256.txt"
           printf '%s  %s\n' "$STACK_ARCHIVE_SHA256" "$archive" > "$RUNNER_TEMP/x86-stack-archive.sha256"
@@ -113,7 +113,7 @@ jobs:
           rootfs="$store/rootfs"
           prefix="$rootfs/data/data/com.termux/files/usr"
           mkdir -p "$prefix"
-          unzip -q "$RUNNER_TEMP/x86-bootstrap-output/bootstrap-x86_64.zip" -d "$prefix"
+          unzip -oq "$RUNNER_TEMP/x86-bootstrap-output/bootstrap-x86_64.zip" -d "$prefix"
           test -x "$prefix/bin/bash"
           file "$prefix/bin/bash" | tee "$RUNNER_TEMP/x86-bootstrap-bash.txt"
           readelf -h "$prefix/bin/bash" | grep -E 'Machine:.*X86-64'
