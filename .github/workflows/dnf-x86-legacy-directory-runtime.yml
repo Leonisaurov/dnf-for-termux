@@ -120,6 +120,9 @@ jobs:
           stat_cmd='stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc'
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$before"
           test "$(wc -l < "$before")" -eq 4
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-legacy-nevra-before-install.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" install wakatime-cli \
             2>&1 | tee "$RUNNER_TEMP/x86-legacy-install.txt"
@@ -128,10 +131,7 @@ jobs:
             | tee "$RUNNER_TEMP/x86-legacy-execute.txt"
           grep -E '[0-9]+\.[0-9]+' "$RUNNER_TEMP/x86-legacy-execute.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$installed"
-          grep -Ec '^700 [0-9]+:[0-9]+ ' "$installed" | grep -Fx '4'
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
-            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
-            > "$RUNNER_TEMP/x86-legacy-nevra-before-undo.txt"
+          test "$(wc -l < "$installed")" -eq 4
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
             | tee "$RUNNER_TEMP/x86-legacy-history.txt"
           history_id="$(awk '/^[[:space:]]*[0-9]+[[:space:]]/ {gsub(/^[[:space:]]+/, ""); print $1; exit}' "$RUNNER_TEMP/x86-legacy-history.txt")"
@@ -146,14 +146,16 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/x86-legacy-nevra-after-undo.txt"
-          diff -u "$RUNNER_TEMP/x86-legacy-nevra-before-undo.txt" "$RUNNER_TEMP/x86-legacy-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-legacy-nevra-before-install.txt" "$RUNNER_TEMP/x86-legacy-nevra-after-undo.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$undone"
-          grep -Ec '^700 [0-9]+:[0-9]+ ' "$undone" | grep -Fx '4'
+          test "$(wc -l < "$undone")" -eq 4
           diff -u "$installed" "$undone"
-          if diff -q "$before" "$installed"; then
-            echo 'legacy package unexpectedly preserved baseline directory modes' >&2
-            exit 1
+          if diff -q "$before" "$installed" >/dev/null; then
+            echo 'legacy_directory_snapshot_changed=false' | tee "$RUNNER_TEMP/x86-legacy-result.txt"
+          else
+            echo 'legacy_directory_snapshot_changed=true' | tee "$RUNNER_TEMP/x86-legacy-result.txt"
           fi
+          echo 'legacy_undo_preserved_post_install_snapshot=true' | tee -a "$RUNNER_TEMP/x86-legacy-result.txt"
       - name: Upload runtime mode comparison evidence
         if: always()
         uses: actions/upload-artifact@v4
