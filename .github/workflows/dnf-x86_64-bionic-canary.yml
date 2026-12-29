@@ -166,8 +166,9 @@ jobs:
           history_id="$(awk '/^[[:space:]]*[0-9]+[[:space:]]/ {gsub(/^[[:space:]]+/, ""); print $1; exit}' \
             "$RUNNER_TEMP/dnf-history-before-undo.txt")"
           test -n "$history_id"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history undo "$history_id" --assumeyes \
-            2>&1 | tee "$RUNNER_TEMP/dnf-history-undo.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo=x86-qualification \
+            history undo "$history_id" 2>&1 | tee "$RUNNER_TEMP/dnf-history-undo.txt"
           if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q dnf-x86-canary; then
             echo 'canary package remained installed after DNF history undo' >&2
             exit 1
