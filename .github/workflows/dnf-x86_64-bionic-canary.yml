@@ -6,6 +6,8 @@ on:
       - qualify/dnf-x86_64-bootstrap-2026-12-29
     paths:
       - .github/workflows/dnf-x86_64-bionic-canary.yml
+      - .github/scripts/restore-bootstrap-symlinks.py
+      - tests/test_bootstrap_symlink_restore.py
   workflow_dispatch:
 
 permissions:
@@ -23,6 +25,8 @@ jobs:
       BOOTSTRAP_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
     steps:
       - uses: actions/checkout@v4
+      - name: Test Termux bootstrap symlink manifest handling
+        run: python3 -m unittest discover -s tests -p 'test_bootstrap_symlink_restore.py' -v
       - name: Install pinned lightweight runtime prerequisites
         run: |
           set -euo pipefail
@@ -74,6 +78,10 @@ jobs:
           # linker hash is checked again below so runtime-owned system files cannot
           # be silently replaced.
           unzip -oq "$RUNNER_TEMP/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$RUNNER_TEMP/bootstrap-symlink-restore.txt"
+          rm -f "$prefix/SYMLINKS.txt"
+          test -L "$prefix/lib/liblua5.4.so.5.4"
           test -x "$prefix/bin/bash"
           file "$prefix/bin/bash" | tee "$RUNNER_TEMP/bootstrap-bash.txt"
           readelf -h "$prefix/bin/bash" | grep -E 'Machine:.*X86-64'
@@ -193,6 +201,7 @@ jobs:
             ${{ runner.temp }}/bionic-linker.txt
             ${{ runner.temp }}/bionic-system-sh.txt
             ${{ runner.temp }}/bootstrap-bash.txt
+            ${{ runner.temp }}/bootstrap-symlink-restore.txt
             ${{ runner.temp }}/dnf5-version.txt
             ${{ runner.temp }}/canary-rpm-signature.txt
             ${{ runner.temp }}/canary-public.asc
