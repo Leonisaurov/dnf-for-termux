@@ -13,6 +13,7 @@ on:
       - config/termux-bootstrap-owned-directories-x86_64.txt
       - config/termux-bootstrap-shared-directories-x86_64.tsv
       - config/termux-x86-coinstall-directory-conflicts.json
+      - config/termux-x86-qualification-extra-roots.json
       - scripts/check-rpm-file-conflicts.py
       - scripts/termux-apt-to-rpm.py
       - scripts/check-rpm-bootstrap-directory-modes.py
@@ -21,10 +22,12 @@ on:
       - scripts/run-apt-source-lane.py
       - scripts/select-apt-source-manifest-closures.py
       - scripts/verify-apt-coinstall-directory-policy.py
+      - scripts/extend-apt-source-inventory.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
       - tests/test_apt_source_lanes.py
       - tests/test_apt_coinstall_directory_policy.py
+      - tests/test_apt_source_pipeline.py
       - tests/test_bootstrap_project_stack.py
   workflow_dispatch:
 
@@ -146,16 +149,24 @@ jobs:
             exit 1
           fi
           echo 'All 108 immutable old source identities are present in the current signed indexes.'
+          python3 scripts/extend-apt-source-inventory.py \
+            --base "$work/legacy-108-current-closures.json" \
+            --inventory "$work/inventory-x86_64.json" \
+            --roots config/termux-x86-qualification-extra-roots.json \
+            --out "$work/expanded-current-closures.json" \
+            --evidence "$work/extra-root-selection.json"
           python3 scripts/build-apt-source-lanes.py \
-            --inventory-plan "$work/legacy-108-current-closures.json" --out-dir "$work/lanes"
+            --inventory-plan "$work/expanded-current-closures.json" --out-dir "$work/lanes"
           python3 - "$work" <<'PY'
           import hashlib,json,sys
           from pathlib import Path
           root=Path(sys.argv[1]); inventory=json.load(open(root/'inventory-x86_64.json'))
           manifest=json.load(open(root/'lanes/lanes-x86_64.json'))
           legacy=json.load(open(root/'legacy-108-current-closures.json'))
-          if manifest['totals']['rejected_roots'] or manifest['totals']['scheduled_roots'] != 108:
-            raise SystemExit('not all 108 exact historical roots produced schedulable closures')
+          extras=json.load(open(root/'extra-root-selection.json'))
+          expected_roots=108+extras['extra_root_count']
+          if manifest['totals']['rejected_roots'] or manifest['totals']['scheduled_roots'] != expected_roots:
+            raise SystemExit('historical and extra exact roots did not all produce schedulable closures')
           if manifest['totals']['lane_deferred_unique_conversions']:
             raise SystemExit('historical closure plan contains deferred conversions')
           selected=[]
@@ -178,13 +189,17 @@ jobs:
             'install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
               'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in closure_rows],
             'install_probe':{'source':'termux-main','name':'wakatime-cli'},
-            'historical_roots':108,'planned_unique_conversions':manifest['totals']['globally_unique_conversion_keys'],
+            'historical_roots':108,'additional_roots':extras['extra_roots'],
+            'selected_root_count':expected_roots,
+            'planned_unique_conversions':manifest['totals']['globally_unique_conversion_keys'],
             'converter_identity_sha256':manifest['converter_identity_sha256']}
           (root/'lane-selection.json').write_text(json.dumps(choice,indent=2,sort_keys=True)+'\n')
           summary={k:v for k,v in manifest.items() if k!='lanes'}
           summary['lanes']=[{k:v for k,v in item.items() if k!='schedule'} for item in manifest['lanes']]
           (root/'selected-lane-manifest.json').write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
           print(json.dumps({'legacy_exact_roots':len(legacy['root_closures']),
+            'additional_exact_roots':extras['extra_root_count'],
+            'selected_root_count':expected_roots,
             'lane_count':len(manifest['lanes']),'schedule_totals':manifest['totals'],
             'wakatime_lane':lane['id']},sort_keys=True))
           PY
@@ -364,7 +379,7 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
             | tee "$RUNNER_TEMP/x86-dnf5-version.txt"
           grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/x86-dnf5-version.txt"
-      - name: Install, execute, and undo one real converted RPM in Bionic
+      - name: Install, execute, and undo WakaTime, expanded Hello, and coinstall pairs in Bionic
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/x86-catalog"
@@ -450,6 +465,33 @@ jobs:
             'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc' \
             | tee "$RUNNER_TEMP/x86-shared-directories-after-undo.txt"
           diff -u "$RUNNER_TEMP/x86-shared-directories-before.txt" "$RUNNER_TEMP/x86-shared-directories-after-undo.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-extra-hello-nevra-before.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q hello; then
+            echo 'hello unexpectedly exists in the qualified bootstrap before the extra-root transaction' >&2
+            exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" install hello \
+            2>&1 | tee "$RUNNER_TEMP/x86-extra-hello-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/hello --version \
+            | tee "$RUNNER_TEMP/x86-extra-hello-execution.txt"
+          grep -F 'GNU Hello' "$RUNNER_TEMP/x86-extra-hello-execution.txt"
+          extra_hello_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$extra_hello_id"
+          dnf_coinstall history undo "$extra_hello_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-extra-hello-undo.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q hello; then
+            echo 'hello remains installed after history undo' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-extra-hello-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-extra-hello-nevra-before.txt" \
+            "$RUNNER_TEMP/x86-extra-hello-nevra-after-undo.txt"
           fixture_paths=(
             "$prefix/glibc" "$prefix/glibc/lib"
             "$prefix/include/elfutils" "$prefix/var/run"
@@ -536,12 +578,14 @@ jobs:
           if [ -d "$work" ]; then
             cp config/termux-bootstrap-target-policy.json config/termux-bootstrap-owned-directories-x86_64.txt \
               "$export/state/"
+            cp config/termux-x86-qualification-extra-roots.json "$export/state/"
             cp config/termux-x86-coinstall-directory-conflicts.json \
               docs/qualifications/x86-coinstall-directory-metadata.md "$export/state/"
             [ ! -d "$work/lanes" ] || cp -a "$work/lanes" "$export/state/selected-lanes"
             for file in selected-lane-manifest.json selected-lane-schedule.json lane-selection.json \
                         failures.json source-manifest-signed.json source-manifest-signed.json.asc \
                         legacy-108-current-coverage.json \
+                        extra-root-selection.json expanded-current-closures.json \
                         active-coinstall-directory-policy.json source-directory-metadata.json \
                         x86-catalog-public.asc x86-catalog-signer.txt; do
               [ ! -f "$work/$file" ] || cp "$work/$file" "$export/state/"
@@ -584,6 +628,7 @@ jobs:
             [ ! -f "$RUNNER_TEMP/$file" ] || cp "$RUNNER_TEMP/$file" "$evidence/"
           done
           cp -a "$RUNNER_TEMP"/x86-coinstall-*.txt "$evidence/" 2>/dev/null || true
+          cp -a "$RUNNER_TEMP"/x86-extra-hello-*.txt "$evidence/" 2>/dev/null || true
           [ ! -f "$work/conversion.log" ] || cp "$work/conversion.log" "$evidence/"
           [ ! -f "$RUNNER_TEMP/x86-dnf-query.txt" ] || cp "$RUNNER_TEMP/x86-dnf-query.txt" "$evidence/"
           echo "run_id=$GITHUB_RUN_ID" > "$evidence/run.txt"
@@ -613,6 +658,8 @@ jobs:
             'x86-coinstall-dirs-after-undo-dynamic-first.txt','x86-coinstall-dirs-after-static-first.txt',
             'x86-coinstall-dirs-after-dynamic-second.txt','x86-coinstall-reverse-installed.txt',
             'x86-coinstall-dirs-after-undo-static-first.txt','x86-coinstall-undo-static-first.txt',
+            'x86-extra-hello-install.txt','x86-extra-hello-execution.txt','x86-extra-hello-undo.txt',
+            'x86-extra-hello-nevra-before.txt','x86-extra-hello-nevra-after-undo.txt',
             'x86-coinstall-nevra-before.txt',
             'x86-coinstall-nevra-after-undo.txt','x86-coinstall-nevra-after-reverse-undo.txt')
           runtime_files={name:hashlib.sha256((runner_temp/name).read_bytes()).hexdigest()
@@ -621,6 +668,11 @@ jobs:
           runtime_verified=(before.is_file() and after.is_file() and before.read_bytes()==after.read_bytes()
             and (runner_temp/'x86-wakatime-execution.txt').is_file()
             and (runner_temp/'x86-dnf-history-undo.txt').is_file()
+            and (runner_temp/'x86-extra-hello-execution.txt').is_file()
+            and (runner_temp/'x86-extra-hello-nevra-before.txt').is_file()
+            and (runner_temp/'x86-extra-hello-nevra-after-undo.txt').is_file()
+            and (runner_temp/'x86-extra-hello-nevra-before.txt').read_bytes()==
+                (runner_temp/'x86-extra-hello-nevra-after-undo.txt').read_bytes()
             and (runner_temp/'x86-coinstall-nevra-before.txt').is_file()
             and (runner_temp/'x86-coinstall-nevra-after-undo.txt').is_file()
             and (runner_temp/'x86-coinstall-nevra-before.txt').read_bytes()==
