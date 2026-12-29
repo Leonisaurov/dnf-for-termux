@@ -1,4 +1,5 @@
 name: DNF repomd signature qualification
+# The x86 stack job pins fmt inputs and recipe runtime bytes by target architecture.
 
 on:
   push:
