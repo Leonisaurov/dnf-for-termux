@@ -5,6 +5,27 @@
       "claims": [
         {
           "architecture": "x86_64",
+          "deb_sha256": "b8a7d37df61dff6c49cc8ef3fac79b67fc3c95ad9f504385506771e5e2a015c7",
+          "name": "libxshmfence-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.3.3"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "10505b7834f8da5e585f438cf463b008a50767e2283f2ea44f46fb7c8de6fc88",
+          "name": "mpg123-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "1.33.7"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/share"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
           "deb_sha256": "4720f36e62a38accc3b6851215d876830f677a26a864f25e55eb4ca67ef9bee8",
           "name": "which-glibc",
           "source": "termux-glibc",

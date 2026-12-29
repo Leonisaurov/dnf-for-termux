@@ -221,3 +221,24 @@ in the chosen signed plan. Any additional shared file conflict still fails
 the RPM preflight. The new policy bytes alter converter identity, so the 327
 RPMs from the failed signing run are not outputs for this policy. The bounded
 rerun and runtime transaction evidence remain pending.
+
+The next bounded rerun confirmed another source conflict after the `bin` pair
+was handled. Run `52494816224`, job `162401740721`, completed all 327 batches
+and passed the 327-RPM bootstrap-mode gate, then stopped before signing at:
+
+```
+shared directory metadata conflict at /data/data/com.termux/files/usr/glibc/share:
+libxshmfence-glibc-1.3.3-0 mode=40700 root:root vs mpg123-glibc-1.33.7-0 mode=40755 root:root
+```
+
+The exact `termux-glibc` signed-index DEBs were verified against the same
+InRelease and Packages hashes above. `libxshmfence-glibc 1.3.3` has SHA-256
+`b8a7d37df61dff6c49cc8ef3fac79b67fc3c95ad9f504385506771e5e2a015c7` and
+depends on `glibc`. `mpg123-glibc 1.33.7` has SHA-256
+`10505b7834f8da5e585f438cf463b008a50767e2283f2ea44f46fb7c8de6fc88` and
+depends on `libmpg123-glibc (= 1.33.7)`. Neither declares Conflicts, Breaks,
+or Replaces; their DEBs have no shared non-directory payload paths. The x86
+policy now pins this second exact path and pair. As above, the new policy
+changes converter identity, so neither failed run's RPM bytes are reused as
+outputs. Signing, actual Bionic transaction, and broader tranche coverage
+remain pending.
