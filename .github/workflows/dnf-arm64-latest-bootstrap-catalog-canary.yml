@@ -76,6 +76,8 @@ jobs:
           gpg --batch --verify "$signature" "$metadata"
           rpm --import "$key"
           rpm --checksig "$rpm_file"
+          rpm -qp --qf '[%{FILENAMES}\t%{FILEMODES}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\n]' "$rpm_file" \
+            > "$evidence/hello-tur-rpm-file-metadata.txt"
           printf 'bootstrap_sha256=%s\nsource_pipeline_sha256=%s\nhello_tur_rpm_sha256=%s\nsource_key_fingerprint=%s\n' \
             "$BOOTSTRAP_SHA256" "$SOURCE_PIPELINE_SHA256" "$HELLO_TUR_SHA256" "$actual_fpr" > "$evidence/source-verification.txt"
       - name: Build pinned native ARM64 Termux Runtime PRoot
@@ -182,9 +184,10 @@ jobs:
           grep -Fx 'hello-tur-0.3-0.aarch64' "$evidence/installed-nevra.txt"
           run_guest rpm -ql hello-tur > "$evidence/installed-files.txt"
           grep -Fx '/data/data/com.termux/files/usr/bin/hello-tur' "$evidence/installed-files.txt"
+          run_guest rpm -q --qf '[%{FILENAMES}\t%{FILEMODES}\n]' hello-tur > "$evidence/installed-file-metadata.txt"
           run_guest rpm -q --requires hello-tur > "$evidence/installed-requires.txt"
           run_guest stat -c '%a %u:%g %F %n' "${shared_paths[@]}" > "$evidence/shared-dirs-after-install.txt"
-          diff -u "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-install.txt"
+          diff -u "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-install.txt" > "$evidence/shared-dirs-after-install.diff" || true
           run_guest /data/data/com.termux/files/usr/bin/hello-tur > "$evidence/hello-tur-execution.txt" 2>&1
           test -s "$evidence/hello-tur-execution.txt"
           run_guest file /data/data/com.termux/files/usr/bin/hello-tur > "$evidence/hello-tur-file-type.txt"
@@ -198,12 +201,17 @@ jobs:
           run_guest rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > "$evidence/nevra-after-undo.txt"
           diff -u "$evidence/nevra-before.txt" "$evidence/nevra-after-undo.txt"
           run_guest stat -c '%a %u:%g %F %n' "${shared_paths[@]}" > "$evidence/shared-dirs-after-undo.txt"
-          diff -u "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-undo.txt"
+          diff -u "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-undo.txt" > "$evidence/shared-dirs-after-undo.diff" || true
           if run_guest test -e /data/data/com.termux/files/usr/bin/hello-tur; then
             echo 'hello-tur payload file remains after undo' >&2
             exit 1
           fi
-          printf 'PASS: signed source-view RPM installed, executed, and history-undone; sorted NEVRA baseline restored\n' > "$evidence/result.txt"
+          if ! cmp -s "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-install.txt" || \
+             ! cmp -s "$evidence/shared-dirs-before.txt" "$evidence/shared-dirs-after-undo.txt"; then
+            printf 'FAIL: DNF installed and undid hello-tur, but shared directory metadata did not return to baseline\n' > "$evidence/result.txt"
+            exit 1
+          fi
+          printf 'PASS: signed source-view RPM installed, executed, and history-undone; shared directory metadata and sorted NEVRA baseline restored\n' > "$evidence/result.txt"
       - name: Upload qualification evidence
         if: always()
         uses: actions/upload-artifact@v4
