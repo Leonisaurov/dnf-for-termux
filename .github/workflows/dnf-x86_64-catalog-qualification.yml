@@ -194,9 +194,12 @@ jobs:
           import json,sys
           inventory=json.load(open(sys.argv[1]))
           count=len(inventory.get('verified_prior_conversion_keys',[]))
-          if count != 327: raise SystemExit(f'exact qualified converter/cache reuse expected 327 rows, got {count}')
+          stale=inventory.get('stale_checkpoint_rows',[])
+          if count != 325 or len(stale) != 2:
+            raise SystemExit(f'exact qualified converter/cache reuse expected 325 current rows and 2 stale historical rows, got {count} and {len(stale)}')
           print(json.dumps({'prior_qualified_signed_rows':327,
-            'current_converter_cache_reuse':count,'prior_bytes_preserved_as_distinct_history':True,
+            'current_converter_cache_reuse':count,'stale_historical_rows':stale,
+            'stale_rows_preserved_only_in_prior_immutable_artifact':True,
             'converter_identity_sha256':
             __import__('hashlib').sha256(json.dumps(inventory['converter_identity'],sort_keys=True,
             separators=(',',':')).encode()).hexdigest()},sort_keys=True))
@@ -522,14 +525,26 @@ jobs:
             raise SystemExit(f'exact historical RPM identities missing from rebuilt outputs: {len(expected-rebuilt)}')
           prior_expected={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
             for r in previous['packages']}
-          if len(prior_expected)!=327 or not prior_expected.issubset(rebuilt):
-            raise SystemExit(f'prior signed/cache 327 identities are not all preserved: {len(prior_expected-rebuilt)}')
+          current_prior={(r['source'],r['name'],r['version'],r['architecture'],r['sha256'])
+            for r in inventory['already_identical']}
+          stale_prior=prior_expected-current_prior
+          if len(prior_expected)!=327 or len(current_prior)!=325 or len(stale_prior)!=2:
+            raise SystemExit(f'prior/current/stale identity accounting mismatch: {len(prior_expected)}/{len(current_prior)}/{len(stale_prior)}')
+          if not current_prior.issubset(rebuilt):
+            raise SystemExit(f'current verified prior cache identities are not all preserved: {len(current_prior-rebuilt)}')
+          stale_report={'schema':1,'arch':'x86_64','reason':'signed source index changed since prior immutable qualification',
+            'previous_qualified_count':len(prior_expected),'still_current_reused_count':len(current_prior),
+            'stale_historical_count':len(stale_prior),
+            'stale_historical_identities':[{'source':s,'name':n,'version':v,'architecture':a,'deb_sha256':h}
+              for s,n,v,a,h in sorted(stale_prior)]}
+          (work/'stale-prior-identities.json').write_text(json.dumps(stale_report,indent=2,sort_keys=True)+'\n')
           report={'schema':1,'arch':'x86_64','source_registry':saved['source_registry'],
             'converter_identity':saved['converter_sha256'],'source_snapshots':saved['source_snapshots'],
             'package_count':len(rows),'packages':sorted(rows,key=lambda x:(x['source'],x['name'],x['version']))}
           destination.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
           print(json.dumps({'package_count':len(rows),'historical_identities_rebuilt':len(expected),
-            'prior_verified_signed_identities_preserved':len(prior_expected),
+            'prior_verified_signed_identities_preserved':len(current_prior),
+            'stale_prior_identities_retained_only_in_prior_immutable_artifact':len(stale_prior),
             'by_source':{
             source:sum(row['source']==source for row in rows) for source in sorted({r['source'] for r in rows})}},sort_keys=True))
           PY
@@ -868,7 +883,12 @@ jobs:
             --assumeyes --disablerepo='*' --enablerepo="$dbus_repo_ids" \
             repoquery --queryformat='%{epoch}' dbus \
             | tee "$RUNNER_TEMP/x86-dbus-dnf-epoch.txt"
-          test "$(cat "$RUNNER_TEMP/x86-dbus-dnf-epoch.txt")" = "$expected_dbus_epoch"
+          observed_dbus_epoch="$(tr -d '\r\n' < "$RUNNER_TEMP/x86-dbus-dnf-epoch.txt")"
+          case "$observed_dbus_epoch" in ''|'(none)') observed_dbus_epoch=0 ;; esac
+          test "$observed_dbus_epoch" = "$expected_dbus_epoch"
+          printf 'rpm_header_epoch=%s\ndnf_repoquery_epoch=%s\n' \
+            "$expected_dbus_epoch" "$observed_dbus_epoch" \
+            > "$RUNNER_TEMP/x86-dbus-epoch-comparison.txt"
           if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q dbus; then
             echo 'dbus unexpectedly exists in the qualified bootstrap before scriptlet test' >&2; exit 1
           fi
@@ -1107,6 +1127,7 @@ jobs:
             'x86-coinstall-nevra-after-undo.txt','x86-coinstall-nevra-after-reverse-undo.txt',
             'x86-dbus-dnf-query.txt','x86-dbus-install.txt','x86-dbus-execution.txt',
             'x86-dbus-undo.txt','x86-dbus-rpm-signature.txt','x86-dbus-dnf-epoch.txt',
+            'x86-dbus-epoch-comparison.txt',
             'x86-dbus-machine-id-before.txt','x86-dbus-machine-id-after-install.txt',
             'x86-dbus-machine-id-after-undo.txt','x86-dbus-machine-id-sha256.txt',
             'x86-dbus-session-list-names.txt',
@@ -1145,6 +1166,7 @@ jobs:
             and (runner_temp/'x86-dbus-undo.txt').is_file()
             and (runner_temp/'x86-dbus-rpm-signature.txt').is_file()
             and (runner_temp/'x86-dbus-dnf-epoch.txt').is_file()
+            and (runner_temp/'x86-dbus-epoch-comparison.txt').is_file()
             and (runner_temp/'x86-dbus-machine-id-before.txt').is_file()
             and (runner_temp/'x86-dbus-machine-id-after-install.txt').is_file()
             and (runner_temp/'x86-dbus-machine-id-after-undo.txt').is_file()
@@ -1197,6 +1219,9 @@ jobs:
             (cd "$export/state" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           fi
           if [ -d "$export/state" ]; then cp -a "$export/state/." "$evidence/state/"; fi
+          if [ -f "$work/stale-prior-identities.json" ]; then
+            cp "$work/stale-prior-identities.json" "$evidence/state/"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
