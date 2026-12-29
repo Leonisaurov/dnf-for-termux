@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - qualify/dnf-repomd-signature-2026-12-28
+      - qualify/dnf-x86_64-stack-2026-12-29
     paths:
       - ".github/workflows/dnf-repomd-signature-qualification.yml"
       - "docs/qualifications/dnf-release-acceptance-checklist.md"
@@ -255,3 +256,102 @@ jobs:
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/termux-runtime-store" "$RUNNER_TEMP/fixture-gnupg"             "$RUNNER_TEMP/wrong-signer-gnupg" "$GITHUB_WORKSPACE/proot-termux"
+
+  x86_64-dnf-stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      TERMUX_PACKAGES_COMMIT: "29937c5b2c9dd661ed4afd4b378b3efdcb80ade8"
+      TERMUX_BUILDER_IMAGE: "ghcr.io/termux/package-builder@sha256:670ab362bcc1d35872370544e2df3d413fb227c9ac15bbb28caa88eb65938dd8"
+      FMT_DEB_SHA256: "e75b253085e16818082ddaa019ea58482503d039686968826a129a2345ea034d"
+      FMT_HEADER_SHA256: "69af049b3bdb13b1c233970398660a149f2792f17e3d436f36a5d1cc4315345b"
+      FMT_LIBRARY_SHA256: "ddb6530f20cc882253cff98fc1e240e8aecee68e5d2c81fc139db65abb36fe46"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install x86_64 target build and RPM tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes binutils curl dpkg-dev file gpg libarchive-tools python3-rpm rpm xz-utils zstd
+      - name: Verify signed current x86_64 fmt 12.2.1 input
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/fmt-x86"
+          mkdir -p "$work"
+          printf '%s  %s\\n' 21c385d5a30107453bd60582d64e2f6e5f5ce11e340ac05e57f943f9c0235420 config/termux-autobuilds.gpg | sha256sum --check
+          base=https://packages.termux.dev/apt/termux-main
+          curl --fail --location --silent --show-error "$base/dists/stable/InRelease" -o "$work/InRelease"
+          curl --fail --location --silent --show-error "$base/dists/stable/main/binary-x86_64/Packages.gz" -o "$work/Packages.gz"
+          curl --fail --location --silent --show-error "$base/pool/main/f/fmt/fmt_1:12.2.1_x86_64.deb" -o "$work/fmt_1:12.2.1_x86_64.deb"
+          status="$(gpg --batch --no-default-keyring --keyring "$GITHUB_WORKSPACE/config/termux-autobuilds.gpg" --status-fd 1 --verify "$work/InRelease" 2>"$work/gpg.log")"
+          printf '%s\\n' "$status" | grep -F '[GNUPG:] VALIDSIG CC72CF8BA7DBFA0182877D045A897D96E57CF20C' >/dev/null
+          python3 scripts/verify-termux-apt-package.py --inrelease "$work/InRelease" --packages-gz "$work/Packages.gz" --deb "$work/fmt_1:12.2.1_x86_64.deb" --expected-sha256 "$FMT_DEB_SHA256"
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Package)" = fmt
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Version)" = 1:12.2.1
+          test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Architecture)" = x86_64
+          dpkg-deb -x "$work/fmt_1:12.2.1_x86_64.deb" "$work/root"
+          printf '%s  %s\\n' "$FMT_HEADER_SHA256" "$work/root/data/data/com.termux/files/usr/include/fmt/base.h" | sha256sum --check
+          printf '%s  %s\\n' "$FMT_LIBRARY_SHA256" "$work/root/data/data/com.termux/files/usr/lib/libfmt.so" | sha256sum --check
+      - name: Checkout pinned official Termux build system and project recipes
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE/termux-packages"
+          git init "$repo"
+          git -C "$repo" remote add origin https://github.com/termux/termux-packages.git
+          git -C "$repo" fetch --depth=1 origin "$TERMUX_PACKAGES_COMMIT"
+          git -C "$repo" checkout --detach FETCH_HEAD
+          test "$(git -C "$repo" rev-parse HEAD)" = "$TERMUX_PACKAGES_COMMIT"
+          for recipe in packages/*/; do
+            name="${recipe%/}"
+            destination="$repo/packages/${name##*/}"
+            rm -rf -- "$destination"
+            cp -a -- "$recipe" "$destination"
+          done
+          echo "Termux packages source: $TERMUX_PACKAGES_COMMIT"
+          echo "Termux builder OCI: $TERMUX_BUILDER_IMAGE"
+      - name: Build the exact x86_64 project DNF stack
+        working-directory: ${{ github.workspace }}/termux-packages
+        run: |
+          set -euo pipefail
+          rm -rf output
+          for package in libpopt libsolv rpm librepo libcomps zchunk createrepo-c dnf5; do
+            echo "::group::build $package x86_64"
+            TERMUX_BUILDER_IMAGE_NAME="$TERMUX_BUILDER_IMAGE" TERMUX_DOCKER_EXEC_EXTRA_ARGS="--env TERMUX_PACKAGE_FORMAT=pacman" ./scripts/run-docker.sh -d ./build-package.sh -I -C -a x86_64 "$package"
+            echo "::endgroup::"
+          done
+          mkdir -p "$RUNNER_TEMP/x86-stack/pkg" "$RUNNER_TEMP/x86-stack/rpm" "$RUNNER_TEMP/x86-stack/abi"
+          find output -type f -name '*.pkg.tar.*' -exec cp -t "$RUNNER_TEMP/x86-stack/pkg" {} +
+          test "$(find "$RUNNER_TEMP/x86-stack/pkg" -type f -name '*.pkg.tar.*' | wc -l)" -eq 8
+          for package in "$RUNNER_TEMP"/x86-stack/pkg/*.pkg.tar.*; do
+            tar -xOf "$package" .PKGINFO >> "$RUNNER_TEMP/x86-stack/roster.txt"
+            printf '\\n' >> "$RUNNER_TEMP/x86-stack/roster.txt"
+          done
+          for pkg in "$RUNNER_TEMP"/x86-stack/pkg/*.pkg.tar.*; do bsdtar -xf "$pkg" -C "$RUNNER_TEMP/x86-stack/abi"; done
+          cp "$RUNNER_TEMP/fmt-x86/root/data/data/com.termux/files/usr/lib/libfmt.so" "$RUNNER_TEMP/x86-stack/abi/data/data/com.termux/files/usr/lib/libfmt.so"
+          python3 "$GITHUB_WORKSPACE/scripts/verify-bootstrap-elf-abi.py" "$RUNNER_TEMP/x86-stack/abi/data/data/com.termux/files/usr" | tee "$RUNNER_TEMP/x86-stack/abi/elf-imports.txt"
+          sha256sum "$RUNNER_TEMP"/x86-stack/pkg/*.pkg.tar.* > "$RUNNER_TEMP/x86-stack/pacman-sha256.txt"
+      - name: Stage separate test-signed x86_64 RPM set with public key retained
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$HOME/gnupg" "$HOME/rpmdb"
+          export GNUPGHOME="$HOME/gnupg"
+          for pkg in "$RUNNER_TEMP"/x86-stack/pkg/*.pkg.tar.*; do bash scripts/pkg2rpm.sh "$pkg" "$RUNNER_TEMP/x86-stack/rpm"; done
+          gpg --batch --passphrase '' --quick-generate-key 'DNF x86_64 qualification only' rsa2048 sign 0
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/x86-stack/test-public.asc"
+          rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/x86-stack/test-public.asc"
+          printf '%%_gpg_name %s\\n%%__gpg_sign_cmd gpg --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\\n' "$key_fpr" > "$HOME/.rpmmacros"
+          for rpm_file in "$RUNNER_TEMP"/x86-stack/rpm/*.x86_64.rpm; do
+            rpm --addsign "$rpm_file"
+            rpm --checksig --define "_dbpath $HOME/rpmdb" "$rpm_file"
+          done
+          printf 'key_fingerprint=%s\\n' "$key_fpr" > "$RUNNER_TEMP/x86-stack/provenance.txt"
+          printf 'termux_packages_commit=%s\\ntermux_builder_image=%s\\nfmt_deb_sha256=%s\\n' "$TERMUX_PACKAGES_COMMIT" "$TERMUX_BUILDER_IMAGE" "$FMT_DEB_SHA256" >> "$RUNNER_TEMP/x86-stack/provenance.txt"
+          sha256sum "$RUNNER_TEMP"/x86-stack/rpm/*.x86_64.rpm > "$RUNNER_TEMP/x86-stack/rpm-sha256.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dnf5-project-stack-x86_64-qualification
+          path: ${{ runner.temp }}/x86-stack/
+          if-no-files-found: error
+          retention-days: 7
