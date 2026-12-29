@@ -234,12 +234,18 @@ jobs:
               | tee "$pair_evidence/result.txt"
           }
           # Each pair receives a separate clone of the unmodified bootstrap root.
-          test_pair glibc libx11-glibc libx11-glibc-static \
-            '/data/data/com.termux/files/usr/bin/ldconfig --help' '--help'
-          test_pair elfutils libelf libdw \
-            '/data/data/com.termux/files/usr/bin/eu-readelf --version' 'eu-readelf'
-          test_pair resolver dbus libunbound \
-            '/data/data/com.termux/files/usr/bin/unbound-host -V' 'unbound'
+          test_pair glibc-dynamic-first libx11-glibc libx11-glibc-static \
+            'test -s /data/data/com.termux/files/usr/glibc/lib/libX11.so.6.4.0 && test -s /data/data/com.termux/files/usr/glibc/lib/libX11.a && echo X11-payloads-present' 'X11-payloads-present'
+          test_pair glibc-static-first libx11-glibc-static libx11-glibc \
+            'test -s /data/data/com.termux/files/usr/glibc/lib/libX11.so.6.4.0 && test -s /data/data/com.termux/files/usr/glibc/lib/libX11.a && echo X11-payloads-present' 'X11-payloads-present'
+          test_pair elfutils-libelf-first libelf libdw \
+            'test -s /data/data/com.termux/files/usr/lib/libelf.so.1 && test -s /data/data/com.termux/files/usr/lib/libdw.so.1 && echo elfutils-libraries-present' 'elfutils-libraries-present'
+          test_pair elfutils-libdw-first libdw libelf \
+            'test -s /data/data/com.termux/files/usr/lib/libelf.so.1 && test -s /data/data/com.termux/files/usr/lib/libdw.so.1 && echo elfutils-libraries-present' 'elfutils-libraries-present'
+          test_pair resolver-dbus-first dbus libunbound \
+            '/data/data/com.termux/files/usr/bin/dbus-daemon --version && test -s /data/data/com.termux/files/usr/lib/libunbound.so && echo unbound-library-present' 'unbound-library-present'
+          test_pair resolver-unbound-first libunbound dbus \
+            '/data/data/com.termux/files/usr/bin/dbus-daemon --version && test -s /data/data/com.termux/files/usr/lib/libunbound.so && echo unbound-library-present' 'unbound-library-present'
       - name: Upload clean-prefix runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
