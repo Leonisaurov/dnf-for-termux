@@ -201,7 +201,7 @@ jobs:
           %build
           %install
           mkdir -p %{buildroot}/data/data/com.termux/files/usr/bin
-          printf '#!/system/bin/sh\nprintf "ARM64 DNF canary executed\\n"\n' > %{buildroot}/data/data/com.termux/files/usr/bin/dnf-arm64-canary
+          printf 'printf "ARM64 DNF canary executed\\n"\n' > %{buildroot}/data/data/com.termux/files/usr/bin/dnf-arm64-canary
           chmod 755 %{buildroot}/data/data/com.termux/files/usr/bin/dnf-arm64-canary
           %files
           /data/data/com.termux/files/usr/bin/dnf-arm64-canary
@@ -239,7 +239,7 @@ jobs:
             --assumeyes --disablerepo='*' --enablerepo=arm64-qualification \
             install dnf-arm64-canary 2>&1 | tee "$RUNNER_TEMP/arm64-dnf-install.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            dnf-arm64-canary | tee "$RUNNER_TEMP/arm64-canary-execution.txt"
+            bash /data/data/com.termux/files/usr/bin/dnf-arm64-canary | tee "$RUNNER_TEMP/arm64-canary-execution.txt"
           grep -Fx 'ARM64 DNF canary executed' "$RUNNER_TEMP/arm64-canary-execution.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
             | tee "$RUNNER_TEMP/arm64-dnf-history-before-undo.txt"
