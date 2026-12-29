@@ -224,41 +224,40 @@ jobs:
             raise SystemExit('historical and extra exact roots did not all produce schedulable closures')
           if manifest['totals']['lane_deferred_unique_conversions']:
             raise SystemExit('historical closure plan contains deferred conversions')
+          roots_by_key={}
+          for root_row in inventory['root_closures']:
+            root_key=root_row['root']['conversion_key']
+            root_package=next(item for item in root_row['package_identities']
+              if item['conversion_key']==root_key)
+            roots_by_key[root_key]=(root_row,root_package)
           selected=[]
           for lane in manifest['lanes']:
-            schedule=json.load(open(root/'lanes'/lane['schedule_file']))
-            by_key={p['conversion_key']:p for batch in schedule['batches']
-              for p in batch['packages']}
-            matches=[by_key[item['root']] for item in schedule['root_closures']
-              if item['root'] in by_key and by_key[item['root']]['source']=='termux-main'
-              and by_key[item['root']]['name']=='wakatime-cli']
+            matches=[roots_by_key[key][1] for key in lane['root_keys']
+              if key in roots_by_key and roots_by_key[key][1]['source']=='termux-main'
+              and roots_by_key[key][1]['name']=='wakatime-cli']
             if matches:
               if len(matches)!=1: raise SystemExit('Wakatime has multiple distinct root closures')
-              selected.append((lane,schedule,matches[0]))
+              selected.append((lane,matches[0]))
           if len(selected)!=1: raise SystemExit('Wakatime does not have one unique historical lane')
-          lane,schedule,candidate=selected[0]
-          closure=next(row for row in schedule['root_closures']
-            if row['root']==candidate['conversion_key'])
-          by_key={p['conversion_key']:p for batch in schedule['batches'] for p in batch['packages']}
-          closure_rows=[by_key[key] for key in closure['package_keys']]
+          lane,candidate=selected[0]
+          closure, candidate=roots_by_key[next(key for key in lane['root_keys']
+            if roots_by_key[key][1]['source']=='termux-main'
+            and roots_by_key[key][1]['name']=='wakatime-cli')]
+          closure_rows=closure['package_identities']
           htop_selected=[]
           for htop_lane in manifest['lanes']:
-            htop_schedule=json.load(open(root/'lanes'/htop_lane['schedule_file']))
-            htop_by_key={p['conversion_key']:p for batch in htop_schedule['batches']
-              for p in batch['packages']}
-            htop_matches=[htop_by_key[item['root']] for item in htop_schedule['root_closures']
-              if item['root'] in htop_by_key and htop_by_key[item['root']]['source']=='termux-main'
-              and htop_by_key[item['root']]['name']=='htop']
+            htop_matches=[roots_by_key[key][1] for key in htop_lane['root_keys']
+              if key in roots_by_key and roots_by_key[key][1]['source']=='termux-main'
+              and roots_by_key[key][1]['name']=='htop']
             if htop_matches:
               if len(htop_matches)!=1: raise SystemExit('htop appears more than once in its lane')
-              htop_selected.append((htop_lane,htop_schedule,htop_matches[0]))
+              htop_selected.append((htop_lane,htop_matches[0]))
           if len(htop_selected)!=1: raise SystemExit('htop does not have one unique expanded-root lane')
-          htop_lane,htop_schedule,htop_candidate=htop_selected[0]
-          htop_closure=next(row for row in htop_schedule['root_closures']
-            if row['root']==htop_candidate['conversion_key'])
-          htop_by_key={p['conversion_key']:p for batch in htop_schedule['batches']
-            for p in batch['packages']}
-          htop_rows=[htop_by_key[key] for key in htop_closure['package_keys']]
+          htop_lane,htop_candidate=htop_selected[0]
+          htop_closure=roots_by_key[next(key for key in htop_lane['root_keys']
+            if roots_by_key[key][1]['source']=='termux-main'
+            and roots_by_key[key][1]['name']=='htop')][0]
+          htop_rows=htop_closure['package_identities']
           choice={'lane_id':lane['id'],'target_arch':'x86_64',
             'all_lane_ids':[item['id'] for item in manifest['lanes']],
             'install_sources':sorted({p['source'] for p in closure_rows}),
