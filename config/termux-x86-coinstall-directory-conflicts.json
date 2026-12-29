@@ -4,6 +4,27 @@
     {
       "claims": [
         {
+          "architecture": "x86_64",
+          "deb_sha256": "4720f36e62a38accc3b6851215d876830f677a26a864f25e55eb4ca67ef9bee8",
+          "name": "which-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "2.25"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "ee1d1b4e04b90b5443db73fad718205362a9d6a9ce7037421f56b7f18cd4f8d4",
+          "name": "glibc32",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "2.44"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/bin"
+    },
+    {
+      "claims": [
+        {
           "architecture": "all",
           "deb_sha256": "88b5c1863a6af0b9b11a50b440cbed22dc8591c002a3ec5c6e2a227213cffb36",
           "name": "xorg-util-macros-glibc",

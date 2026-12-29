@@ -23,22 +23,36 @@ def active_policy(policy: dict, manifest: dict) -> dict:
     if (policy.get("schema") != 1 or policy.get("architecture") != "x86_64"
             or manifest.get("arch") != "x86_64"):
         raise ValueError("coinstall policy and manifest must both target x86_64")
-    present = {identity(row) for row in manifest.get("packages", [])}
-    if len(present) != len(manifest.get("packages", [])):
+    manifest_packages = manifest.get("packages", [])
+    present = {identity(row) for row in manifest_packages}
+    if len(present) != len(manifest_packages):
         raise ValueError("manifest contains duplicate source package identities")
     active = []
     for row in policy.get("paths", []):
         claims = row.get("claims", [])
         claim_ids = {identity(claim) for claim in claims}
-        missing = claim_ids - present
-        if missing:
-            raise ValueError(f"policy claims are absent from the coinstallable manifest: {sorted(missing)}")
         modes = {claim.get("source_tar_mode") for claim in claims}
         if len(claim_ids) < 2 or len(modes) < 2:
             raise ValueError("policy path does not describe a multi-package mode conflict")
         active.append({"path": row["path"], "claims": claims})
     return {"schema": 1, "architecture": "x86_64", "source_registry": policy["source_registry"],
             "paths": active}
+
+
+def verify_selected_closures(policy: dict, selected: dict) -> None:
+    """Require every mode-conflict claim to be in the exact selected source closure set."""
+    if selected.get("arch") != "x86_64":
+        raise ValueError("selected closures must target x86_64")
+    present = set()
+    for closure in selected.get("root_closures", []):
+        for row in closure.get("package_identities", []):
+            present.add((row.get("source"), row.get("name"), row.get("version"),
+                         row.get("architecture"), row.get("sha256", row.get("deb_sha256"))))
+    for row in policy.get("paths", []):
+        for claim in row.get("claims", []):
+            key = identity(claim)
+            if key not in present:
+                raise ValueError(f"directory policy claim is absent from selected closures: {key}")
 
 
 def permission_bits(text: str) -> int:
@@ -117,9 +131,13 @@ def main() -> int:
     parser.add_argument("--active-policy", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--deb-dir", type=Path, required=True)
+    parser.add_argument("--selected-closures", type=Path)
     args = parser.parse_args()
     active, evidence = verify_source_payloads(json.loads(args.policy.read_text()),
         json.loads(args.manifest.read_text()), args.config, args.config.resolve().parent, args.deb_dir)
+    if args.selected_closures:
+        verify_selected_closures(json.loads(args.policy.read_text()),
+                                 json.loads(args.selected_closures.read_text()))
     args.active_policy.parent.mkdir(parents=True, exist_ok=True)
     args.evidence.parent.mkdir(parents=True, exist_ok=True)
     args.active_policy.write_text(json.dumps(active, indent=2, sort_keys=True) + "\n")

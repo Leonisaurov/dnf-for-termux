@@ -187,3 +187,37 @@ scriptlet warning remains open; the dbus daemon itself ran, the RPM was
 removed by history undo, and the normalized inventory returned to baseline.
 The 166-RPM artifact is still not a production release, and the blocked and
 size-deferred inventory records remain outside this coverage.
+
+## Expanded tranche follow-up: `which-glibc` and `glibc32`
+
+Run `52492848354`, job `162395078378`, used the current signed x86 indexes and
+completed all 327 scheduled conversion batches with zero failures. The
+bootstrap-mode gate passed for all 327 RPMs. Signing stopped at the existing
+fail-closed shared-directory check:
+
+```
+shared directory metadata conflict at /data/data/com.termux/files/usr/glibc/bin:
+which-glibc-2.25-0 mode=40700 root:root vs glibc32-2.44-0 mode=40755 root:root
+```
+
+This was verified in the official `termux-glibc` signed x86 index, signed by
+`CC72CF8BA7DBFA0182877D045A897D96E57CF20C`. Its current `InRelease` SHA-256 is
+`807c4079ec83753b5db305e241cc1678823d70b36ac7660a2559a5f2fe8a1d16`; the
+`Packages` index SHA-256 is
+`08491ab3e124ea6308ab019c7f834da10b74b29784ab0f361d55875f5a7cdf94`.
+The exact signed DEBs were fetched and hashed against that index:
+
+| Package | Version | DEB SHA-256 | Depends | Declared conflicts | `/usr/glibc/bin` mode |
+| --- | --- | --- | --- | --- | --- |
+| `which-glibc` | `2.25` | `4720f36e62a38accc3b6851215d876830f677a26a864f25e55eb4ca67ef9bee8` | `glibc` | none | `0700` |
+| `glibc32` | `2.44` | `ee1d1b4e04b90b5443db73fad718205362a9d6a9ce7037421f56b7f18cd4f8d4` | `glibc, glibc (= 2.44)` | none | `0755` |
+
+Their shared non-directory payload paths are absent (zero file/symlink
+intersections); the mode disagreement is the `bin` directory entry. Both are
+resolved into the expanded source closure. The isolated policy now records
+only this exact signed pair and path; the source payload verifier checks the
+DEB bytes/modes and a second selected-closure check requires both identities
+in the chosen signed plan. Any additional shared file conflict still fails
+the RPM preflight. The new policy bytes alter converter identity, so the 327
+RPMs from the failed signing run are not outputs for this policy. The bounded
+rerun and runtime transaction evidence remain pending.

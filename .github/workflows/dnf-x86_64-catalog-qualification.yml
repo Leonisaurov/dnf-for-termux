@@ -226,6 +226,13 @@ jobs:
             --required-root termux-main/dbus \
             --out "$work/scaled-current-closures.json" \
             --report "$work/scaled-root-selection.json"
+          python3 scripts/verify-apt-coinstall-directory-policy.py \
+            --policy config/termux-x86-coinstall-directory-conflicts.json \
+            --manifest "$legacy_manifest" --config config/termux-apt-sources.json \
+            --active-policy "$work/active-coinstall-directory-policy.json" \
+            --evidence "$work/source-directory-metadata.json" \
+            --deb-dir "$work/verified-conflict-debs" \
+            --selected-closures "$work/scaled-current-closures.json"
           python3 scripts/build-apt-source-lanes.py \
             --inventory-plan "$work/scaled-current-closures.json" --out-dir "$work/lanes"
           python3 - "$work" <<'PY'

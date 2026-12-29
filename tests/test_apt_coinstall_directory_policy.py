@@ -21,7 +21,7 @@ class CoinstallDirectoryPolicyTests(unittest.TestCase):
         return {"source": "termux-main", "name": name, "version": "1", "architecture": "x86_64",
                 "deb_sha256": digest, "source_tar_mode": mode}
 
-    def test_active_policy_is_lane_scoped_and_requires_conflicting_source_identities(self):
+    def test_active_policy_requires_conflicting_identities_in_selected_closures(self):
         a = self.claim("libelf", "0700", "a" * 64)
         b = self.claim("libdw", "0755", "b" * 64)
         policy = {"schema": 1, "architecture": "x86_64", "source_registry": "fixture",
@@ -31,8 +31,15 @@ class CoinstallDirectoryPolicyTests(unittest.TestCase):
             {key: value for key, value in b.items() if key != "source_tar_mode"}]}
         active = VERIFY.active_policy(policy, manifest)
         self.assertEqual([row["path"] for row in active["paths"]], ["/prefix/include/elfutils"])
-        with self.assertRaisesRegex(ValueError, "absent from the coinstallable manifest"):
-            VERIFY.active_policy(policy, {"arch": "x86_64", "packages": [manifest["packages"][0]]})
+        active = VERIFY.active_policy(policy, {"arch": "x86_64", "packages": [manifest["packages"][0]]})
+        with self.assertRaisesRegex(ValueError, "absent from selected closures"):
+            VERIFY.verify_selected_closures(active, {"arch": "x86_64", "root_closures": []})
+        VERIFY.verify_selected_closures(active, {"arch": "x86_64", "root_closures": [
+            {"package_identities": [
+                {"source": "termux-main", "name": "libelf", "version": "1",
+                 "architecture": "x86_64", "sha256": "a" * 64},
+                {"source": "termux-main", "name": "libdw", "version": "1",
+                 "architecture": "x86_64", "sha256": "b" * 64}]}]})
 
     def test_tar_mode_parser_distinguishes_0700_and_0755(self):
         self.assertEqual(VERIFY.permission_bits("drwx------"), 0o700)
