@@ -443,11 +443,11 @@ jobs:
           rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm --initdb
           rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm --import "$prefix/tmp/dnf-x86-rpms/test-public.asc"
           rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm -qa 'gpg-pubkey*' | grep -F 'gpg-pubkey-'
-          rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm -Uvh "$prefix/tmp/dnf-x86-rpms"/*.rpm
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -Uvh /data/data/com.termux/files/usr/tmp/dnf-x86-rpms/*.rpm
           expected="$RUNNER_TEMP/expected-nevra.txt"
           actual="$RUNNER_TEMP/actual-nevra.txt"
-          for rpm_file in "$work"/rpm/*.x86_64.rpm; do rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n' "$rpm_file"; done | sort > "$expected"
-          TERMUX_RUNTIME_STORE="$store" "$runtime/termux-runtime/termux" run --backend proot --isolated=net -- rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n' | sort > "$actual"
+          for rpm_file in "$work"/rpm/*.x86_64.rpm; do rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file"; done | sort > "$expected"
+          TERMUX_RUNTIME_STORE="$store" "$runtime/termux-runtime/termux" run --backend proot --isolated=net -- rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > "$actual"
           diff -u "$expected" "$actual"
           TERMUX_RUNTIME_STORE="$store" "$runtime/termux-runtime/termux" run --backend proot --isolated=net -- dnf5 --version | tee "$RUNNER_TEMP/dnf5-version.txt"
           grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/dnf5-version.txt"
