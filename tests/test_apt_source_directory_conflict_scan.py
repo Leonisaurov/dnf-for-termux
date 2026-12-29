@@ -63,6 +63,20 @@ class SourceDirectoryConflictScanTests(unittest.TestCase):
                                           sleep=sleeps.append)
         self.assertEqual(len(calls), 1)
 
+    def test_shared_file_preflight_allows_identical_payload_and_rejects_metadata_or_bytes(self):
+        first = {"source": "termux-main", "name": "one", "version": "1",
+                 "architecture": "x86_64", "kind": "file", "mode": "0755",
+                 "uid": 0, "gid": 0, "linkname": None, "content_sha256": "a" * 64}
+        same = {**first, "source": "termux-tur", "name": "two"}
+        self.assertEqual(SCAN.find_file_conflicts({"/prefix/bin/tool": [first, same]}), [])
+        mode_diff = {**same, "mode": "0700"}
+        result = SCAN.find_file_conflicts({"/prefix/bin/tool": [first, mode_diff]})
+        self.assertEqual(result[0]["path"], "/prefix/bin/tool")
+        byte_diff = {**same, "content_sha256": "b" * 64}
+        self.assertEqual(len(SCAN.find_file_conflicts({"/prefix/bin/tool": [first, byte_diff]})), 1)
+        link_diff = {**first, "kind": "symlink", "content_sha256": None, "linkname": "other"}
+        self.assertEqual(len(SCAN.find_file_conflicts({"/prefix/bin/tool": [first, link_diff]})), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

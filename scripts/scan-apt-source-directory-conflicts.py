@@ -81,6 +81,18 @@ def validate_conflict_coverage(conflicts: list[dict], baseline: set[str], policy
             "excluded_conflict_paths": len(observed)}
 
 
+def find_file_conflicts(file_claims_by_path: dict[str, list[dict]]) -> list[dict]:
+    """Return shared payload paths whose type, metadata, target, or bytes differ."""
+    result = []
+    for path, claims in sorted(file_claims_by_path.items()):
+        signatures = {(claim["kind"], claim["mode"], claim["uid"], claim["gid"],
+                       claim["linkname"], claim["content_sha256"]) for claim in claims}
+        if len(signatures) > 1:
+            result.append({"path": path, "claims": sorted(claims, key=lambda row:
+                (row["source"], row["name"], row["version"], row["architecture"]))})
+    return result
+
+
 def scan(selected: dict, config: dict, scratch: Path) -> dict:
     CANARY.fetch = lambda url: fetch_with_bounded_retry(BASE_FETCH, url)
     identities = selected_identities(selected)
@@ -96,6 +108,7 @@ def scan(selected: dict, config: dict, scratch: Path) -> dict:
                           ("key_fingerprint", "inrelease_sha256", "index_sha256", "index_url")}
 
     claims_by_path: dict[str, list[dict]] = {}
+    file_claims_by_path: dict[str, list[dict]] = {}
     total_bytes = 0
     with tempfile.TemporaryDirectory(prefix="x86-source-dir-scan-", dir=scratch) as temp:
         temp_root = Path(temp)
@@ -117,19 +130,39 @@ def scan(selected: dict, config: dict, scratch: Path) -> dict:
                                stdout=output, stderr=subprocess.PIPE, check=True)
             with tarfile.open(tar_path, mode="r:") as archive:
                 for member in archive:
-                    if not member.isdir():
-                        continue
-                    relative = member.name.lstrip("./").rstrip("/")
-                    path = "/" + relative
+                    relative = member.name
+                    while relative.startswith("./"):
+                        relative = relative[2:]
+                    relative = relative.rstrip("/")
+                    path = PurePosixPath("/" + relative).as_posix()
                     normalized = PurePosixPath(path)
-                    if ".." in normalized.parts:
-                        raise ValueError(f"unsafe directory in signed DEB: {source}/{name}: {path}")
+                    if ".." in normalized.parts or normalized.as_posix() != path:
+                        raise ValueError(f"unsafe path in signed DEB: {source}/{name}: {path}")
                     if path != PREFIX and not path.startswith(PREFIX + "/"):
                         continue
-                    claims_by_path.setdefault(path, []).append({
-                        "source": source, "name": name, "version": version,
-                        "architecture": arch, "deb_sha256": digest,
-                        "source_tar_mode": f"{member.mode & 0o7777:04o}",
+                    source_identity = {"source": source, "name": name, "version": version,
+                                       "architecture": arch, "deb_sha256": digest}
+                    if member.isdir():
+                        claims_by_path.setdefault(path, []).append({
+                            **source_identity, "source_tar_mode": f"{member.mode & 0o7777:04o}",
+                        })
+                        continue
+                    if member.isfile():
+                        payload = archive.extractfile(member)
+                        if payload is None:
+                            raise ValueError(f"cannot read signed DEB file payload: {source}/{name}: {path}")
+                        content_sha256 = hashlib.sha256(payload.read()).hexdigest()
+                        kind, linkname = "file", None
+                    elif member.issym():
+                        content_sha256, kind, linkname = None, "symlink", member.linkname
+                    elif member.islnk():
+                        content_sha256, kind, linkname = None, "hardlink", member.linkname
+                    else:
+                        content_sha256, kind, linkname = None, f"special:{member.type!r}", member.linkname
+                    file_claims_by_path.setdefault(path, []).append({
+                        **source_identity, "kind": kind, "mode": f"{member.mode & 0o7777:04o}",
+                        "uid": member.uid, "gid": member.gid, "linkname": linkname,
+                        "content_sha256": content_sha256,
                     })
             deb.unlink()
             tar_path.unlink()
@@ -141,9 +174,12 @@ def scan(selected: dict, config: dict, scratch: Path) -> dict:
             conflicts.append({"path": path, "modes": modes,
                               "claims": sorted(claims, key=lambda row:
                                   (row["source"], row["name"], row["version"], row["architecture"]))})
+    file_conflicts = find_file_conflicts(file_claims_by_path)
     return {"schema": 1, "arch": "x86_64", "selected_unique_identity_count": len(identities),
             "verified_deb_count": len(identities), "verified_deb_bytes": total_bytes,
-            "source_proofs": proofs, "conflicts": conflicts}
+            "source_proofs": proofs, "conflicts": conflicts,
+            "non_directory_payload_conflicts": file_conflicts,
+            "non_directory_shared_path_count": sum(len(claims) > 1 for claims in file_claims_by_path.values())}
 
 
 def main() -> int:
@@ -165,7 +201,12 @@ def main() -> int:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"verified_debs": report["verified_deb_count"],
-                      "verified_deb_bytes": report["verified_deb_bytes"], **coverage}, sort_keys=True))
+                      "verified_deb_bytes": report["verified_deb_bytes"],
+                      "shared_non_directory_paths": report["non_directory_shared_path_count"],
+                      "non_directory_payload_conflicts": len(report["non_directory_payload_conflicts"]),
+                      **coverage}, sort_keys=True))
+    if report["non_directory_payload_conflicts"]:
+        raise ValueError("selected signed DEB closures contain non-identical shared file paths")
     return 0
 
 

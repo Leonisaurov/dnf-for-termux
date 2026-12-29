@@ -56,13 +56,13 @@ jobs:
       X86_SHARED_DIRECTORY_SHA256: 57e625b26139ce31012e86507b56f0738fedfbdb83eaa6460a0940536a6bdb62
       LEGACY_CATALOG_ARTIFACT_ID: "18120763107"
       LEGACY_CATALOG_ARTIFACT_SHA256: 39f5bfc8fa09c7e15f54702c3931c0327fce0952a2766fe1ed0663f6ad231497
-      RESUME_STATE_ARTIFACT_ID: "18128415135"
-      RESUME_STATE_ARTIFACT_SHA256: bb5dd1a56a90d97434bd53122d1184894c235fffba10b051530435110382530e
-      RESUME_CACHE_ARTIFACT_ID: "18128330399"
-      RESUME_CACHE_ARTIFACT_SHA256: af74b24a10ff1a0d7c0bce7d6750dd89f58c537c74d6c80c3c5785dc546f1bdf
-      RESUME_SIGNED_ARTIFACT_ID: "18126449566"
-      RESUME_SIGNED_ARTIFACT_SHA256: 50f7af6c2ed12590d83b11724cf5e1381280774c0981d2dd01a5eb6552aec347
-      RESUME_SIGNER_FINGERPRINT: E66AB0F6456BF1512A20540D503D0B2F95575F21
+      RESUME_STATE_ARTIFACT_ID: "18136932795"
+      RESUME_STATE_ARTIFACT_SHA256: 4822081be5e2ffe16d175b255d1dce98f584b9ee8ef2e2b2bac11ef416cc8cc0
+      RESUME_CACHE_ARTIFACT_ID: "18136941794"
+      RESUME_CACHE_ARTIFACT_SHA256: 1b285dea5e6e0c20e1d7f0cff511680ff3a0fd02361a83f1d39ba9de7312b076
+      RESUME_SIGNED_ARTIFACT_ID: "18137885500"
+      RESUME_SIGNED_ARTIFACT_SHA256: 64658517cf3a95cca8e86135adc6071feb8eae6ab6356c0666357be1eadcc64c
+      RESUME_SIGNER_FINGERPRINT: 696B92F000CEAA4897A53050DADDF97CC4C18F0D
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated conversion and signing tools
@@ -176,7 +176,7 @@ jobs:
             --signed "$prior_signed" \
             --rpm-db "$RUNNER_TEMP/x86-prior-rpmdb" \
             --expected-fingerprint "$RESUME_SIGNER_FINGERPRINT" \
-            --expected-count 149 \
+            --expected-count 327 \
             --output "$work/prior-resume"
           python3 scripts/verify-apt-coinstall-directory-policy.py \
             --policy config/termux-x86-coinstall-directory-conflicts.json \
@@ -186,16 +186,16 @@ jobs:
             --deb-dir "$work/verified-conflict-debs"
           TERMUX_X86_COINSTALL_DIRECTORY_POLICY="$work/active-coinstall-directory-policy.json" \
           python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
-            --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 33554432 \
-            --max-job-deb-bytes 67108864 \
+            --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 134217728 \
+            --max-job-deb-bytes 134217728 \
             --checkpoint "$work/prior-resume/prior-checkpoint.json" \
             --cache-root "$work/prior-resume/cache" --out "$work/inventory-x86_64.json"
           python3 - "$work/inventory-x86_64.json" <<'PY'
           import json,sys
           inventory=json.load(open(sys.argv[1]))
           count=len(inventory.get('verified_prior_conversion_keys',[]))
-          if count != 0: raise SystemExit(f'new converter must invalidate old cache rows, got {count} reusable')
-          print(json.dumps({'prior_signatures_and_cache_bytes_verified_before_planning':149,
+          if count != 327: raise SystemExit(f'exact qualified converter/cache reuse expected 327 rows, got {count}')
+          print(json.dumps({'prior_qualified_signed_rows':327,
             'current_converter_cache_reuse':count,'prior_bytes_preserved_as_distinct_history':True,
             'converter_identity_sha256':
             __import__('hashlib').sha256(json.dumps(inventory['converter_identity'],sort_keys=True,
@@ -222,9 +222,9 @@ jobs:
           python3 scripts/select-apt-source-root-expansion.py \
             --base "$work/expanded-current-closures.json" \
             --inventory "$work/inventory-x86_64.json" \
-            --target-new-conversions 160 \
-            --max-new-deb-bytes 67108864 \
-            --max-single-deb-bytes 33554432 \
+            --target-new-conversions 300 \
+            --max-new-deb-bytes 134217728 \
+            --max-single-deb-bytes 134217728 \
             --max-root-additions 300 \
             --required-root termux-main/dbus \
             --out "$work/scaled-current-closures.json" \
