@@ -190,7 +190,11 @@ def assemble(args: argparse.Namespace) -> dict:
     current_manifest_sig = state / "source-manifest-signed.json.asc"
     current_manifest = json.loads(current_manifest_path.read_text())
     if current_manifest.get("package_count") != args.new_count:
-        raise BundleError("signed delta manifest count differs from expected new package count")
+        raise BundleError(
+            "signed delta manifest count differs from expected new package count: "
+            f"declared={current_manifest.get('package_count')} "
+            f"rows={len(current_manifest.get('packages', []))} expected={args.new_count}"
+        )
     verify_gpg(current_key, args.new_fingerprint, current_manifest_path, current_manifest_sig)
     delta_rows = validate_manifest(current_manifest, args.new_count, "aarch64", args.converter_identity)
     if set(old_rows) & set(delta_rows):
