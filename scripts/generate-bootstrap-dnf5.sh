@@ -764,23 +764,28 @@ verify_outputs() {
     die "coherencia rpmdb rota: $count instalados < $expected esperados ($count_manifest manifest + $count_stack stack + $npub gpg-pubkey)"
   fi
   log "  coherencia rpmdb: $count = $count_manifest manifest + $count_stack stack + $npub gpg-pubkey (+$((count - expected - npub)) extra)"
-  # Desglose por nombre: huérfanos instalados (fuera de manifest+stack+gpg) y
-  # paquetes del manifest que NO están instalados. Solo avisos: el assert ≥ ya
-  # cubre lo crítico; esto deja evidencia en el log para el resumen.
+  # Desglose por nombre: la base esperada incluye el manifest APT, todos
+  # los RPM realmente staged (incluida la capability Bionic x86_64) y la clave
+  # gpg-pubkey. No inferir nombres desde PROJECT_STACK: no contiene la RPM
+  # metadata-only ni necesariamente paquetes auxiliares como libpopt-static.
   installed_n="$WORK/installed-names.txt"
   manifest_n="$WORK/manifest-names.txt"
   known_n="$WORK/known-names.txt"
   $SUDO rpm -qa --root "$ROOTFS" --dbpath "$DBREL" --qf '%{NAME}\n' 2>/dev/null | sort -u > "$installed_n"
   cut -d'|' -f1 "$WORK/manifest.txt" | sort -u > "$manifest_n"
   cat "$manifest_n" > "$known_n"
-  printf '%s\n' "${PROJECT_STACK[@]}" >> "$known_n"
+  while IFS= read -r stack_rpm; do
+    [ -n "$stack_rpm" ] || continue
+    $SUDO rpm -qp --qf '%{NAME}\n' "$stack_rpm" >> "$known_n" \
+      || die "could not query staged project RPM name: $stack_rpm"
+  done < <(find "$WORK/rpms-project" -maxdepth 1 -type f -name '*.rpm' -print | sort)
   sort -u -o "$known_n" "$known_n"
-  orphans="$(comm -23 "$installed_n" "$known_n" | grep -v '^gpg-pubkey-' || true)"
+  orphans="$(comm -23 "$installed_n" "$known_n" | grep -vx 'gpg-pubkey' || true)"
   missing="$(comm -23 "$manifest_n" "$installed_n" || true)"
   if [ -n "$orphans" ]; then
-    warn "  $(( $(printf '%s\n' "$orphans" | wc -l) )) paquetes instalados fuera de manifest+stack+gpg (huérfanos): $(printf '%s ' $orphans)"
+    warn "  $(( $(printf '%s\n' "$orphans" | wc -l) )) paquetes instalados fuera del manifest APT, RPM staged o gpg-pubkey: $(printf '%s ' $orphans)"
   else
-    log "  sin huérfanos: todo lo instalado está en manifest+stack+gpg-pubkey"
+    log "  sin paquetes desconocidos: todo está en el manifest APT, RPM staged o gpg-pubkey"
   fi
   if [ -n "$missing" ]; then
     warn "  $(( $(printf '%s\n' "$missing" | wc -l) )) paquetes del manifest NO instalados: $(printf '%s ' $missing)"
