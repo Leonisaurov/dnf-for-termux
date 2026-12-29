@@ -318,13 +318,15 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf output
+          mkdir -p "$RUNNER_TEMP/x86-stack/pkg" "$RUNNER_TEMP/x86-stack/rpm" "$RUNNER_TEMP/x86-stack/abi"
           for package in libpopt libsolv rpm librepo libcomps zchunk createrepo-c dnf5; do
             echo "::group::build $package x86_64"
             TERMUX_BUILDER_IMAGE_NAME="$TERMUX_BUILDER_IMAGE" TERMUX_DOCKER_EXEC_EXTRA_ARGS="--env TERMUX_PACKAGE_FORMAT=pacman" ./scripts/run-docker.sh -d ./build-package.sh -I -C -a x86_64 "$package"
+            pkg="$(find output -type f -name "$package-*.pkg.tar.*" -print -quit)"
+            test -n "$pkg" || { echo "missing x86_64 pacman output for $package" >&2; exit 1; }
+            cp "$pkg" "$RUNNER_TEMP/x86-stack/pkg/"
             echo "::endgroup::"
           done
-          mkdir -p "$RUNNER_TEMP/x86-stack/pkg" "$RUNNER_TEMP/x86-stack/rpm" "$RUNNER_TEMP/x86-stack/abi"
-          find output -type f -name '*.pkg.tar.*' -exec cp -t "$RUNNER_TEMP/x86-stack/pkg" {} +
           test "$(find "$RUNNER_TEMP/x86-stack/pkg" -type f -name '*.pkg.tar.*' | wc -l)" -eq 8
           for package in "$RUNNER_TEMP"/x86-stack/pkg/*.pkg.tar.*; do
             tar -xOf "$package" .PKGINFO >> "$RUNNER_TEMP/x86-stack/roster.txt"
