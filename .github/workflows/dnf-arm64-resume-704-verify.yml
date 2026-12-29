@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/dnf-arm64-resume-704-verify.yml
       - scripts/verify-arm64-resume-artifacts.py
+      - scripts/rebuild-arm64-consumer-repos.py
       - tests/test_arm64_resume_artifacts.py
   workflow_dispatch:
 
@@ -24,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y rpm gpg python3-rpm unzip
+          sudo apt-get install -y rpm gpg python3-rpm unzip createrepo-c
           docker --version
       - name: Download exact 470-record and 234-record artifacts
         env:
@@ -82,6 +83,23 @@ jobs:
             --run-id 52444945788 | tee "$root/verification-report.json"
           roster_sha="$(sha256sum config/termux-bootstrap-owned-directories.txt | cut -d' ' -f1)"
           test "$roster_sha" = df2bd6fbe890c9aaaef8f321d5575262939f88d5410196ceb19835034c6686d5
+      - name: Rebuild source metadata from exact verified RPM bytes
+        run: |
+          set -euo pipefail
+          root="$RESUME_INPUT/assembled"
+          export GNUPGHOME="$RUNNER_TEMP/metadata-fixture-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key \
+            'DNF ARM64 metadata fixture <metadata-fixture@invalid>' ed25519 sign 1d
+          metadata_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$metadata_fpr"
+          printf '%s\n' "$metadata_fpr" > "$RUNNER_TEMP/metadata-signer-fingerprint.txt"
+          python3 scripts/rebuild-arm64-consumer-repos.py \
+            --repos-root "$root/global-out" \
+            --manifest "$root/assembled-source-manifest.json" \
+            --original-repodata-root "$root/provenance/original-repomd" \
+            --signer-fingerprint "$metadata_fpr" --gnupghome "$GNUPGHOME" \
+            | tee "$RESUME_INPUT/consumer-repodata-report.json"
       - name: DNF5 query and download-only glibc closure
         run: |
           set -euo pipefail
@@ -89,6 +107,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dnf-repos" "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-keys"
           cp "$root/continuation-public.gpg" "$RUNNER_TEMP/dnf-keys/current.gpg"
           cp "$RESUME_INPUT/prior/continuation-public.gpg" "$RUNNER_TEMP/dnf-keys/prior.gpg"
+          cp "$root/metadata-fixture-public.gpg" "$RUNNER_TEMP/dnf-keys/metadata.gpg"
           cat > "$RUNNER_TEMP/dnf-repos/termux-glibc.repo" <<EOF
           [termux-glibc]
           name=verified Termux glibc continuation view
@@ -96,7 +115,7 @@ jobs:
           enabled=1
           gpgcheck=1
           repo_gpgcheck=1
-          gpgkey=file:///mnt/keys/current.gpg file:///mnt/keys/prior.gpg
+          gpgkey=file:///mnt/keys/current.gpg file:///mnt/keys/prior.gpg file:///mnt/keys/metadata.gpg
           skip_if_unavailable=0
           EOF
           docker run --rm \
@@ -115,8 +134,15 @@ jobs:
               test "$count" -eq 8
               printf "downloaded dependency closure RPM count: %s\n" "$count"
             '
+          actual_names="$(for rpm_file in "$RUNNER_TEMP"/dnf-downloads/*.rpm; do rpm -qp --qf '%{NAME}\n' "$rpm_file"; done | sort)"
+          expected_names="$(printf '%s\n' gifsicle-glibc libx11-glibc libxau-glibc libxcb-glibc libxdmcp-glibc xcb-proto-glibc xorg-util-macros-glibc xorgproto-glibc | sort)"
+          test "$actual_names" = "$expected_names"
+          printf 'verified DNF closure package names:\n%s\n' "$actual_names"
           for rpm_file in "$RUNNER_TEMP"/dnf-downloads/*.rpm; do
-            rpm --dbpath "$RUNNER_TEMP/resume-rpmdb" -K "$rpm_file"
+            rpm_identity="$(rpm -qp --qf '%{NAME}-%{EPOCH}:%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file")"
+            rpm_check="$(rpm --dbpath "$RUNNER_TEMP/resume-rpmdb" -K "$rpm_file" 2>&1)"
+            [[ "$rpm_check" == *'digests signatures OK'* ]]
+            printf 'RPM signature PASS: %s | %s\n' "$rpm_identity" "$rpm_check"
           done
       - name: Retain compact verification evidence
         if: always()
@@ -124,7 +150,13 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/resume-evidence"
           [ ! -f "$RESUME_INPUT/assembled/resume-artifact-report.json" ] || cp "$RESUME_INPUT/assembled/resume-artifact-report.json" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RESUME_INPUT/assembled/consumer-repodata-report.json" ] || cp "$RESUME_INPUT/assembled/consumer-repodata-report.json" "$RUNNER_TEMP/resume-evidence/"
           [ ! -f "$RESUME_INPUT/verification-report.json" ] || cp "$RESUME_INPUT/verification-report.json" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RESUME_INPUT/consumer-repodata-report.json" ] || cp "$RESUME_INPUT/consumer-repodata-report.json" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RUNNER_TEMP/metadata-signer-fingerprint.txt" ] || cp "$RUNNER_TEMP/metadata-signer-fingerprint.txt" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RESUME_INPUT/assembled/assembled-source-manifest.json" ] || cp "$RESUME_INPUT/assembled/assembled-source-manifest.json" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RESUME_INPUT/assembled/assembled-source-manifest.json.asc" ] || cp "$RESUME_INPUT/assembled/assembled-source-manifest.json.asc" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RESUME_INPUT/assembled/metadata-fixture-public.gpg" ] || cp "$RESUME_INPUT/assembled/metadata-fixture-public.gpg" "$RUNNER_TEMP/resume-evidence/"
           cp config/termux-bootstrap-owned-directories.txt "$RUNNER_TEMP/resume-evidence/"
           echo "run_id=$GITHUB_RUN_ID" > "$RUNNER_TEMP/resume-evidence/run.txt"
           echo "commit=$GITHUB_SHA" >> "$RUNNER_TEMP/resume-evidence/run.txt"

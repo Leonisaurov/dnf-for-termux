@@ -378,8 +378,13 @@ def assemble(args: argparse.Namespace) -> dict:
         verified_rpms.append(signed_root / source / row["rpm_filename"])
 
     # Verify the current source-specific repository metadata carried by the signed state.
+    # Do not copy it into the consumer view: it may describe re-signed copies of
+    # prior packages that were intentionally not exported in the signed tranche.
     metadata_hashes = catalog.get("repo_metadata_sha256", {})
     metadata_root = state / "repo-metadata"
+    provenance_root = output / "provenance"
+    provenance_root.mkdir()
+    original_metadata_root = provenance_root / "original-repomd"
     for relative, expected in metadata_hashes.items():
         relative_path = PurePosixPath(relative)
         if relative_path.is_absolute() or ".." in relative_path.parts:
@@ -387,20 +392,21 @@ def assemble(args: argparse.Namespace) -> dict:
         source_path = metadata_root.joinpath(*relative_path.parts)
         if source_path.is_symlink() or not source_path.is_file() or sha256(source_path) != expected:
             raise BundleError(f"repository metadata hash differs: {relative}")
-        destination = signed_root / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source_path, destination)
+        preserved = original_metadata_root / relative_path
+        preserved.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_path, preserved)
     for source in sorted({row["source"] for row in current_rows.values()}):
-        repomd = signed_root / source / "repodata/repomd.xml"
-        signature = signed_root / source / "repodata/repomd.xml.asc"
+        repomd = metadata_root / source / "repodata/repomd.xml"
+        signature = metadata_root / source / "repodata/repomd.xml.asc"
         if repomd.exists() or signature.exists():
             if not repomd.is_file() or not signature.is_file():
                 raise BundleError(f"incomplete signed repodata for {source}")
             verify_gpg(current_key, args.new_fingerprint, repomd, signature)
 
-    current_manifest_target = signed_root / "source-manifest-signed.json"
-    shutil.copyfile(current_manifest_path, current_manifest_target)
-    shutil.copyfile(current_manifest_sig, signed_root / "source-manifest-signed.json.asc")
+    shutil.copyfile(prior_manifest_path, provenance_root / "prior-source-manifest-signed.json")
+    shutil.copyfile(prior_signature, provenance_root / "prior-source-manifest-signed.json.asc")
+    shutil.copyfile(current_manifest_path, provenance_root / "delta-source-manifest-signed.json")
+    shutil.copyfile(current_manifest_sig, provenance_root / "delta-source-manifest-signed.json.asc")
     shutil.copyfile(current_key, output / "continuation-public.gpg")
 
     checkpoint_path = state / "continuation-checkpoint.json"
@@ -411,6 +417,20 @@ def assemble(args: argparse.Namespace) -> dict:
     checkpoint["source_snapshots"] = catalog.get("current_source_snapshots", checkpoint.get("source_snapshots"))
     checkpoint["converter_sha256"] = catalog["converter_sha256"]
     (output / "continuation-checkpoint.json").write_text(json.dumps(checkpoint, indent=2, sort_keys=True) + "\n")
+
+    assembled_packages = []
+    for key, row in current_rows.items():
+        assembled_packages.append({**row, "artifact_ref": state_by_id[key].get("artifact_ref", {})})
+    assembled_manifest = {
+        "schema": 1, "arch": "aarch64", "artifact_state": "verified-rpms-exact-union",
+        "source_registry": catalog["source_registry"],
+        "converter_sha256": catalog["converter_sha256"],
+        "package_count": len(assembled_packages),
+        "packages": sorted(assembled_packages, key=lambda row: (
+            row["source"], row["name"], row["version"], row["architecture"], row["deb_sha256"])),
+    }
+    assembled_manifest_path = output / "assembled-source-manifest.json"
+    assembled_manifest_path.write_text(json.dumps(assembled_manifest, indent=2, sort_keys=True) + "\n")
 
     violations = audit_bootstrap_directories(verified_rpms, args.directory_roster.resolve())
     report = {"schema": 1, "arch": "aarch64", "prior_records": len(old_rows),
@@ -423,6 +443,7 @@ def assemble(args: argparse.Namespace) -> dict:
               "verified_rpm_signatures": len(verified_rpms),
               "prior_records_rehashed_in_current_manifest": prior_rehashed_by_current_manifest,
               "verified_signed_repodata_sources": len({PurePosixPath(path).parts[0] for path in metadata_hashes}),
+              "original_repodata_copied_to_consumer_view": False,
               "bootstrap_directory_claim_violations": violations,
               "source_counts": {source: sum(row["source"] == source for row in current_rows.values())
                                 for source in sorted({row["source"] for row in current_rows.values()})}}

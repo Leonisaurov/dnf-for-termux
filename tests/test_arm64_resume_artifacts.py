@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 VERIFY = importlib.machinery.SourceFileLoader(
     "verify_arm64_resume_artifacts", str(ROOT / "scripts/verify-arm64-resume-artifacts.py")
 ).load_module()
+REBUILD = importlib.machinery.SourceFileLoader(
+    "rebuild_arm64_consumer_repos", str(ROOT / "scripts/rebuild-arm64-consumer-repos.py")
+).load_module()
 
 
 class ResumeArtifactTests(unittest.TestCase):
@@ -95,6 +98,51 @@ class ResumeArtifactTests(unittest.TestCase):
                 else:
                     sys.modules["rpm"] = old
             self.assertEqual(report, [{"rpm": "sample-1-0.aarch64", "path": paths[0], "mode_octal": "40700"}])
+
+    def _repo_with_metadata(self, root: Path, rpm_bytes: bytes, primary_checksum: str | None = None):
+        repo = root / "termux-main"
+        (repo / "repodata").mkdir(parents=True)
+        rpm_path = repo / "sample-1-0.aarch64.rpm"
+        rpm_path.write_bytes(rpm_bytes)
+        actual = VERIFY.sha256(rpm_path)
+        package_checksum = primary_checksum or actual
+        primary = (f'<metadata><package><name>sample</name><arch>aarch64</arch>'
+                   f'<version epoch="0" ver="1" rel="0"/>'
+                   f'<checksum type="sha256" pkgid="YES">{package_checksum}</checksum>'
+                   f'<size package="{len(rpm_bytes)}"/><location href="{rpm_path.name}"/>'
+                   f'</package></metadata>').encode()
+        compressed = __import__("gzip").compress(primary)
+        primary_path = repo / "repodata/primary.xml.gz"
+        primary_path.write_bytes(compressed)
+        primary_sha = VERIFY.sha256(primary_path)
+        (repo / "repodata/repomd.xml").write_text(
+            f'<repomd><data type="primary"><checksum type="sha256">{primary_sha}</checksum>'
+            f'<location href="repodata/primary.xml.gz"/><size>{len(compressed)}</size></data></repomd>')
+        row = {"source": "termux-main", "name": "sample", "version": "1-0",
+               "architecture": "aarch64", "deb_sha256": "a" * 64,
+               "rpm_filename": rpm_path.name, "rpm_sha256_signed": actual,
+               "rpm_size_signed": len(rpm_bytes)}
+        return repo, row
+
+    def test_repo_metadata_references_match_exact_rpm_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo, row = self._repo_with_metadata(Path(temp), b"signed fixture rpm")
+            result = REBUILD.parse_metadata(repo, [row], strict=True)
+            self.assertEqual(result["primary_status"], "ok")
+            self.assertEqual(result["package_count"], 1)
+
+    def test_repo_metadata_rejects_changed_rpm_checksum(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo, row = self._repo_with_metadata(Path(temp), b"actual signed rpm", "0" * 64)
+            with self.assertRaisesRegex(REBUILD.RepoError, "does not describe exact assembled RPM bytes"):
+                REBUILD.parse_metadata(repo, [row], strict=True)
+
+    def test_repo_metadata_rejects_modified_primary_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo, row = self._repo_with_metadata(Path(temp), b"signed fixture rpm")
+            (repo / "repodata/primary.xml.gz").write_bytes(b"tampered metadata")
+            with self.assertRaisesRegex(REBUILD.RepoError, "primary metadata checksum/size mismatch"):
+                REBUILD.parse_metadata(repo, [row], strict=True)
 
 
 if __name__ == "__main__":
