@@ -1,9 +1,6 @@
 name: bootstrap-qualification
 
 on:
-  push:
-    branches:
-      - qualify/dnf-x86_64-bootstrap-2026-12-29
   pull_request:
     paths:
       - ".github/workflows/bootstrap-qualification.yml"
