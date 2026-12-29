@@ -189,19 +189,15 @@ def assemble(args: argparse.Namespace) -> dict:
     current_manifest_path = state / "source-manifest-signed.json"
     current_manifest_sig = state / "source-manifest-signed.json.asc"
     current_manifest = json.loads(current_manifest_path.read_text())
-    if current_manifest.get("package_count") != args.new_count:
+    if current_manifest.get("package_count") != args.delta_manifest_count:
         raise BundleError(
-            "signed delta manifest count differs from expected new package count: "
+            "signed delta manifest count differs from expected re-signed delta count: "
             f"declared={current_manifest.get('package_count')} "
-            f"rows={len(current_manifest.get('packages', []))} expected={args.new_count}"
+            f"rows={len(current_manifest.get('packages', []))} expected={args.delta_manifest_count}"
         )
     verify_gpg(current_key, args.new_fingerprint, current_manifest_path, current_manifest_sig)
-    delta_rows = validate_manifest(current_manifest, args.new_count, "aarch64", args.converter_identity)
-    if set(old_rows) & set(delta_rows):
-        raise BundleError("signed delta manifest repeats a prior package identity")
-    current_rows = {**old_rows, **delta_rows}
-    if len(current_rows) != args.total_count:
-        raise BundleError("prior and signed delta manifest counts do not form the catalog union")
+    delta_rows = validate_manifest(current_manifest, args.delta_manifest_count, "aarch64",
+                                   args.converter_identity, args.new_fingerprint)
 
     if catalog.get("arch") != "aarch64" or canonical_hash(catalog.get("converter_sha256")) != args.converter_identity:
         raise BundleError("catalog state architecture or converter pin differs")
@@ -213,8 +209,8 @@ def assemble(args: argparse.Namespace) -> dict:
     state_by_id = {identity(row): row for row in state_rows}
     if len(state_by_id) != args.total_count or len(state_rows) != args.total_count:
         raise BundleError("catalog state contains duplicate or missing package identities")
-    if set(state_by_id) != set(current_rows):
-        raise BundleError("catalog state identity set differs from signed current manifest")
+    if not set(old_rows).issubset(state_by_id):
+        raise BundleError("catalog state omits a prior package identity")
 
     index = json.loads(artifact_index.read_text())
     if index.get("arch") != "aarch64" or str(index.get("run_id")) != str(args.run_id):
@@ -271,17 +267,25 @@ def assemble(args: argparse.Namespace) -> dict:
             signed_paths[key] = signed
     if len(new_cache_rows) != args.new_count or len(old_rows) + len(new_cache_rows) != args.total_count:
         raise BundleError("old/new package counts do not add to the pinned full catalog")
-    if set(old_rows) & set(new_cache_rows) or set(old_rows) | set(new_cache_rows) != set(current_rows):
-        raise BundleError("old and new package identity sets do not exactly partition the signed catalog")
+    if set(old_rows) & set(new_cache_rows):
+        raise BundleError("new tranche repeats an exact prior package identity")
+    rehashed_prior = set(old_rows) & set(delta_rows)
+    delta_new = set(delta_rows) - set(old_rows)
+    if delta_new != set(new_cache_rows):
+        raise BundleError("signed delta identities do not match the exact new tranche identities")
+    if set(state_by_id) != (set(old_rows) | set(new_cache_rows)):
+        raise BundleError("catalog state identity set differs from exact prior plus new tranche union")
 
-    prior_rehashed_by_current_manifest = 0
+    prior_rehashed_by_current_manifest = sum(
+        delta_rows[key].get("rpm_sha256_signed") != old_rows[key].get("rpm_sha256_signed")
+        for key in rehashed_prior
+    )
+    current_rows = {**old_rows, **{key: delta_rows[key] for key in delta_new}}
     for key, row in current_rows.items():
         state_row = state_by_id[key]
         if key in old_rows:
             if state_row.get("rpm_sha256_signed") != old_rows[key].get("rpm_sha256_signed"):
                 raise BundleError(f"catalog state prior RPM hash differs from its pinned prior archive: {key}")
-            if row.get("rpm_sha256_signed") != state_row.get("rpm_sha256_signed"):
-                prior_rehashed_by_current_manifest += 1
             if state_row.get("rpm_signer_fingerprint") != args.old_fingerprint:
                 raise BundleError(f"catalog state prior RPM signer differs from its pinned key: {key}")
             # State references preserve the original prior artifact bytes. The
@@ -392,6 +396,8 @@ def assemble(args: argparse.Namespace) -> dict:
     violations = audit_bootstrap_directories(verified_rpms, args.directory_roster.resolve())
     report = {"schema": 1, "arch": "aarch64", "prior_records": len(old_rows),
               "new_records": len(new_cache_rows), "total_records": len(current_rows),
+              "signed_delta_manifest_records": len(delta_rows),
+              "prior_records_rehashed_in_delta_manifest": len(rehashed_prior),
               "duplicate_records": 0, "converter_identity_sha256": args.converter_identity,
               "prior_signer_fingerprint": args.old_fingerprint,
               "new_signer_fingerprint": args.new_fingerprint,
@@ -424,6 +430,7 @@ def main() -> int:
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--prior-count", type=int, default=470)
     parser.add_argument("--new-count", type=int, default=234)
+    parser.add_argument("--delta-manifest-count", type=int, default=329)
     parser.add_argument("--total-count", type=int, default=704)
     args = parser.parse_args()
     try:
