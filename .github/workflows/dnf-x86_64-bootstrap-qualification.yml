@@ -1,0 +1,146 @@
+name: DNF x86_64 bootstrap qualification
+
+on:
+  push:
+    branches:
+      - qualify/dnf-x86_64-bootstrap-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86_64-bootstrap-qualification.yml
+      - scripts/generate-bootstrap-dnf5.sh
+      - scripts/termux-apt-to-rpm.py
+      - scripts/verify-bootstrap-elf-abi.py
+      - scripts/check-rpm-file-conflicts.py
+      - config/termux-apt-seeds-x86_64.txt
+      - tests/test_x86_architecture.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  build-and-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      STACK_ARTIFACT_ID: "18108501870"
+      STACK_ARCHIVE_SHA256: aacf64b3990660329f30d769e510e325b7c6cbd8bbe819712058faa06787ac9d
+      STACK_KEY_FINGERPRINT: 63725896842ED8BB3E918CD0E063B2E2B79F17A8
+      PROOT_TERMUX_COMMIT: 0317fa618432d7350f2f2d7a4bc941144cde5643
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run architecture regression tests
+        run: python3 -m unittest discover -s tests -p 'test_x86_architecture.py' -v
+      - name: Install isolated build and runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm jq zip unzip sqlite3 binutils curl gpg libarchive-tools \
+            file gzip python3-rpm dpkg pkg-config build-essential libtalloc-dev ca-certificates xz-utils
+      - name: Download and verify the immutable x86 project stack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/dnf5-project-stack-x86_64.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${STACK_ARTIFACT_ID}/zip" > "$archive"
+          echo "$STACK_ARCHIVE_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/dnf5-x86-stack"
+          unzip -q "$archive" -d "$RUNNER_TEMP/dnf5-x86-stack"
+          test -s "$RUNNER_TEMP/dnf5-x86-stack/test-public.asc"
+          test -s "$RUNNER_TEMP/dnf5-x86-stack/rpm-sha256.txt"
+          printf '%s  %s\n' "$STACK_ARCHIVE_SHA256" "$archive" > "$RUNNER_TEMP/x86-stack-archive.sha256"
+      - name: Create disposable converter RPM signing key
+        run: |
+          set -euo pipefail
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'dnf-for-termux x86 qualification' rsa2048 sign 0
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
+          test -n "$key_fpr"
+          echo "RPM_SIGNING_FINGERPRINT=$key_fpr" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/rpmdb"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/converter-rpm-public.asc"
+          rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/converter-rpm-public.asc"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+      - name: Build x86_64 bootstrap and verify full RPM closure
+        env:
+          SUDO: sudo
+        run: |
+          set -euo pipefail
+          ./scripts/generate-bootstrap-dnf5.sh \
+            --arch x86_64 \
+            --apt-seeds config/termux-apt-seeds-x86_64.txt \
+            --project-stack-dir "$RUNNER_TEMP/dnf5-x86-stack" \
+            --project-stack-key "$RUNNER_TEMP/dnf5-x86-stack/test-public.asc" \
+            --project-stack-key-fingerprint "$STACK_KEY_FINGERPRINT" \
+            --sign-key "$HOME/rpmdb" \
+            --out "$RUNNER_TEMP/x86-bootstrap-output" \
+            --work "$RUNNER_TEMP/x86-bootstrap-work"
+          bootstrap="$RUNNER_TEMP/x86-bootstrap-output/bootstrap-x86_64.zip"
+          sha256sum "$bootstrap" > "$RUNNER_TEMP/x86-bootstrap.sha256"
+          cp "$RUNNER_TEMP/x86-bootstrap-work/rpm-inventory-rootfs.txt" \
+            "$RUNNER_TEMP/x86-installed-nevra.txt"
+          find "$RUNNER_TEMP/x86-bootstrap-work/rootfs/data/data/com.termux/files/usr" \
+            -type d -printf '%P\n' | sort > "$RUNNER_TEMP/x86-prefix-directories.txt"
+          cp config/termux-apt-seeds-x86_64.txt "$RUNNER_TEMP/"
+          cp "$RUNNER_TEMP/dnf5-x86-stack/rpm-sha256.txt" "$RUNNER_TEMP/x86-project-rpm-sha256.txt"
+          cp "$RUNNER_TEMP/dnf5-x86-stack/test-public.asc" "$RUNNER_TEMP/x86-project-public-key.asc"
+          cp "$RUNNER_TEMP/converter-rpm-public.asc" "$RUNNER_TEMP/"
+      - name: Checkout and provision pinned lightweight Termux Runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Build PRoot and provision a genuine x86_64 Bionic rootfs
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/termux-runtime-store"
+          TERMUX_RUNTIME_STORE="$store" bash proot-termux/termux-runtime/termux setup --arch x86_64
+          rootfs="$store/rootfs"
+          test -e "$rootfs/system/bin/linker64"
+          file "$rootfs/system/bin/linker64" | tee "$RUNNER_TEMP/x86-runtime-linker.txt"
+          readelf -h "$rootfs/system/bin/linker64" | grep -E 'Machine:.*X86-64'
+      - name: Install exact archive into Bionic root and run actual DNF entrypoint
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/termux-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          mkdir -p "$prefix"
+          unzip -q "$RUNNER_TEMP/x86-bootstrap-output/bootstrap-x86_64.zip" -d "$prefix"
+          test -x "$prefix/bin/bash"
+          file "$prefix/bin/bash" | tee "$RUNNER_TEMP/x86-bootstrap-bash.txt"
+          readelf -h "$prefix/bin/bash" | grep -E 'Machine:.*X86-64'
+          readelf -l "$prefix/bin/bash" | grep -F '/system/bin/linker64'
+          test -e "$rootfs/system/bin/linker64"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$RUNNER_TEMP/x86-dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/x86-dnf5-version.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf5-x86_64-bootstrap-qualification
+          path: |
+            ${{ runner.temp }}/x86-bootstrap-output/bootstrap-x86_64.zip
+            ${{ runner.temp }}/x86-bootstrap.sha256
+            ${{ runner.temp }}/x86-installed-nevra.txt
+            ${{ runner.temp }}/x86-prefix-directories.txt
+            ${{ runner.temp }}/x86-stack-archive.sha256
+            ${{ runner.temp }}/x86-project-rpm-sha256.txt
+            ${{ runner.temp }}/x86-project-public-key.asc
+            ${{ runner.temp }}/converter-rpm-public.asc
+            ${{ runner.temp }}/x86-runtime-linker.txt
+            ${{ runner.temp }}/x86-bootstrap-bash.txt
+            ${{ runner.temp }}/x86-dnf5-version.txt
+            ${{ runner.temp }}/x86-bootstrap-work/manifest.txt
+            ${{ runner.temp }}/x86-bootstrap-work/pkg-table.txt
+            ${{ runner.temp }}/x86-bootstrap-work/dt-needed-audit.txt
+          if-no-files-found: warn
+          retention-days: 14
