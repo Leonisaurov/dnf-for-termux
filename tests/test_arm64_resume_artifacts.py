@@ -31,6 +31,17 @@ class ResumeArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(VERIFY.BundleError, "duplicate manifest identity"):
             VERIFY.validate_manifest(manifest, 2, "aarch64", VERIFY.canonical_hash(converter))
 
+    def test_final_manifest_uses_per_package_converter_identity(self):
+        converter = {"target_arch": "aarch64", "policy": "pinned"}
+        row = {"source": "termux-main", "name": "sample", "version": "1-0",
+               "architecture": "aarch64", "deb_sha256": "a" * 64,
+               "rpm_sha256_signed": "b" * 64, "rpm_size_signed": 1,
+               "converter_sha256": converter}
+        manifest = {"arch": "aarch64", "artifact_state": "rpms-signed-and-hashed",
+                    "package_count": 1, "packages": [row]}
+        self.assertEqual(len(VERIFY.validate_manifest(
+            manifest, 1, "aarch64", VERIFY.canonical_hash(converter))), 1)
+
     def test_internal_checksum_rejects_traversal(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

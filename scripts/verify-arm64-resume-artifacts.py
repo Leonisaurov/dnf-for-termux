@@ -92,14 +92,19 @@ def validate_manifest(manifest: dict, count: int, arch: str, converter: str,
         raise BundleError("manifest architecture or finalized signing state differs")
     if manifest.get("package_count") != count or len(rows) != count:
         raise BundleError(f"manifest count differs: {len(rows)} != {count}")
-    if canonical_hash(manifest.get("converter_sha256")) != converter:
+    # Final source manifests carry converter identity per package. Checkpoint
+    # and catalog-state documents carry the same identity at top level.
+    manifest_converter = manifest.get("converter_sha256")
+    if manifest_converter is not None and canonical_hash(manifest_converter) != converter:
         raise BundleError("manifest converter identity differs from its pin")
     found = {}
     for row in rows:
         key = identity(row)
         if key in found:
             raise BundleError(f"duplicate manifest identity: {key}")
-        if row.get("converter_sha256") != manifest.get("converter_sha256"):
+        if canonical_hash(row.get("converter_sha256")) != converter:
+            raise BundleError(f"converter identity differs from its pin for {key}")
+        if manifest_converter is not None and row.get("converter_sha256") != manifest_converter:
             raise BundleError(f"converter identity differs for {key}")
         if signer and row.get("rpm_signer_fingerprint") != signer:
             raise BundleError(f"RPM signer differs for {key}")
