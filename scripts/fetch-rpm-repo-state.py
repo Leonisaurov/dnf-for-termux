@@ -14,7 +14,7 @@ import subprocess
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
-from rpm_repo_paths import RepoPathError, local_metadata_path
+from rpm_repo_paths import RepoPathError, local_metadata_path, resolve_repo_url
 
 
 class FetchError(RuntimeError):
@@ -66,8 +66,8 @@ def fetch(args: argparse.Namespace) -> None:
     repodata.mkdir(parents=True, exist_ok=True)
     repomd_path = repodata / "repomd.xml"
     signature_path = repodata / "repomd.xml.asc"
-    download(urllib.parse.urljoin(base, "repodata/repomd.xml"), repomd_path)
-    download(urllib.parse.urljoin(base, "repodata/repomd.xml.asc"), signature_path)
+    download(resolve_repo_url(base, "repodata/repomd.xml"), repomd_path)
+    download(resolve_repo_url(base, "repodata/repomd.xml.asc"), signature_path)
     result = subprocess.run(
         ["gpg", "--verify", str(signature_path), str(repomd_path)],
         check=False,
@@ -99,7 +99,7 @@ def fetch(args: argparse.Namespace) -> None:
             target = local_metadata_path(output, href)
         except RepoPathError as error:
             raise FetchError(str(error)) from error
-        download(urllib.parse.urljoin(base, href), target)
+        download(resolve_repo_url(base, href), target)
         if sha256(target) != checksum.text.strip():
             raise FetchError(f"published {kind} metadata fails its SHA256")
         opened = decompress(target.read_bytes(), href)
