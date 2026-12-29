@@ -127,89 +127,97 @@ jobs:
             --report "$work/legacy-108-current-coverage.json"
           coverage_status=$?
           set -e
-          test "$coverage_status" -le 1
-          echo "Legacy exact-identity coverage selector exit: $coverage_status (1 means some old DEB identities are absent from current signed indexes)"
+          if [ "$coverage_status" -ne 0 ]; then
+            echo 'not all immutable legacy identities are present in the current signed indexes; refusing partial rebuild' >&2
+            exit 1
+          fi
+          echo 'All 108 immutable old source identities are present in the current signed indexes.'
+          python3 scripts/build-apt-source-lanes.py \
+            --inventory-plan "$work/legacy-108-current-closures.json" --out-dir "$work/lanes"
           python3 - "$work" <<'PY'
           import hashlib,json,sys
           from pathlib import Path
           root=Path(sys.argv[1]); inventory=json.load(open(root/'inventory-x86_64.json'))
-          assert len(inventory['verified_sources'])==10
-          assert inventory['arch']=='x86_64'
-          assert inventory['converter_identity']['bootstrap_directory_roster']==hashlib.sha256(
-            Path('config/termux-bootstrap-owned-directories-x86_64.txt').read_bytes()).hexdigest()
-          closures=[row for row in inventory['root_closures']
-            if row.get('root',{}).get('source')=='termux-main'
-            and row.get('root',{}).get('name')=='wakatime-cli']
-          if len(closures)!=1 or closures[0].get('deferred'):
-            raise SystemExit('wakatime-cli has no unique complete current signed dependency closure')
-          selected=dict(inventory); selected['root_closures']=closures; selected['deferred']=[]
-          (root/'wakatime-closure-inventory.json').write_text(json.dumps(selected,indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'inventory_totals':inventory['totals'],
-            'wakatime_closure_packages':len(closures[0]['package_identities']),
-            'wakatime_closure_sha256':hashlib.sha256(json.dumps(closures[0],sort_keys=True).encode()).hexdigest()},sort_keys=True))
-          PY
-          python3 scripts/build-apt-source-lanes.py --inventory-plan "$work/wakatime-closure-inventory.json" \
-            --out-dir "$work/lanes"
-          python3 - "$work" <<'PY'
-          import json,sys
-          from pathlib import Path
-          root=Path(sys.argv[1]); manifest=json.load(open(root/'lanes/lanes-x86_64.json'))
-          if manifest['totals']['rejected_roots'] or manifest['totals']['scheduled_roots'] != 1:
-            raise SystemExit('filtered Wakatime closure did not produce exactly one schedulable root')
-          lane=manifest['lanes'][0]
-          schedule=lane['schedule']
-          if schedule['totals']['deferred_roots'] or schedule['totals']['global_conflict_names']:
-            raise SystemExit('Wakatime closure schedule is deferred or conflicting')
+          manifest=json.load(open(root/'lanes/lanes-x86_64.json'))
+          legacy=json.load(open(root/'legacy-108-current-closures.json'))
+          if manifest['totals']['rejected_roots'] or manifest['totals']['scheduled_roots'] != 108:
+            raise SystemExit('not all 108 exact historical roots produced schedulable closures')
+          if manifest['totals']['lane_deferred_unique_conversions']:
+            raise SystemExit('historical closure plan contains deferred conversions')
+          selected=[]
+          for lane in manifest['lanes']:
+            schedule=json.load(open(root/'lanes'/lane['schedule_file']))
+            matches=[p for batch in schedule['batches'] for p in batch['packages']
+              if p['source']=='termux-main' and p['name']=='wakatime-cli']
+            if matches:
+              if len(matches)!=1: raise SystemExit('Wakatime appears more than once in its lane')
+              selected.append((lane,schedule,matches[0]))
+          if len(selected)!=1: raise SystemExit('Wakatime does not have one unique historical lane')
+          lane,schedule,candidate=selected[0]
+          closure=next(row for row in schedule['root_closures']
+            if row['root']==candidate['conversion_key'])
+          by_key={p['conversion_key']:p for batch in schedule['batches'] for p in batch['packages']}
+          closure_rows=[by_key[key] for key in closure['package_keys']]
           choice={'lane_id':lane['id'],'target_arch':'x86_64',
-            'install_sources':sorted({p['source'] for b in schedule['batches'] for p in b['packages']}),
+            'all_lane_ids':[item['id'] for item in manifest['lanes']],
+            'install_sources':sorted({p['source'] for p in closure_rows}),
             'install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
-              'architecture':p['architecture'],'deb_sha256':p['sha256']}
-              for b in schedule['batches'] for p in b['packages']],
-            'install_probe':{'source':'termux-main','name':'wakatime-cli'}}
-          choice['install_closure']=sorted({(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']):r
-            for r in choice['install_closure']}.values(),key=lambda r:(r['source'],r['name']))
+              'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in closure_rows],
+            'install_probe':{'source':'termux-main','name':'wakatime-cli'},
+            'historical_roots':108,'planned_unique_conversions':manifest['totals']['globally_unique_conversion_keys'],
+            'converter_identity_sha256':manifest['converter_identity_sha256']}
           (root/'lane-selection.json').write_text(json.dumps(choice,indent=2,sort_keys=True)+'\n')
-          lane_copy={k:v for k,v in lane.items() if k!='schedule'}
-          lane_copy['schedule_file']='selected-lane-schedule.json'
-          (root/'selected-lane-schedule.json').write_text(json.dumps(schedule,indent=2,sort_keys=True)+'\n')
-          (root/'selected-lane-manifest.json').write_text(json.dumps({'schema':1,'arch':'x86_64',
-            'source_registry':manifest['source_registry'],'source_snapshots':manifest['source_snapshots'],
-            'converter_identity_sha256':manifest['converter_identity_sha256'],'lanes':[lane_copy]},indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'lane_id':lane['id'],'batch_count':len(schedule['batches']),
-            'package_count':sum(len(b['packages']) for b in schedule['batches'])},sort_keys=True))
+          summary={k:v for k,v in manifest.items() if k!='lanes'}
+          summary['lanes']=[{k:v for k,v in item.items() if k!='schedule'} for item in manifest['lanes']]
+          (root/'selected-lane-manifest.json').write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
+          print(json.dumps({'legacy_exact_roots':legacy['matched_root_count'],
+            'lane_count':len(manifest['lanes']),'schedule_totals':manifest['totals'],
+            'wakatime_lane':lane['id']},sort_keys=True))
           PY
-      - name: Convert the bounded signed x86 lane job
+      - name: Convert all exact historical x86 dependency lanes
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/x86-catalog"
-          choice="$work/lane-selection.json"
-          lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
-          python3 scripts/run-apt-source-lane.py --plan-manifest "$work/lanes/lanes-x86_64.json" \
-            --lane-id "$lane_id" --arch x86_64 --all-batches \
-            --work-root "$work/work-x86_64" --out-root "$work/out-x86_64" \
-            --checkpoint-root "$work/checkpoints-x86_64" \
-            --continue-on-batch-error --failure-report "$work/failures.json" \
-            | tee "$work/conversion.log"
-          python3 - "$work" <<'PY'
+          mapfile -t lane_ids < <(python3 - "$work/selected-lane-manifest.json" <<'PY'
+          import json,sys
+          for lane in json.load(open(sys.argv[1]))['lanes']: print(lane['id'])
+          PY
+          )
+          test "${#lane_ids[@]}" -gt 0
+          reports=()
+          for lane_id in "${lane_ids[@]}"; do
+            report="$work/failures-$lane_id.json"
+            python3 scripts/run-apt-source-lane.py --plan-manifest "$work/lanes/lanes-x86_64.json" \
+              --lane-id "$lane_id" --arch x86_64 --all-batches \
+              --work-root "$work/work-x86_64" --out-root "$work/out-x86_64" \
+              --checkpoint-root "$work/checkpoints-x86_64" \
+              --continue-on-batch-error --failure-report "$report" \
+              | tee -a "$work/conversion.log"
+            reports+=("$report")
+          done
+          python3 - "$work" "${reports[@]}" <<'PY'
           import json,sys
           from pathlib import Path
-          root=Path(sys.argv[1]); choice=json.load(open(root/'lane-selection.json'))
+          root=Path(sys.argv[1]); reports=[json.load(open(path)) for path in sys.argv[2:]]
+          if any(r['failed_batch_count'] or r['completed_batch_count'] != r['batch_count'] for r in reports):
+            raise SystemExit('historical conversion tranche has failed or omitted batches')
+          all_ids=json.load(open(root/'selected-lane-manifest.json'))['lanes']
+          if len(reports)!=len(all_ids): raise SystemExit('not every historical lane produced a complete report')
+          total={'lane_count':len(reports),'batch_count':sum(r['batch_count'] for r in reports),
+            'completed_batch_count':sum(r['completed_batch_count'] for r in reports),
+            'failed_batch_count':sum(r['failed_batch_count'] for r in reports)}
+          (root/'failures.json').write_text(json.dumps(total,indent=2,sort_keys=True)+'\n')
+          choice=json.load(open(root/'lane-selection.json'))
           out=root/'out-x86_64'/choice['lane_id']
           files=list(out.glob('termux-main/wakatime-cli-*.rpm'))
-          if len(files)!=1: raise SystemExit('selected job did not produce exactly one wakatime-cli RPM')
-          report=json.load(open(root/'failures.json'))
-          if report['failed_batch_count'] or report['completed_batch_count'] != report['batch_count']:
-            raise SystemExit('conversion tranche is incomplete; refusing partial artifact')
-          print(json.dumps({'completed_batches':report['completed_batch_count'],
-            'failed_batches':report['failed_batch_count'],'wakatime_rpm':files[0].name},sort_keys=True))
+          if len(files)!=1: raise SystemExit('selected Wakatime lane did not produce exactly one RPM')
+          print(json.dumps({**total,'wakatime_rpm':files[0].name},sort_keys=True))
           PY
       - name: Enforce exact x86 bootstrap directory metadata in every converted RPM
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/x86-catalog"
-          choice="$work/lane-selection.json"
-          lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
-          mapfile -d '' rpms < <(find "$work/out-x86_64/$lane_id" -type f -name '*.rpm' -print0)
+          mapfile -d '' rpms < <(find "$work/out-x86_64" -type f -name '*.rpm' -print0)
           test "${#rpms[@]}" -gt 0
           python3 scripts/check-rpm-bootstrap-directory-modes.py \
             config/termux-bootstrap-shared-directories-x86_64.tsv "${rpms[@]}"
@@ -218,9 +226,11 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/x86-catalog"
           choice="$work/lane-selection.json"
-          lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
-          out="$work/out-x86_64/$lane_id"
-          checkpoint="$work/checkpoints-x86_64/$lane_id.json"
+          mapfile -t lane_ids < <(python3 - "$work/selected-lane-manifest.json" <<'PY'
+          import json,sys
+          for lane in json.load(open(sys.argv[1]))['lanes']: print(lane['id'])
+          PY
+          )
           export GNUPGHOME="$RUNNER_TEMP/x86-fixture-gpg"
           install -d -m 700 "$GNUPGHOME"
           gpg --batch --pinentry-mode loopback --passphrase '' \
@@ -235,47 +245,59 @@ jobs:
           rpm --dbpath "$hostdb" --import "$public"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
-          mapfile -d '' rpms < <(find "$out" -type f -name '*.rpm' -print0)
-          test "${#rpms[@]}" -ge 1
-          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
-          printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --addsign
-          for file in "${rpms[@]}"; do rpm --dbpath "$hostdb" -K "$file"; done
-          python3 - "$checkpoint" "$out" "$work/source-manifest-signed.json" "$key_fpr" "$work/lane-selection.json" "$work" <<'PY'
+          for lane_id in "${lane_ids[@]}"; do
+            out="$work/out-x86_64/$lane_id"
+            mapfile -d '' rpms < <(find "$out" -type f -name '*.rpm' -print0)
+            test "${#rpms[@]}" -ge 1
+            python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+            printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --addsign
+            for file in "${rpms[@]}"; do rpm --dbpath "$hostdb" -K "$file"; done
+            for repo in "$out"/termux-*; do
+              [ -d "$repo" ] || continue
+              if ! find "$repo" -maxdepth 1 -type f -name '*.rpm' -print -quit | grep -q .; then continue; fi
+              bash scripts/mkrepo.sh "$repo"
+              gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+                --output "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+              gpg --batch --verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+            done
+          done
+          python3 - "$work" "$work/source-manifest-signed.json" "$key_fpr" "$work/lane-selection.json" "$RUNNER_TEMP/x86-legacy-catalog/source-manifest-signed.json" <<'PY'
           import hashlib,json,sys
           from pathlib import Path
-          checkpoint,out,destination,signer=Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3]),sys.argv[4]
-          choice=json.load(open(sys.argv[5])); work=Path(sys.argv[6]); lane=choice['lane_id']
-          saved=json.load(open(checkpoint)); rows=[]
-          for row in saved['packages'].values():
-            path=out/row['source']/row['rpm_filename']
-            if not path.is_file(): continue
-            cache=work/'work-x86_64'/lane/'rpm-cache'/row['source']/row['rpm_filename']
-            if not cache.is_file() or hashlib.sha256(cache.read_bytes()).hexdigest()!=row['rpm_sha256_unsigned']:
-              raise SystemExit(f'unsigned target cache failed exact checkpoint validation: {cache}')
-            item={**row,'rpm_size_unsigned':cache.stat().st_size}
-            item['rpm_sha256_signed']=hashlib.sha256(path.read_bytes()).hexdigest()
-            item['rpm_size_signed']=path.stat().st_size
-            item['rpm_signer_fingerprint']=signer
-            rows.append(item)
+          work,destination,signer=Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3]
+          choice=json.load(open(sys.argv[4])); old=json.load(open(sys.argv[5])); rows=[]
+          lane_ids=choice['all_lane_ids']
+          for lane in lane_ids:
+            checkpoint=work/'checkpoints-x86_64'/f'{lane}.json'
+            out=work/'out-x86_64'/lane; saved=json.load(open(checkpoint))
+            for row in saved['packages'].values():
+              path=out/row['source']/row['rpm_filename']
+              if not path.is_file(): continue
+              cache=work/'work-x86_64'/lane/'rpm-cache'/row['source']/row['rpm_filename']
+              if not cache.is_file() or hashlib.sha256(cache.read_bytes()).hexdigest()!=row['rpm_sha256_unsigned']:
+                raise SystemExit(f'unsigned target cache failed exact checkpoint validation: {cache}')
+              item={**row,'rpm_size_unsigned':cache.stat().st_size}
+              item['rpm_sha256_signed']=hashlib.sha256(path.read_bytes()).hexdigest()
+              item['rpm_size_signed']=path.stat().st_size
+              item['rpm_signer_fingerprint']=signer
+              item['qualification_lane']=lane
+              rows.append(item)
           if not rows: raise SystemExit('no staged RPMs are represented by the exact checkpoint')
+          rebuilt={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']) for r in rows}
+          expected={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']) for r in old['packages']}
+          if not expected.issubset(rebuilt):
+            raise SystemExit(f'exact historical RPM identities missing from rebuilt outputs: {len(expected-rebuilt)}')
           report={'schema':1,'arch':'x86_64','source_registry':saved['source_registry'],
             'converter_identity':saved['converter_sha256'],'source_snapshots':saved['source_snapshots'],
             'package_count':len(rows),'packages':sorted(rows,key=lambda x:(x['source'],x['name'],x['version']))}
           destination.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'package_count':len(rows),'by_source':{
+          print(json.dumps({'package_count':len(rows),'historical_identities_rebuilt':len(expected),
+            'by_source':{
             source:sum(row['source']==source for row in rows) for source in sorted({r['source'] for r in rows})}},sort_keys=True))
           PY
           gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
             --output "$work/source-manifest-signed.json.asc" "$work/source-manifest-signed.json"
           gpg --batch --verify "$work/source-manifest-signed.json.asc" "$work/source-manifest-signed.json"
-          for repo in "$out"/termux-*; do
-            [ -d "$repo" ] || continue
-            if ! find "$repo" -maxdepth 1 -type f -name '*.rpm' -print -quit | grep -q .; then continue; fi
-            bash scripts/mkrepo.sh "$repo"
-            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
-              --output "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
-            gpg --batch --verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
-          done
           gpg --batch --armor --export "$key_fpr" > "$work/x86-catalog-public.asc"
           echo "$key_fpr" > "$work/x86-catalog-signer.txt"
       - name: Download exact qualified x86 bootstrap artifact
@@ -424,6 +446,7 @@ jobs:
           if [ -d "$work" ]; then
             cp config/termux-bootstrap-target-policy.json config/termux-bootstrap-owned-directories-x86_64.txt \
               "$export/state/"
+            [ ! -d "$work/lanes" ] || cp -a "$work/lanes" "$export/state/selected-lanes"
             for file in selected-lane-manifest.json selected-lane-schedule.json lane-selection.json \
                         failures.json source-manifest-signed.json source-manifest-signed.json.asc \
                         legacy-108-current-coverage.json \
@@ -432,10 +455,20 @@ jobs:
             done
             choice="$work/lane-selection.json"
             if [ -f "$choice" ]; then
-              lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
-              [ ! -d "$work/work-x86_64/$lane_id/rpm-cache" ] || cp -a "$work/work-x86_64/$lane_id/rpm-cache/." "$export/cache/"
-              [ ! -d "$work/out-x86_64/$lane_id" ] || cp -a "$work/out-x86_64/$lane_id/." "$export/signed/"
-              [ ! -f "$work/checkpoints-x86_64/$lane_id.json" ] || cp "$work/checkpoints-x86_64/$lane_id.json" "$export/state/checkpoint-x86_64.json"
+              mapfile -t lane_ids < <(python3 - "$choice" <<'PY'
+          import json,sys
+          print('\n'.join(json.load(open(sys.argv[1]))['all_lane_ids']))
+          PY
+              )
+              for lane_id in "${lane_ids[@]}"; do
+                mkdir -p "$export/cache/$lane_id" "$export/signed/$lane_id"
+                [ ! -d "$work/work-x86_64/$lane_id/rpm-cache" ] || \
+                  cp -a "$work/work-x86_64/$lane_id/rpm-cache/." "$export/cache/$lane_id/"
+                [ ! -d "$work/out-x86_64/$lane_id" ] || \
+                  cp -a "$work/out-x86_64/$lane_id/." "$export/signed/$lane_id/"
+                [ ! -f "$work/checkpoints-x86_64/$lane_id.json" ] || \
+                  cp "$work/checkpoints-x86_64/$lane_id.json" "$export/state/checkpoint-$lane_id.json"
+              done
             fi
             for kind in cache signed; do
               [ ! -f "$work/source-manifest-signed.json" ] || cp "$work/source-manifest-signed.json" "$export/$kind/"
