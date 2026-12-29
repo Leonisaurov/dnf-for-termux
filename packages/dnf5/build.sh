@@ -98,8 +98,14 @@ termux_step_pre_configure() {
 	[ "$fmt_version" = "120201" ] || { echo "ERROR: expected fmt FMT_VERSION=120201, found ${fmt_version:-missing}" >&2; exit 1; }
 	echo "69af049b3bdb13b1c233970398660a149f2792f17e3d436f36a5d1cc4315345b  $fmt_header" | sha256sum --check --status \
 		|| { echo "ERROR: fmt header bytes differ from signed Termux fmt 1:12.2.1" >&2; exit 1; }
-	echo "997f94d81413e5ec382902944f09661814a5d5b1d9b8a5549c06130ef5645c66  $fmt_library" | sha256sum --check --status \
-		|| { echo "ERROR: fmt runtime library bytes differ from signed Termux fmt 1:12.2.1" >&2; exit 1; }
+	local fmt_library_sha
+	case "${TERMUX_ARCH:-}" in
+		aarch64) fmt_library_sha="997f94d81413e5ec382902944f09661814a5d5b1d9b8a5549c06130ef5645c66" ;;
+		x86_64) fmt_library_sha="ddb6530f20cc882253cff98fc1e240e8aecee68e5d2c81fc139db65abb36fe46" ;;
+		*) echo "ERROR: no signed fmt 12.2.1 runtime pin for TERMUX_ARCH=${TERMUX_ARCH:-missing}" >&2; exit 1 ;;
+	esac
+	printf '%s  %s\\n' "$fmt_library_sha" "$fmt_library" | sha256sum --check --status \
+		|| { echo "ERROR: fmt runtime library bytes differ from signed Termux fmt 1:12.2.1 for $TERMUX_ARCH" >&2; exit 1; }
 	echo "Verified pinned Termux fmt 1:12.2.1 headers and runtime library before configuring dnf5"
 	LDFLAGS+=" -landroid-glob"
 	TERMUX_PKG_EXTRA_CONFIGURE_ARGS+=" -Dtoml11_DIR=${TERMUX_PKG_TMPDIR}/toml11"
