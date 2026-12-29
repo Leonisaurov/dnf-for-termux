@@ -372,7 +372,52 @@ stage_qualified_project_stack() {
   rm -f "$WORK/rpms-project/"*.rpm
   cp "${files[@]/#/$rpm_dir/}" "$WORK/rpms-project/"
   cp "$PROJECT_STACK_KEY" "$WORK/termux-rpm.gpg"
+  create_x86_bionic_capability_rpm
   log "verified and staged 8 signed x86_64 project RPMs (key $PROJECT_STACK_KEY_FINGERPRINT)"
+}
+
+# RPM scriptlets use /system/bin/sh, which is supplied by Android rather than
+# by a Termux DEB. Record those real Bionic system capabilities explicitly so
+# the x86 dependency test can run without --nodeps. The ghost entries are not
+# shipped files; runtime qualification separately verifies both paths exist.
+create_x86_bionic_capability_rpm() {
+  local top="$WORK/bionic-system-rpm" spec="$WORK/bionic-system-rpm/termux-bionic-system.spec"
+  mkdir -p "$top/SOURCES" "$top/SPECS" "$top/BUILD" "$top/RPMS" "$top/SRPMS"
+  cat > "$spec" <<'EOF'
+Name: termux-bionic-system
+Version: 1
+Release: 1
+Summary: Android Bionic system paths required by Termux RPM scriptlets
+License: Public Domain
+BuildArch: x86_64
+Provides: /system/bin/sh
+Provides: /system/bin/linker64
+
+%description
+Metadata record for Android-provided Bionic paths. These ghost paths are
+checked in the actual Termux Runtime rootfs and are not packaged by this RPM.
+
+%prep
+
+%build
+
+%install
+mkdir -p %{buildroot}
+
+%files
+%ghost /system/bin/sh
+%ghost /system/bin/linker64
+EOF
+  rpmbuild -bb --define "_topdir $top" "$spec" \
+    || die "could not build explicit x86_64 Bionic system capability RPM"
+  local capability_rpm="$top/RPMS/x86_64/termux-bionic-system-1-1.x86_64.rpm"
+  [ -s "$capability_rpm" ] || die "Bionic system capability RPM is missing"
+  rpm --addsign "$capability_rpm" \
+    || die "could not sign x86_64 Bionic system capability RPM"
+  [ "$(rpm -K --define "_dbpath $HOME/rpmdb" "$capability_rpm" | grep -c 'signatures OK' || true)" -eq 1 ] \
+    || die "x86_64 Bionic system capability RPM signature failed verification"
+  cp "$capability_rpm" "$WORK/rpms-project/"
+  log "signed explicit /system/bin/sh and /system/bin/linker64 Bionic capability package"
 }
 
 download_project_rpms() {
@@ -713,7 +758,7 @@ verify_outputs() {
   local count_manifest count_stack expected
   local installed_n manifest_n known_n orphans missing
   count_manifest="$(wc -l < "$WORK/manifest.txt")"
-  count_stack="${#PROJECT_STACK[@]}"
+  count_stack="$(find "$WORK/rpms-project" -maxdepth 1 -type f -name '*.rpm' | wc -l)"
   expected=$((count_manifest + count_stack))
   if [ "$count" -lt "$expected" ]; then
     die "coherencia rpmdb rota: $count instalados < $expected esperados ($count_manifest manifest + $count_stack stack + $npub gpg-pubkey)"
