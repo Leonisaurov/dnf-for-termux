@@ -113,6 +113,54 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
     def test_conversion_revision_is_target_specific(self):
         self.assertEqual(len(APT.bootstrap_owned_directories("aarch64")), 531)
         self.assertEqual(len(APT.bootstrap_owned_directories("x86_64")), 4)
+
+    def test_coinstall_policy_omits_only_selected_conflicting_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            payload=root/'payload'
+            prefix=payload/'data/data/com.termux/files/usr'
+            (prefix/'glibc/private').mkdir(parents=True)
+            active=root/'active-policy.json'
+            active.write_text(json.dumps({'schema':1,'architecture':'x86_64','paths':[
+                {'path':'/data/data/com.termux/files/usr/glibc','claims':[
+                    {'source_tar_mode':'0700'},{'source_tar_mode':'0755'}]}]}))
+            with mock.patch.dict('os.environ', {'TERMUX_X86_COINSTALL_DIRECTORY_POLICY':str(active)}):
+                result=APT.package_paths(payload,set(),'isolated-check','x86_64')
+                identity=APT.coinstall_directory_policy_identity('x86_64')
+            self.assertNotIn('%dir "/data/data/com.termux/files/usr/glibc"',result)
+            self.assertIn('%dir "/data/data/com.termux/files/usr/glibc/private"',result)
+            self.assertEqual(identity['paths'],['/data/data/com.termux/files/usr/glibc'])
+            self.assertEqual(identity['sha256'],hashlib.sha256(active.read_bytes()).hexdigest())
+
+    def test_isolated_source_variant_keeps_its_directory_when_no_coinstall_policy_is_active(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            payload=root/'payload'; (payload/'data/data/com.termux/files/usr/glibc').mkdir(parents=True)
+            with mock.patch.dict('os.environ', {}, clear=False):
+                import os
+                os.environ.pop('TERMUX_X86_COINSTALL_DIRECTORY_POLICY',None)
+                result=APT.package_paths(payload,set(),'isolated-check','x86_64')
+                identity=APT.coinstall_directory_policy_identity('x86_64')
+            self.assertIn('%dir "/data/data/com.termux/files/usr/glibc"',result)
+            self.assertEqual(identity,{'sha256':'none','paths':[]})
+
+    def test_coinstall_policy_changes_cache_identity_and_rejects_nonconflict_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            policy=Path(temporary)/'policy.json'
+            policy.write_text(json.dumps({'schema':1,'architecture':'x86_64','paths':[
+                {'path':'/data/data/com.termux/files/usr/glibc','claims':[
+                    {'source_tar_mode':'0700'},{'source_tar_mode':'0755'}]}]}))
+            with mock.patch.dict('os.environ',{'TERMUX_X86_COINSTALL_DIRECTORY_POLICY':str(policy)}):
+                first=APT.coinstall_directory_policy_identity('x86_64')
+                with self.assertRaisesRegex(APT.ConversionError,'only valid for x86_64'):
+                    APT.coinstall_directory_policy_identity('aarch64')
+            self.assertEqual(first['paths'],['/data/data/com.termux/files/usr/glibc'])
+            policy.write_text(json.dumps({'schema':1,'architecture':'x86_64','paths':[
+                {'path':'/data/data/com.termux/files/usr/glibc','claims':[
+                    {'source_tar_mode':'0700'},{'source_tar_mode':'0700'}]}]}))
+            with mock.patch.dict('os.environ',{'TERMUX_X86_COINSTALL_DIRECTORY_POLICY':str(policy)}):
+                with self.assertRaisesRegex(APT.ConversionError,'non-conflicting path'):
+                    APT.coinstall_directory_policy_identity('x86_64')
         self.assertNotEqual(APT.conversion_revision("aarch64"), APT.conversion_revision("x86_64"))
 
     def test_x86_roster_digest_drift_fails_closed(self):

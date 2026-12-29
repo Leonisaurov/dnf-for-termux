@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from pathlib import PurePosixPath
 import re
 import shlex
 import shutil
@@ -677,6 +678,7 @@ def has_elf_payload(payload: Path) -> bool:
 def package_paths(payload: Path, conffiles: set[str], package_name: str, arch: str) -> list[str]:
     bootstrap_owned = bootstrap_owned_directories(arch)
     shared_baseline = bootstrap_shared_directories(arch)
+    coinstall_directory_exclusions = set(coinstall_directory_policy_identity(arch)["paths"])
     if not (payload / "data").exists():
         marker = f"{TERMUX_PREFIX}/lib/.termux-rpm-meta-{package_name}"
         return ["%ghost " + rpm_file_token(marker)]
@@ -713,7 +715,8 @@ def package_paths(payload: Path, conffiles: set[str], package_name: str, arch: s
         if any(character in relative for character in "\n\r"):
             raise ConversionError(f"RPM file manifest cannot represent newline path: {relative}")
         absolute = "/" + relative
-        if kind == "directory" and (absolute in bootstrap_owned or absolute in shared_baseline):
+        if kind == "directory" and (absolute in bootstrap_owned or absolute in shared_baseline
+                                     or absolute in coinstall_directory_exclusions):
             continue
         quoted = rpm_file_token(absolute, known_paths)
         if kind == "directory":
@@ -723,6 +726,38 @@ def package_paths(payload: Path, conffiles: set[str], package_name: str, arch: s
         else:
             rpm_paths.append(quoted)
     return rpm_paths
+
+
+def coinstall_directory_policy_identity(arch: str) -> dict:
+    """Return a validated lane-scoped directory omission policy and its cache identity."""
+    environment_key = "TERMUX_X86_COINSTALL_DIRECTORY_POLICY"
+    configured = os.environ.get(environment_key)
+    if not configured:
+        return {"sha256": "none", "paths": []}
+    if arch != "x86_64":
+        raise ConversionError("coinstall directory policy is only valid for x86_64")
+    policy_path = Path(configured)
+    if policy_path.is_symlink() or not policy_path.is_file():
+        raise ConversionError("coinstall directory policy file is missing or unsafe")
+    try:
+        policy = json.loads(policy_path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise ConversionError(f"cannot read coinstall directory policy: {error}") from error
+    if policy.get("schema") != 1 or policy.get("architecture") != arch:
+        raise ConversionError("coinstall directory policy schema or architecture mismatch")
+    paths = []
+    for row in policy.get("paths", []):
+        path = row.get("path") if isinstance(row, dict) else None
+        normalized = PurePosixPath(path) if isinstance(path, str) else None
+        claims = row.get("claims", []) if isinstance(row, dict) else []
+        modes = {claim.get("source_tar_mode") for claim in claims if isinstance(claim, dict)}
+        if (normalized is None or not normalized.is_absolute() or ".." in normalized.parts
+                or normalized.as_posix() != path or len(claims) < 2 or len(modes) < 2):
+            raise ConversionError("coinstall directory policy has an unsafe or non-conflicting path")
+        paths.append(path)
+    if len(paths) != len(set(paths)):
+        raise ConversionError("coinstall directory policy contains duplicate paths")
+    return {"sha256": sha256(policy_path), "paths": sorted(paths)}
 
 
 def scriptlet_parts(

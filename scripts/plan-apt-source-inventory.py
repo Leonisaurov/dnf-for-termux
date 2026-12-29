@@ -236,6 +236,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         "bootstrap_directory_roster": PIPELINE.sha256(
             PIPELINE.APT.bootstrap_owned_directories_path(arch)
         ),
+        "coinstall_directory_policy": PIPELINE.APT.coinstall_directory_policy_identity(arch),
         "target_arch": arch,
     }
     prior = json.loads(checkpoint_path.read_text()) if checkpoint_path and checkpoint_path.is_file() else {}

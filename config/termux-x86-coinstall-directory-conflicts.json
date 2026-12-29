@@ -1,0 +1,172 @@
+{
+  "architecture": "x86_64",
+  "paths": [
+    {
+      "claims": [
+        {
+          "architecture": "all",
+          "deb_sha256": "88b5c1863a6af0b9b11a50b440cbed22dc8591c002a3ec5c6e2a227213cffb36",
+          "name": "xorg-util-macros-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.20.2"
+        },
+        {
+          "architecture": "all",
+          "deb_sha256": "cc50349016d6a2a6e69542fbed6a4942f3747efd239fc44e4ab84ee23b30fb21",
+          "name": "xcb-proto-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.17.0-1"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "359916a2eeea4e1ff6264b05b346099540cee01b180a55f942502905236e2ef6",
+          "name": "libxcb-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.17.0-1"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "b200087a29c81f40ab2a014e55f53d22d55c4c56fbbfc3d9836dfc22bd05945f",
+          "name": "libxdmcp-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.1.5"
+        },
+        {
+          "architecture": "all",
+          "deb_sha256": "2dea9b8bc1ab8725d957b5557b567bba18bd99ce4a0419d9eff491c78fa121ab",
+          "name": "xorgproto-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "2024.1"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "2fb0bbc9cf1c1a4232ba4d99a21c425547746c446a286de99abd6bf3d7c148dd",
+          "name": "libxau-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.0.12"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "85edda4071da3c86b77bb26f051605cb5035e221506b5ae08f4aea0516088968",
+          "name": "libx11-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.8.11"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "c7eea892804e2ea3ceac6633cc084e5e4097f49ac687a603f012490f71998762",
+          "name": "libx11-glibc-static",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "1.8.11"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "359916a2eeea4e1ff6264b05b346099540cee01b180a55f942502905236e2ef6",
+          "name": "libxcb-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.17.0-1"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "b200087a29c81f40ab2a014e55f53d22d55c4c56fbbfc3d9836dfc22bd05945f",
+          "name": "libxdmcp-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.1.5"
+        },
+        {
+          "architecture": "all",
+          "deb_sha256": "2dea9b8bc1ab8725d957b5557b567bba18bd99ce4a0419d9eff491c78fa121ab",
+          "name": "xorgproto-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "2024.1"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "2fb0bbc9cf1c1a4232ba4d99a21c425547746c446a286de99abd6bf3d7c148dd",
+          "name": "libxau-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.0.12"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "85edda4071da3c86b77bb26f051605cb5035e221506b5ae08f4aea0516088968",
+          "name": "libx11-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.8.11"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "c7eea892804e2ea3ceac6633cc084e5e4097f49ac687a603f012490f71998762",
+          "name": "libx11-glibc-static",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "1.8.11"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/lib"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "22446e45c0d033c3c020b02151bff4f72e21cfa49bf9b827b4242836ff0b25f1",
+          "name": "libelf",
+          "source": "termux-main",
+          "source_tar_mode": "0700",
+          "version": "0.197"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "09b39adff368fe66353df537b993a66ac0384c6e4eafb03a7577545cac64723f",
+          "name": "libdw",
+          "source": "termux-main",
+          "source_tar_mode": "0755",
+          "version": "0.197"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/include/elfutils"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "724d61bd11af50d7090de72ed2b3e6657578aeeb8da871bea045270150c6fc14",
+          "name": "dbus",
+          "source": "termux-main",
+          "source_tar_mode": "0700",
+          "version": "1.16.6"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "19c88f1f6edae58463be895bd17caf39eafe8c10fdef4d1955bc0fae1859d8ea",
+          "name": "libunbound",
+          "source": "termux-main",
+          "source_tar_mode": "0755",
+          "version": "1.26.3-1"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/var/run"
+    }
+  ],
+  "purpose": "Omit only directory ownership entries proven to have conflicting modes in this exact coinstallable historical x86 lane. The source DEB payload modes are preserved and documented; this policy prevents RPM packages from repeatedly changing metadata of shared parent directories.",
+  "schema": 1,
+  "source_registry": "Leonisaurov/termux-nix@0e6b689d757985cc84cf03f33d6fa2ef6a730006"
+}

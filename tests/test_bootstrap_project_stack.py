@@ -463,12 +463,31 @@ class RPMFileConflictTests(unittest.TestCase):
     def file(path, mode, digest="", linkto="", user="u", group="g"):
         return file_conflicts.FileEntry(path, mode, digest, 8 if digest else 0, linkto, user, group)
 
-    def test_shared_directories_allow_metadata_differences(self):
+    def test_shared_directories_allow_only_identical_metadata(self):
         dirs, identical = file_conflicts.check_conflicts((
             ("one", [self.file("/prefix", 0o40755, user="root")]),
-            ("two", [self.file("/prefix", 0o40700, user="builder")]),
+            ("two", [self.file("/prefix", 0o40755, user="root")]),
         ))
         self.assertEqual((len(dirs), identical), (1, 0))
+
+    def test_shared_directory_mode_owner_or_group_conflict_fails_closed(self):
+        for second in (
+            self.file("/prefix", 0o40700, user="root"),
+            self.file("/prefix", 0o40755, user="builder"),
+            self.file("/prefix", 0o40755, user="root", group="other"),
+        ):
+            with self.assertRaisesRegex(file_conflicts.ConflictError,
+                                        "shared directory metadata conflict"):
+                file_conflicts.check_conflicts((
+                    ("one", [self.file("/prefix", 0o40755, user="root")]),
+                    ("two", [second]),
+                ))
+
+    def test_single_package_directory_mode_variant_remains_valid(self):
+        dirs, identical = file_conflicts.check_conflicts((
+            ("isolated-source-variant", [self.file("/prefix/glibc", 0o40700, user="root")]),
+        ))
+        self.assertEqual((dirs, identical), ([], 0))
 
     def test_header_reader_uses_the_rpm_database_selected_by_the_workflow(self):
         tags = {

@@ -5,21 +5,27 @@ on:
     branches:
       - feat/x86-catalog-policy-2026-12-29
       - qualify/x86-directory-policy-2026-12-29
+      - qualify/x86-coinstall-directory-policy-2026-12-29
     paths:
       - .github/workflows/dnf-x86_64-catalog-qualification.yml
       - .github/scripts/restore-bootstrap-symlinks.py
       - config/termux-bootstrap-target-policy.json
       - config/termux-bootstrap-owned-directories-x86_64.txt
       - config/termux-bootstrap-shared-directories-x86_64.tsv
+      - config/termux-x86-coinstall-directory-conflicts.json
+      - scripts/check-rpm-file-conflicts.py
       - scripts/termux-apt-to-rpm.py
       - scripts/check-rpm-bootstrap-directory-modes.py
       - scripts/plan-apt-source-inventory.py
       - scripts/resume-apt-source-pipeline.py
       - scripts/run-apt-source-lane.py
       - scripts/select-apt-source-manifest-closures.py
+      - scripts/verify-apt-coinstall-directory-policy.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
       - tests/test_apt_source_lanes.py
+      - tests/test_apt_coinstall_directory_policy.py
+      - tests/test_bootstrap_project_stack.py
   workflow_dispatch:
 
 permissions:
@@ -53,9 +59,10 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_termux_bootstrap_directory_policy.py' -v
           python3 -m unittest discover -s tests -p 'test_rpm_bootstrap_directory_modes.py' -v
+          python3 -m unittest tests.test_apt_coinstall_directory_policy -v
           python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner \
             tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_apt_source_lanes \
-            tests.test_stage_apt_source_job -v
+            tests.test_stage_apt_source_job tests.test_bootstrap_project_stack -v
       - name: Prove the immutable legacy Wakatime RPM fails the new baseline gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,9 +113,6 @@ jobs:
           PY
           work="$RUNNER_TEMP/x86-catalog"
           mkdir -p "$work"
-          python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
-            --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
-            --max-job-deb-bytes 67108864 --out "$work/inventory-x86_64.json"
           legacy="$RUNNER_TEMP/x86-legacy-catalog"
           legacy_manifest="$legacy/source-manifest-signed.json"
           legacy_signature="$legacy/source-manifest-signed.json.asc"
@@ -120,6 +124,16 @@ jobs:
           GNUPGHOME="$key_home" gpg --batch --verify "$legacy_signature" "$legacy_manifest"
           GNUPGHOME="$key_home" gpg --batch --with-colons --show-keys "$legacy_key" \
             | awk -F: '$1=="fpr" {print $10}' | grep -Fx '53CD66F45FBCD4995FC9267157181526AC9D302F'
+          python3 scripts/verify-apt-coinstall-directory-policy.py \
+            --policy config/termux-x86-coinstall-directory-conflicts.json \
+            --manifest "$legacy_manifest" --config config/termux-apt-sources.json \
+            --active-policy "$work/active-coinstall-directory-policy.json" \
+            --evidence "$work/source-directory-metadata.json" \
+            --deb-dir "$work/verified-conflict-debs"
+          TERMUX_X86_COINSTALL_DIRECTORY_POLICY="$work/active-coinstall-directory-policy.json" \
+          python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
+            --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
+            --max-job-deb-bytes 67108864 --out "$work/inventory-x86_64.json"
           set +e
           python3 scripts/select-apt-source-manifest-closures.py \
             --manifest "$legacy_manifest" --inventory "$work/inventory-x86_64.json" \
@@ -187,6 +201,7 @@ jobs:
           reports=()
           for lane_id in "${lane_ids[@]}"; do
             report="$work/failures-$lane_id.json"
+            TERMUX_X86_COINSTALL_DIRECTORY_POLICY="$work/active-coinstall-directory-policy.json" \
             python3 scripts/run-apt-source-lane.py --plan-manifest "$work/lanes/lanes-x86_64.json" \
               --lane-id "$lane_id" --arch x86_64 --all-batches \
               --work-root "$work/work-x86_64" --out-root "$work/out-x86_64" \
@@ -435,6 +450,86 @@ jobs:
             'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc' \
             | tee "$RUNNER_TEMP/x86-shared-directories-after-undo.txt"
           diff -u "$RUNNER_TEMP/x86-shared-directories-before.txt" "$RUNNER_TEMP/x86-shared-directories-after-undo.txt"
+          fixture_paths=(
+            "$prefix/glibc" "$prefix/glibc/lib"
+            "$prefix/include/elfutils" "$prefix/var/run"
+          )
+          for path in "${fixture_paths[@]}"; do
+            test ! -L "$path" || { echo "coinstall mode fixture path is a symlink: $path" >&2; exit 1; }
+            mkdir -p "$path"
+            chmod 0755 "$path"
+          done
+          snapshot_coinstall_dirs() {
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              stat -c '%a %u:%g %n' \
+              /data/data/com.termux/files/usr/glibc \
+              /data/data/com.termux/files/usr/glibc/lib \
+              /data/data/com.termux/files/usr/include/elfutils \
+              /data/data/com.termux/files/usr/var/run
+          }
+          installed_nevras() {
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort
+          }
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-before.txt"
+          installed_nevras > "$RUNNER_TEMP/x86-coinstall-nevra-before.txt"
+          dnf_coinstall() {
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo=termux-main,termux-glibc "$@"
+          }
+          dnf_coinstall install libx11-glibc \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-install-dynamic-first.txt"
+          dynamic_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$dynamic_id"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-dynamic-first.txt"
+          dnf_coinstall install libx11-glibc-static \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-install-static-second.txt"
+          static_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$static_id" && test "$dynamic_id" != "$static_id"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-static-second.txt"
+          dnf_coinstall history undo "$static_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-undo-static-second.txt"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-second.txt"
+          dnf_coinstall history undo "$dynamic_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-undo-dynamic-first.txt"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-dynamic-first.txt"
+          for name in libx11-glibc libx11-glibc-static; do
+            if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$name"; then
+              echo "$name remained installed after reverse-order rollback" >&2; exit 1
+            fi
+          done
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-dynamic-first.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-static-second.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-second.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-dynamic-first.txt"
+          installed_nevras > "$RUNNER_TEMP/x86-coinstall-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-nevra-before.txt" "$RUNNER_TEMP/x86-coinstall-nevra-after-undo.txt"
+          dnf_coinstall install libx11-glibc-static \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-install-static-first.txt"
+          static_first_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$static_first_id"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-static-first.txt"
+          dnf_coinstall install libx11-glibc \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-install-dynamic-second.txt"
+          dynamic_second_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$dynamic_second_id" && test "$static_first_id" != "$dynamic_second_id"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-dynamic-second.txt"
+          dnf_coinstall history undo "$dynamic_second_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-undo-dynamic-second.txt"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-dynamic-second.txt"
+          dnf_coinstall history undo "$static_first_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-undo-static-first.txt"
+          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-first.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-static-first.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-dynamic-second.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-dynamic-second.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-first.txt"
+          installed_nevras > "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-coinstall-nevra-before.txt" "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
       - name: Write signed resumable state and bounded package artifacts
         if: always()
         run: |
@@ -446,10 +541,13 @@ jobs:
           if [ -d "$work" ]; then
             cp config/termux-bootstrap-target-policy.json config/termux-bootstrap-owned-directories-x86_64.txt \
               "$export/state/"
+            cp config/termux-x86-coinstall-directory-conflicts.json \
+              docs/qualifications/x86-coinstall-directory-metadata.md "$export/state/"
             [ ! -d "$work/lanes" ] || cp -a "$work/lanes" "$export/state/selected-lanes"
             for file in selected-lane-manifest.json selected-lane-schedule.json lane-selection.json \
                         failures.json source-manifest-signed.json source-manifest-signed.json.asc \
                         legacy-108-current-coverage.json \
+                        active-coinstall-directory-policy.json source-directory-metadata.json \
                         x86-catalog-public.asc x86-catalog-signer.txt; do
               [ ! -f "$work/$file" ] || cp "$work/$file" "$export/state/"
             done
@@ -490,6 +588,7 @@ jobs:
                       x86-shared-directories-after-undo.txt; do
             [ ! -f "$RUNNER_TEMP/$file" ] || cp "$RUNNER_TEMP/$file" "$evidence/"
           done
+          cp -a "$RUNNER_TEMP"/x86-coinstall-*.txt "$evidence/" 2>/dev/null || true
           [ ! -f "$work/conversion.log" ] || cp "$work/conversion.log" "$evidence/"
           [ ! -f "$RUNNER_TEMP/x86-dnf-query.txt" ] || cp "$RUNNER_TEMP/x86-dnf-query.txt" "$evidence/"
           echo "run_id=$GITHUB_RUN_ID" > "$evidence/run.txt"
@@ -513,13 +612,26 @@ jobs:
             'x86-wakatime-execution.txt','x86-dnf-history-before-undo.txt',
             'x86-dnf-history-undo.txt','x86-nevra-before.txt','x86-nevra-after-undo.txt',
             'x86-shared-directories-before.txt','x86-shared-directories-after-install.txt',
-            'x86-shared-directories-after-undo.txt')
+            'x86-shared-directories-after-undo.txt',
+            'x86-coinstall-dirs-before.txt','x86-coinstall-dirs-after-dynamic-first.txt',
+            'x86-coinstall-dirs-after-static-second.txt','x86-coinstall-dirs-after-undo-static-second.txt',
+            'x86-coinstall-dirs-after-undo-dynamic-first.txt','x86-coinstall-dirs-after-static-first.txt',
+            'x86-coinstall-dirs-after-dynamic-second.txt','x86-coinstall-dirs-after-undo-dynamic-second.txt',
+            'x86-coinstall-dirs-after-undo-static-first.txt','x86-coinstall-nevra-before.txt',
+            'x86-coinstall-nevra-after-undo.txt','x86-coinstall-nevra-after-reverse-undo.txt')
           runtime_files={name:hashlib.sha256((runner_temp/name).read_bytes()).hexdigest()
             for name in runtime_names if (runner_temp/name).is_file()}
           before=runner_temp/'x86-nevra-before.txt'; after=runner_temp/'x86-nevra-after-undo.txt'
           runtime_verified=(before.is_file() and after.is_file() and before.read_bytes()==after.read_bytes()
             and (runner_temp/'x86-wakatime-execution.txt').is_file()
-            and (runner_temp/'x86-dnf-history-undo.txt').is_file())
+            and (runner_temp/'x86-dnf-history-undo.txt').is_file()
+            and (runner_temp/'x86-coinstall-nevra-before.txt').is_file()
+            and (runner_temp/'x86-coinstall-nevra-after-undo.txt').is_file()
+            and (runner_temp/'x86-coinstall-nevra-before.txt').read_bytes()==
+                (runner_temp/'x86-coinstall-nevra-after-undo.txt').read_bytes()
+            and (runner_temp/'x86-coinstall-nevra-after-reverse-undo.txt').is_file()
+            and (runner_temp/'x86-coinstall-nevra-before.txt').read_bytes()==
+                (runner_temp/'x86-coinstall-nevra-after-reverse-undo.txt').read_bytes())
           export_root=runner_temp/'x86-catalog-export'
           result={'schema':1,'run_id':int(os.environ['GITHUB_RUN_ID']),'arch':'x86_64',
             'artifact_names':{'state':f"dnf-x86-catalog-state-{os.environ['GITHUB_RUN_ID']}",

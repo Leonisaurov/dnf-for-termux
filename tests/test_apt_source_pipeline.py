@@ -273,6 +273,7 @@ class ResumablePipelineTests(unittest.TestCase):
             "pipeline": PIPELINE.sha256(ROOT / "scripts/resume-apt-source-pipeline.py"),
             "bootstrap_target_policy": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_TARGET_POLICY),
             "bootstrap_directory_roster": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_OWNED_DIRECTORIES),
+            "coinstall_directory_policy": PIPELINE.APT.coinstall_directory_policy_identity("aarch64"),
             "target_arch": "aarch64",
         }
         identity = {"source": "main", "name": package["Package"],

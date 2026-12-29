@@ -46,9 +46,17 @@ def check_conflicts(packages: Iterable[tuple[str, Iterable[FileEntry]]]) -> tupl
                 continue
             previous_package, previous_entry = previous
             if stat.S_ISDIR(previous_entry.mode) and stat.S_ISDIR(entry.mode):
+                if (previous_entry.mode, previous_entry.user, previous_entry.group) != (
+                    entry.mode, entry.user, entry.group
+                ):
+                    raise ConflictError(
+                        f"shared directory metadata conflict at {entry.path}: "
+                        f"{previous_package} mode={previous_entry.mode:o} "
+                        f"owner={previous_entry.user}:{previous_entry.group} vs {package} "
+                        f"mode={entry.mode:o} owner={entry.user}:{entry.group}"
+                    )
                 directory_collisions.append(
-                    f"{entry.path}: {previous_package} mode={previous_entry.mode:o} "
-                    f"owner={previous_entry.user}:{previous_entry.group} vs {package} "
+                    f"{entry.path}: {previous_package} and {package} "
                     f"mode={entry.mode:o} owner={entry.user}:{entry.group}"
                 )
                 continue

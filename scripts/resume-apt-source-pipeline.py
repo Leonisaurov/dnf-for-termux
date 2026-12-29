@@ -81,6 +81,7 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         "pipeline": sha256(Path(__file__)),
         "bootstrap_target_policy": sha256(APT.BOOTSTRAP_TARGET_POLICY),
         "bootstrap_directory_roster": sha256(APT.bootstrap_owned_directories_path(arch)),
+        "coinstall_directory_policy": APT.coinstall_directory_policy_identity(arch),
         "target_arch": arch,
     }
     plan_hash = canonical_hash(plan)
