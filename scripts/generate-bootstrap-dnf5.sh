@@ -451,10 +451,24 @@ download_project_rpms() {
     || die "no se pudo descargar la firma de catalog.json"
   gpg --homedir "$verify_home" --batch --verify "$repo_state/catalog.json.asc" "$repo_state/catalog.json" \
     || die "la firma de catalog.json no es válida"
+  local -a resolve_stack=("${PROJECT_STACK[@]}") filtered_stack=()
+  if [ -n "$PROJECT_RPM_OVERRIDE" ]; then
+    local override_name found=0
+    for override_name in "${PROJECT_STACK[@]}"; do
+      if [ "$override_name" = dnf5 ]; then
+        found=1
+      else
+        filtered_stack+=("$override_name")
+      fi
+    done
+    [ "$found" -eq 1 ] || die "the staged RPM override must replace a package in the configured project stack"
+    resolve_stack=("${filtered_stack[@]}")
+    log "  dnf5 will be supplied by the separately hash-pinned and signed qualification RPM; all other project packages remain catalog-verified"
+  fi
   python3 "$SCRIPT_DIR/scripts/resolve-project-stack.py" \
     --baseurl "$repo_base" --repodata-dir "$repo_state" \
     --catalog "$repo_state/catalog.json" --recipes "$SCRIPT_DIR/packages" \
-    --output "$WORK/rpms-project" --arch "$ARCH" --stack "${PROJECT_STACK[@]}" \
+    --output "$WORK/rpms-project" --arch "$ARCH" --stack "${resolve_stack[@]}" \
     --require-complete-catalog \
     || die "no se pudo resolver y verificar el stack RPM publicado"
 
@@ -464,14 +478,14 @@ download_project_rpms() {
   [ "$ok" -eq "$total" ] || die "solo $ok/$total RPMs del proyecto tienen firmas válidas"
 
   local name n=0
-  for name in "${PROJECT_STACK[@]}"; do
+  for name in "${resolve_stack[@]}"; do
     n=$((n+1))
     log "  [${n}] $name descargado y validado contra el catálogo firmado"
   done
   local nr
   nr="$(find "$WORK/rpms-project/" -maxdepth 1 -name '*.rpm' | wc -l)"
-  [ "$nr" -eq "${#PROJECT_STACK[@]}" ] || die "se esperaban ${#PROJECT_STACK[@]} .rpm del proyecto, hay $nr"
-  log "  OK: $nr .rpm del proyecto descargados"
+  [ "$nr" -eq "${#resolve_stack[@]}" ] || die "se esperaban ${#resolve_stack[@]} .rpm del proyecto, hay $nr"
+  log "  OK: $nr .rpm del proyecto descargados y verificados contra metadata firmada"
 }
 
 # Replace exactly one project RPM only after both the signed repository stack
