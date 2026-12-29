@@ -14,8 +14,8 @@
       "version": "3.2.0-1",
       "architecture": "aarch64",
       "deb_sha256": "ea44407f7ab079b0d613aa360b31d5244353ae7dc2bb7777156769a32069d3e5",
-      "inrelease_sha256": "15008a99620d0b13ec8be519eb3b12e65ddaa2d1d06c933035417fc3a088aaf2",
-      "index_sha256": "b7bceef58f39d1b392fde55c79d11b6d958bfbe95b14ea6f3ce4319b1b3cd099",
+      "inrelease_sha256": "dc4fc254b53aa0502b84fedb24259c4c0b2d850f221aaa218e944f2c706964b1",
+      "index_sha256": "ce1833ec1b2dd5d59888c2c6c745f0a4fa8440a383a023e5df7765e770c9f586",
       "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C"
     },
     "termux-x11": {
