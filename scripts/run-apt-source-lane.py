@@ -124,6 +124,8 @@ def main() -> int:
     selector = parser.add_mutually_exclusive_group(required=True)
     selector.add_argument("--batch-id")
     selector.add_argument("--job-id")
+    selector.add_argument("--all-batches", action="store_true",
+                          help="run every batch in dependency-first schedule order")
     parser.add_argument("--work-root", type=Path, required=True)
     parser.add_argument("--out-root", type=Path, required=True)
     parser.add_argument("--checkpoint-root", type=Path, required=True)
@@ -142,6 +144,10 @@ def main() -> int:
         if args.job_id not in jobs:
             raise SystemExit(f"unknown job for lane: {args.job_id}")
         batch_ids = jobs[args.job_id]["batch_ids"]
+    elif args.all_batches:
+        batch_ids = [row["id"] for row in schedule.get("batches", [])]
+        if not batch_ids:
+            raise SystemExit("schedule has no batches")
     else:
         batch_ids = [args.batch_id]
     if args.continue_on_batch_error:
@@ -157,6 +163,8 @@ def main() -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
         print(json.dumps(report, sort_keys=True))
+        if failures:
+            return 1
     else:
         results = execute(args.plan_manifest, lane_id, args.arch, args.work_root,
                           args.out_root, args.checkpoint_root, batch_ids, args.config)

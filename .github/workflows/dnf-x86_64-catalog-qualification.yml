@@ -16,6 +16,7 @@ on:
       - scripts/plan-apt-source-inventory.py
       - scripts/resume-apt-source-pipeline.py
       - scripts/run-apt-source-lane.py
+      - scripts/select-apt-source-manifest-closures.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
       - tests/test_apt_source_lanes.py
@@ -108,60 +109,74 @@ jobs:
           python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
             --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
             --max-job-deb-bytes 67108864 --out "$work/inventory-x86_64.json"
-          python3 scripts/build-apt-source-lanes.py --inventory-plan "$work/inventory-x86_64.json" \
-            --out-dir "$work/lanes"
+          legacy="$RUNNER_TEMP/x86-legacy-catalog"
+          legacy_manifest="$legacy/source-manifest-signed.json"
+          legacy_signature="$legacy/source-manifest-signed.json.asc"
+          legacy_key="$(find "$legacy" -type f -name 'x86-catalog-public.asc' -print -quit)"
+          test -s "$legacy_manifest" && test -s "$legacy_signature" && test -s "$legacy_key"
+          key_home="$RUNNER_TEMP/x86-legacy-manifest-gpg"
+          install -d -m 700 "$key_home"
+          GNUPGHOME="$key_home" gpg --batch --import "$legacy_key"
+          GNUPGHOME="$key_home" gpg --batch --verify "$legacy_signature" "$legacy_manifest"
+          GNUPGHOME="$key_home" gpg --batch --with-colons --show-keys "$legacy_key" \
+            | awk -F: '$1=="fpr" {print $10}' | grep -Fx '53CD66F45FBCD4995FC9267157181526AC9D302F'
+          set +e
+          python3 scripts/select-apt-source-manifest-closures.py \
+            --manifest "$legacy_manifest" --inventory "$work/inventory-x86_64.json" \
+            --selected-inventory "$work/legacy-108-current-closures.json" \
+            --report "$work/legacy-108-current-coverage.json"
+          coverage_status=$?
+          set -e
+          test "$coverage_status" -le 1
+          echo "Legacy exact-identity coverage selector exit: $coverage_status (1 means some old DEB identities are absent from current signed indexes)"
           python3 - "$work" <<'PY'
           import hashlib,json,sys
           from pathlib import Path
           root=Path(sys.argv[1]); inventory=json.load(open(root/'inventory-x86_64.json'))
-          manifest=json.load(open(root/'lanes/lanes-x86_64.json'))
           assert len(inventory['verified_sources'])==10
           assert inventory['arch']=='x86_64'
           assert inventory['converter_identity']['bootstrap_directory_roster']==hashlib.sha256(
             Path('config/termux-bootstrap-owned-directories-x86_64.txt').read_bytes()).hexdigest()
-          assert manifest['arch']=='x86_64' and manifest['totals']['rejected_roots']==0
-          choice=None
-          for lane in manifest['lanes']:
-            schedule=json.load(open(root/'lanes'/lane['schedule_file']))
-            identity_by_key={p['conversion_key']:p for b in schedule['batches'] for p in b['packages']}
-            for job in schedule['jobs']:
-              batch_ids=set(job['batch_ids'])
-              packages=[p for b in schedule['batches'] if b['id'] in batch_ids for p in b['packages']]
-              candidate=next((p for p in packages if p['source']=='termux-main' and p['name']=='wakatime-cli'),None)
-              if candidate:
-                if job['deb_download_bytes']>67108864 or len(packages)>128:
-                  raise SystemExit('wakatime-cli lane job exceeds qualification cap')
-                closure=next((r for r in schedule['root_closures']
-                  if r['root']==candidate['conversion_key']),None)
-                if closure is None or closure.get('deferred'):
-                  raise SystemExit('wakatime-cli has no complete non-deferred signed dependency closure')
-                closure_rows=[identity_by_key[key] for key in closure['package_keys']]
-                if len(closure_rows)!=len(closure['package_keys']):
-                  raise SystemExit('wakatime-cli closure identity is missing from scheduled conversions')
-                choice={'lane_id':lane['id'],'schedule_file':lane['schedule_file'],
-                  'schedule_sha256':lane['schedule_sha256'],'job_id':job['id'],
-                  'batch_ids':job['batch_ids'],'package_count':len(packages),
-                  'deb_download_bytes':job['deb_download_bytes'],
-                  'target_arch':'x86_64','install_sources':sorted({p['source'] for p in closure_rows}),
-                  'install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
-                    'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in closure_rows],
-                  'install_probe':{'source':'termux-main','name':'wakatime-cli',
-                    'conversion_key':candidate['conversion_key']}}
-                break
-            if choice: break
-          if not choice: raise SystemExit('no bounded signed lane job contains the wakatime-cli install probe')
+          closures=[row for row in inventory['root_closures']
+            if row.get('root',{}).get('source')=='termux-main'
+            and row.get('root',{}).get('name')=='wakatime-cli']
+          if len(closures)!=1 or closures[0].get('deferred'):
+            raise SystemExit('wakatime-cli has no unique complete current signed dependency closure')
+          selected=dict(inventory); selected['root_closures']=closures; selected['deferred']=[]
+          (root/'wakatime-closure-inventory.json').write_text(json.dumps(selected,indent=2,sort_keys=True)+'\n')
+          print(json.dumps({'inventory_totals':inventory['totals'],
+            'wakatime_closure_packages':len(closures[0]['package_identities']),
+            'wakatime_closure_sha256':hashlib.sha256(json.dumps(closures[0],sort_keys=True).encode()).hexdigest()},sort_keys=True))
+          PY
+          python3 scripts/build-apt-source-lanes.py --inventory-plan "$work/wakatime-closure-inventory.json" \
+            --out-dir "$work/lanes"
+          python3 - "$work" <<'PY'
+          import json,sys
+          from pathlib import Path
+          root=Path(sys.argv[1]); manifest=json.load(open(root/'lanes/lanes-x86_64.json'))
+          if manifest['totals']['rejected_roots'] or manifest['totals']['scheduled_roots'] != 1:
+            raise SystemExit('filtered Wakatime closure did not produce exactly one schedulable root')
+          lane=manifest['lanes'][0]
+          schedule=lane['schedule']
+          if schedule['totals']['deferred_roots'] or schedule['totals']['global_conflict_names']:
+            raise SystemExit('Wakatime closure schedule is deferred or conflicting')
+          choice={'lane_id':lane['id'],'target_arch':'x86_64',
+            'install_sources':sorted({p['source'] for b in schedule['batches'] for p in b['packages']}),
+            'install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
+              'architecture':p['architecture'],'deb_sha256':p['sha256']}
+              for b in schedule['batches'] for p in b['packages']],
+            'install_probe':{'source':'termux-main','name':'wakatime-cli'}}
+          choice['install_closure']=sorted({(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']):r
+            for r in choice['install_closure']}.values(),key=lambda r:(r['source'],r['name']))
           (root/'lane-selection.json').write_text(json.dumps(choice,indent=2,sort_keys=True)+'\n')
-          selected_lane=next(lane for lane in manifest['lanes'] if lane['id']==choice['lane_id'])
-          schedule=json.load(open(root/'lanes'/selected_lane['schedule_file']))
-          compact_lane={k:v for k,v in selected_lane.items() if k!='schedule'}
-          compact_lane['schedule_file']='selected-lane-schedule.json'
+          lane_copy={k:v for k,v in lane.items() if k!='schedule'}
+          lane_copy['schedule_file']='selected-lane-schedule.json'
           (root/'selected-lane-schedule.json').write_text(json.dumps(schedule,indent=2,sort_keys=True)+'\n')
-          compact_manifest={'schema':1,'arch':'x86_64','source_registry':manifest['source_registry'],
-            'source_snapshots':manifest['source_snapshots'],
-            'converter_identity_sha256':manifest['converter_identity_sha256'],'lanes':[compact_lane]}
-          (root/'selected-lane-manifest.json').write_text(json.dumps(compact_manifest,indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'inventory':inventory['totals'],'lane_totals':manifest['totals'],
-            'selected_job':choice},sort_keys=True))
+          (root/'selected-lane-manifest.json').write_text(json.dumps({'schema':1,'arch':'x86_64',
+            'source_registry':manifest['source_registry'],'source_snapshots':manifest['source_snapshots'],
+            'converter_identity_sha256':manifest['converter_identity_sha256'],'lanes':[lane_copy]},indent=2,sort_keys=True)+'\n')
+          print(json.dumps({'lane_id':lane['id'],'batch_count':len(schedule['batches']),
+            'package_count':sum(len(b['packages']) for b in schedule['batches'])},sort_keys=True))
           PY
       - name: Convert the bounded signed x86 lane job
         run: |
@@ -169,9 +184,8 @@ jobs:
           work="$RUNNER_TEMP/x86-catalog"
           choice="$work/lane-selection.json"
           lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
-          job_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["job_id"])' "$choice")"
           python3 scripts/run-apt-source-lane.py --plan-manifest "$work/lanes/lanes-x86_64.json" \
-            --lane-id "$lane_id" --arch x86_64 --job-id "$job_id" \
+            --lane-id "$lane_id" --arch x86_64 --all-batches \
             --work-root "$work/work-x86_64" --out-root "$work/out-x86_64" \
             --checkpoint-root "$work/checkpoints-x86_64" \
             --continue-on-batch-error --failure-report "$work/failures.json" \
@@ -184,6 +198,8 @@ jobs:
           files=list(out.glob('termux-main/wakatime-cli-*.rpm'))
           if len(files)!=1: raise SystemExit('selected job did not produce exactly one wakatime-cli RPM')
           report=json.load(open(root/'failures.json'))
+          if report['failed_batch_count'] or report['completed_batch_count'] != report['batch_count']:
+            raise SystemExit('conversion tranche is incomplete; refusing partial artifact')
           print(json.dumps({'completed_batches':report['completed_batch_count'],
             'failed_batches':report['failed_batch_count'],'wakatime_rpm':files[0].name},sort_keys=True))
           PY
@@ -410,6 +426,7 @@ jobs:
               "$export/state/"
             for file in selected-lane-manifest.json selected-lane-schedule.json lane-selection.json \
                         failures.json source-manifest-signed.json source-manifest-signed.json.asc \
+                        legacy-108-current-coverage.json \
                         x86-catalog-public.asc x86-catalog-signer.txt; do
               [ ! -f "$work/$file" ] || cp "$work/$file" "$export/state/"
             done

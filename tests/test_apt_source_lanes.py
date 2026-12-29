@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,11 @@ RUNNER_SPEC = importlib.util.spec_from_file_location(
 )
 RUNNER = importlib.util.module_from_spec(RUNNER_SPEC)
 RUNNER_SPEC.loader.exec_module(RUNNER)
+SELECT_SPEC = importlib.util.spec_from_file_location(
+    "select_apt_source_manifest_closures", ROOT / "scripts/select-apt-source-manifest-closures.py"
+)
+SELECT = importlib.util.module_from_spec(SELECT_SPEC)
+SELECT_SPEC.loader.exec_module(SELECT)
 
 
 class SourceLaneTests(unittest.TestCase):
@@ -186,6 +192,49 @@ class SourceLaneTests(unittest.TestCase):
                 )
             self.assertEqual([row["batch"] for row in completed], [batch_ids[1]])
             self.assertEqual([row["batch_id"] for row in failed], [batch_ids[0]])
+
+    def test_lane_runner_fails_closed_when_any_resumable_batch_fails(self):
+        inventory, _common = self.fixture()
+        plan = LANES.build_lanes(inventory)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            lane = plan["lanes"][0]
+            (root / lane["schedule_file"]).write_text(json.dumps(lane["schedule"]))
+            lane_manifest = dict(plan)
+            lane_manifest["lanes"] = [{key: value for key, value in lane.items()
+                                        if key != "schedule"}]
+            manifest_path = root / "lanes.json"
+            manifest_path.write_text(json.dumps(lane_manifest))
+            failure_path = root / "failure.json"
+            args = ["run-apt-source-lane.py", "--plan-manifest", str(manifest_path),
+                    "--lane-id", lane["id"], "--arch", "aarch64",
+                    "--all-batches", "--work-root", str(root / "work"),
+                    "--out-root", str(root / "out"),
+                    "--checkpoint-root", str(root / "checkpoint"),
+                    "--continue-on-batch-error", "--failure-report", str(failure_path)]
+            with patch.object(sys, "argv", args), \
+                 patch.object(RUNNER, "execute_resumable",
+                              return_value=([{"batch": "ok"}], [{"batch_id": "bad"}])) as run:
+                self.assertEqual(RUNNER.main(), 1)
+            self.assertEqual(run.call_args.args[6], [row["id"] for row in lane["schedule"]["batches"]])
+            self.assertEqual(json.loads(failure_path.read_text())["failed_batch_count"], 1)
+
+    def test_manifest_selector_requires_exact_current_source_identity(self):
+        inventory, _common = self.fixture()
+        closure = inventory["root_closures"][0]
+        root = closure["root"]
+        row = {"source": root["source"], "name": root["name"], "version": root["version"],
+               "architecture": root["architecture"], "deb_sha256": root["sha256"]}
+        manifest = {"arch": inventory["arch"], "package_count": 1, "packages": [row]}
+        selected, report = SELECT.select(manifest, inventory)
+        self.assertEqual(report["matched_root_count"], 1)
+        self.assertEqual(report["missing_identity_count"], 0)
+        self.assertEqual(selected["root_closures"], [closure])
+        changed = dict(manifest, packages=[dict(row, deb_sha256="0" * 64)])
+        _selected, report = SELECT.select(changed, inventory)
+        self.assertEqual(report["missing_identity_count"], 1)
+        self.assertEqual(report["missing"][0]["reason"],
+                         "exact-current-signed-root-closure-unavailable")
 
 
 if __name__ == "__main__":
