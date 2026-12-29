@@ -7,7 +7,6 @@ on:
     paths:
       - .github/workflows/dnf-arm64-catalog-continuation.yml
       - .github/workflows/dnf-source-release-catalog-rehearsal.yml
-      - scripts/reattest-apt-source-checkpoint.py
       - scripts/plan-apt-source-inventory.py
       - scripts/stage-apt-source-job.py
       - scripts/resume-apt-source-pipeline.py

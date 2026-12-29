@@ -150,7 +150,8 @@ jobs:
           set -euo pipefail
           root="$RESUME_INPUT/assembled"
           work="$RUNNER_TEMP/advance-work"
-          mkdir -p "$work"
+          stage_out="$RUNNER_TEMP/advance-stage-out"
+          mkdir -p "$work" "$stage_out"
           ln -s "$root/rpm-cache" "$work/rpm-cache"
           python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
             --checkpoint "$root/continuation-checkpoint.json" --cache-root "$root/rpm-cache" \
@@ -188,20 +189,21 @@ jobs:
                             'verified_704_base':len(checkpoint['packages']),'new_inventory':schedule['totals']},sort_keys=True))
           PY
           python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id job-0001 \
-            --work "$work" --out "$root/global-out" --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" \
+            --work "$work" --out "$stage_out" --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" \
             --roll-forward --max-packages 16 --max-deb-bytes 1048576 \
             --max-single-package-bytes 8388608 --max-job-deb-bytes 67108864 \
             --continue-on-batch-error --failure-report "$RUNNER_TEMP/job-0001-advance-failures.json" \
             | tee "$RUNNER_TEMP/job-0001-advance-staging.log"
           python3 scripts/package-apt-source-tranches.py filter-manifest \
-            --manifest "$root/global-out/source-manifest.json" --output-root "$root/global-out"
+            --manifest "$stage_out/source-manifest.json" --output-root "$stage_out"
           echo "ADVANCE_ROOT=$root" >> "$GITHUB_ENV"
           echo "ADVANCE_WORK=$work" >> "$GITHUB_ENV"
+          echo "ADVANCE_STAGE_OUT=$stage_out" >> "$GITHUB_ENV"
       - name: Sign new tranche and rebuild source metadata from exact bytes
         run: |
           set -euo pipefail
           root="$ADVANCE_ROOT"
-          python3 - "$root/assembled-source-manifest.json" "$root/global-out/source-manifest.json" \
+          python3 - "$root/assembled-source-manifest.json" "$ADVANCE_STAGE_OUT/source-manifest.json" \
             "$RUNNER_TEMP/new-tranche-plan.json" <<'PY'
           import json,sys
           from pathlib import Path
@@ -226,7 +228,7 @@ jobs:
           rpm --dbpath "$signing_db" --import "$RUNNER_TEMP/new-package-public.gpg"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$package_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
-          mapfile -t new_rpms < <(python3 - "$root/global-out" "$RUNNER_TEMP/new-tranche-plan.json" <<'PY'
+          mapfile -t new_rpms < <(python3 - "$ADVANCE_STAGE_OUT" "$RUNNER_TEMP/new-tranche-plan.json" <<'PY'
           import json,sys
           from pathlib import Path
           root,plan=Path(sys.argv[1]),json.load(open(sys.argv[2]))
@@ -236,15 +238,19 @@ jobs:
           test "${#new_rpms[@]}" -eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["new_package_count"])' "$RUNNER_TEMP/new-tranche-plan.json")"
           printf '%s\0' "${new_rpms[@]}" | xargs -0 rpm --addsign
           python3 - "$root/assembled-source-manifest.json" "$RUNNER_TEMP/new-tranche-plan.json" \
-            "$root/global-out/source-manifest-signed.json" "$root/global-out" "$package_fpr" <<'PY'
+            "$root/global-out/source-manifest-signed.json" "$ADVANCE_STAGE_OUT" "$root/global-out" "$package_fpr" <<'PY'
           import hashlib,json,sys
           from pathlib import Path
-          base_path,plan_path,out_path,repo_root=map(Path,sys.argv[1:5]); package_fpr=sys.argv[5]
+          base_path,plan_path,out_path,stage_root,repo_root=map(Path,sys.argv[1:6]); package_fpr=sys.argv[6]
           base=json.load(open(base_path)); plan=json.load(open(plan_path)); new=[]
           for row in plan['new_packages']:
-            path=repo_root/row['source']/row['rpm_filename']
+            path=stage_root/row['source']/row['rpm_filename']
             row=dict(row); row['rpm_sha256_signed']=hashlib.sha256(path.read_bytes()).hexdigest()
             row['rpm_size_signed']=path.stat().st_size; row['rpm_signer_fingerprint']=package_fpr
+            destination=repo_root/row['source']/row['rpm_filename']
+            destination.parent.mkdir(parents=True,exist_ok=True)
+            if destination.exists(): raise SystemExit(f'new identity would overwrite preserved RPM bytes: {destination}')
+            destination.write_bytes(path.read_bytes())
             new.append(row)
           old_ids={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) for p in base['packages']}
           if any((p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) in old_ids for p in new):
@@ -270,7 +276,7 @@ jobs:
             --signer-fingerprint "$metadata_fpr" --gnupghome "$GNUPGHOME" \
             | tee "$RUNNER_TEMP/advance-repodata-report.json"
           repo_source="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["new_packages"][0]["source"])' "$RUNNER_TEMP/new-tranche-plan.json")"
-          rpm_path="${new_rpms[0]}"
+          rpm_path="${root}/global-out/$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["new_packages"][0]; print(p["source"]+"/"+p["rpm_filename"])' "$RUNNER_TEMP/new-tranche-plan.json")"
           spec="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_path")"
           mkdir -p "$RUNNER_TEMP/new-dnf-repos" "$RUNNER_TEMP/new-dnf-keys"
           cp "$RESUME_INPUT/prior/continuation-public.gpg" "$RUNNER_TEMP/new-dnf-keys/prior.gpg"
