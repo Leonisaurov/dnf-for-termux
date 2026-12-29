@@ -67,6 +67,8 @@ def main() -> int:
     parser.add_argument("--max-deb-bytes", type=int, default=1048576)
     parser.add_argument("--max-single-package-bytes", type=int, default=8388608)
     parser.add_argument("--max-job-deb-bytes", type=int, default=67108864)
+    parser.add_argument("--roll-forward", action="store_true",
+                        help="verify current signed inputs and retain only exact checkpoint/cache identities")
     args = parser.parse_args()
     args.config = args.config.resolve()
     args.work = args.work.resolve()
@@ -113,7 +115,7 @@ def main() -> int:
     for batch_id in selected:
         result = PIPELINE_MODULE.run_batch(
             args.config, schedule_path, batch_id, args.arch,
-            args.work, args.out, args.checkpoint,
+            args.work, args.out, args.checkpoint, args.roll_forward,
         )
         print(json.dumps(result, sort_keys=True))
     if args.job_id:

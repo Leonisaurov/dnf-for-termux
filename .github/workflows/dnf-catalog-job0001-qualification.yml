@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id job-0001 \
             --work "$RUNNER_TEMP/global-work" --out "$RUNNER_TEMP/global-out" \
-            --checkpoint "$RUNNER_TEMP/global-checkpoint.json" \
+            --checkpoint "$RUNNER_TEMP/global-checkpoint.json" --roll-forward \
             | tee "$RUNNER_TEMP/staging.log"
           df -h "$RUNNER_TEMP"
       - name: Sign only the staged qualification output with an ephemeral key
@@ -144,23 +144,36 @@ jobs:
           done
           rpm --root "$root" --initdb
           rpm --root "$root" --import "$key"
-          python3 - "$RUNNER_TEMP/global-checkpoint.json" "$RUNNER_TEMP/job-canary.json" <<'PY'
-          import json, sys
+          python3 - "$RUNNER_TEMP/global-checkpoint.json" "$RUNNER_TEMP/global-out" "$RUNNER_TEMP/job-canary.json" <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
           data = json.load(open(sys.argv[1]))
-          candidates = sorted((row for row in data["packages"].values()
-                               if row["source"] in ("termux-main", "termux-tur", "termux-x11")
-                               and not row.get("dependencies")),
-                              key=lambda row: (row["source"], row["name"]))
-          if not candidates:
-              raise SystemExit("no dependency-free staged package for DNF smoke transaction")
-          json.dump(candidates[0], open(sys.argv[2], "w"), sort_keys=True)
-          print(json.dumps({"source": candidates[0]["source"], "name": candidates[0]["name"],
-                            "version": candidates[0]["version"], "architecture": candidates[0]["architecture"]}, sort_keys=True))
+          out = Path(sys.argv[2])
+          selected = None
+          for rpm_file in sorted(out.glob("termux-*/*.rpm")):
+              requires = subprocess.check_output(["rpm", "-qp", "--requires", str(rpm_file)], text=True).splitlines()
+              if any(not row.startswith("rpmlib(") for row in requires):
+                  continue
+              fields = subprocess.check_output(["rpm", "-qp", "--qf", "%{NAME}|%{VERSION}|%{ARCH}", str(rpm_file)], text=True)
+              name, version, rpm_arch = fields.split("|")
+              source = rpm_file.parent.name
+              checkpoint_row = next((row for row in data["packages"].values()
+                                     if row["source"] == source and row["name"] == name
+                                     and row["rpm_filename"] == rpm_file.name), None)
+              if checkpoint_row is not None:
+                  selected = {"source": source, "name": name, "rpm_version": version,
+                              "rpm_arch": rpm_arch, "deb_sha256": checkpoint_row["deb_sha256"],
+                              "rpm_filename": rpm_file.name}
+                  break
+          if selected is None:
+              raise SystemExit("no staged RPM with package-manager dependency-free metadata for DNF download-only smoke")
+          json.dump(selected, open(sys.argv[3], "w"), sort_keys=True)
+          print(json.dumps(selected, sort_keys=True))
           PY
           source="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source"])' "$RUNNER_TEMP/job-canary.json")"
           name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$RUNNER_TEMP/job-canary.json")"
-          version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$RUNNER_TEMP/job-canary.json")"
-          arch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["architecture"])' "$RUNNER_TEMP/job-canary.json")"
+          version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rpm_version"])' "$RUNNER_TEMP/job-canary.json")"
+          arch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rpm_arch"])' "$RUNNER_TEMP/job-canary.json")"
           query="$(sudo dnf --installroot="$root" --releasever=1 --setopt="reposdir=$repo_dir" \
             --setopt="cachedir=$cache" --disablerepo='*' --enablerepo="$source" --refresh -y \
             repoquery --qf '%{name}|%{version}|%{arch}' "$name")"
