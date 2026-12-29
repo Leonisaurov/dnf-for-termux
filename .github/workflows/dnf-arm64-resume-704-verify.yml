@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/resume-input"
-          mkdir -p "$root/prior" "$root/state" "$root/tranches" "$root/output"
+          mkdir -p "$root/prior" "$root/state" "$root/tranches"
           fetch() {
             local run_id="$1" artifact_id="$2" digest="$3" name="$4" out="$5"
             python3 scripts/download-verified-action-artifact.py \
@@ -74,18 +74,18 @@ jobs:
             --job1-cache "$root/tranches/job1-cache" --job1-signed "$root/tranches/job1-signed" \
             --job2-cache "$root/tranches/job2-cache" --job2-signed "$root/tranches/job2-signed" \
             --job3-cache "$root/tranches/job3-cache" --job3-signed "$root/tranches/job3-signed" \
-            --output-root "$root/output" --rpm-dbpath "$RUNNER_TEMP/resume-rpmdb" \
+            --output-root "$root/assembled" --rpm-dbpath "$RUNNER_TEMP/resume-rpmdb" \
             --directory-roster config/termux-bootstrap-owned-directories.txt \
             --converter-identity 5d5458fd9d6029d0a99228ed3fddb6b205952ed158bcd9067d4dd871c9dbb3f7 \
             --old-fingerprint 1D8B5476E72BA2A1FE0BA6D0B64671A2146E8389 \
             --new-fingerprint B93A2203A3AE17C8AD2FEEB8E7CC2D6C37195DD2 \
-            --run-id 52444945788 | tee "$root/output/verification-report.json"
+            --run-id 52444945788 | tee "$root/verification-report.json"
           roster_sha="$(sha256sum config/termux-bootstrap-owned-directories.txt | cut -d' ' -f1)"
           test "$roster_sha" = df2bd6fbe890c9aaaef8f321d5575262939f88d5410196ceb19835034c6686d5
       - name: DNF5 query and download-only glibc closure
         run: |
           set -euo pipefail
-          root="${RESUME_INPUT:-$RUNNER_TEMP/resume-input}/output"
+          root="${RESUME_INPUT:-$RUNNER_TEMP/resume-input}/assembled"
           mkdir -p "$RUNNER_TEMP/dnf-repos" "$RUNNER_TEMP/dnf-downloads" "$RUNNER_TEMP/dnf-keys"
           cp "$root/continuation-public.gpg" "$RUNNER_TEMP/dnf-keys/current.gpg"
           cp "$RESUME_INPUT/prior/continuation-public.gpg" "$RUNNER_TEMP/dnf-keys/prior.gpg"
@@ -123,8 +123,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/resume-evidence"
-          [ ! -f "$RESUME_INPUT/output/resume-artifact-report.json" ] || cp "$RESUME_INPUT/output/resume-artifact-report.json" "$RUNNER_TEMP/resume-evidence/"
-          [ ! -f "$RESUME_INPUT/output/verification-report.json" ] || cp "$RESUME_INPUT/output/verification-report.json" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RESUME_INPUT/assembled/resume-artifact-report.json" ] || cp "$RESUME_INPUT/assembled/resume-artifact-report.json" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RESUME_INPUT/verification-report.json" ] || cp "$RESUME_INPUT/verification-report.json" "$RUNNER_TEMP/resume-evidence/"
           cp config/termux-bootstrap-owned-directories.txt "$RUNNER_TEMP/resume-evidence/"
           echo "run_id=$GITHUB_RUN_ID" > "$RUNNER_TEMP/resume-evidence/run.txt"
           echo "commit=$GITHUB_SHA" >> "$RUNNER_TEMP/resume-evidence/run.txt"
