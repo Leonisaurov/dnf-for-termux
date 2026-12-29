@@ -370,7 +370,7 @@ def candidates_for_atom(
 
 
 def resolve_closure(
-    packages: dict[str, dict[str, str]], seeds: Iterable[str]
+    packages: dict[str, dict[str, str]], seeds: Iterable[str], arch: str
 ) -> dict[str, dict[str, str]]:
     selected: dict[str, dict[str, str]] = {}
     pending = list(dict.fromkeys(seeds))
@@ -388,7 +388,7 @@ def resolve_closure(
                 choices: list[str] = []
                 parse_errors = []
                 for alternative in alternatives:
-                    if not relation_applies(alternative, "aarch64"):
+                    if not relation_applies(alternative, arch):
                         continue
                     atom = parse_atom(alternative)
                     if atom is None:
@@ -434,7 +434,7 @@ def resolve_command(args: argparse.Namespace) -> None:
         ]
         if not seeds:
             raise ConversionError("the APT bootstrap seed list is empty")
-        selected = resolve_closure(packages, seeds)
+        selected = resolve_closure(packages, seeds, args.arch)
     write_selection(work, packages, selected)
     estimated_bytes = sum(int(package.get("Size", 0)) for package in selected.values())
     scope = "all" if args.all_packages else "bootstrap"
@@ -721,7 +721,7 @@ def package_paths(payload: Path, conffiles: set[str], package_name: str) -> list
 
 
 def scriptlet_parts(
-    package_name: str, control_dir: Path, filename: str
+    package_name: str, control_dir: Path, filename: str, arch: str = "aarch64"
 ) -> tuple[str, str] | None:
     script_path = control_dir / filename
     if not script_path.is_file():
@@ -786,7 +786,7 @@ def scriptlet_parts(
         if notice_count != 1:
             raise ConversionError("proot-distro postinst no longer matches its known RPM translation")
     if package_name in DPKG_ARCH_PACKAGES:
-        body = body.replace("dpkg --print-architecture", "printf '%s\\n' aarch64")
+        body = body.replace("dpkg --print-architecture", f"printf '%s\\n' {arch}")
     if re.search(r"\b(?:dpkg(?:-trigger|-maintscript-helper)?)\s+(?:--|[A-Za-z])", body):
         raise ConversionError(f"{filename} depends on dpkg-specific behavior and needs a manual RPM equivalent")
     rpm_interpreter = "/system/bin/sh" if shell == "sh" else f"{TERMUX_PREFIX}/bin/bash"
@@ -795,9 +795,9 @@ def scriptlet_parts(
 
 def add_scriptlet(
     spec: list[str], control_dir: Path, package_name: str,
-    filename: str, section: str, phase: str
+    filename: str, section: str, phase: str, arch: str
 ) -> None:
-    parts = scriptlet_parts(package_name, control_dir, filename)
+    parts = scriptlet_parts(package_name, control_dir, filename, arch)
     if parts is None:
         return
     rpm_interpreter, body = parts
@@ -820,7 +820,9 @@ def add_scriptlet(
     spec.extend([f"%{section} -p {rpm_interpreter}", args, body, ""])
 
 
-def add_file_triggers(spec: list[str], control_dir: Path, package_name: str) -> None:
+def add_file_triggers(
+    spec: list[str], control_dir: Path, package_name: str, arch: str
+) -> None:
     trigger_file = control_dir / "triggers"
     if not trigger_file.is_file():
         return
@@ -843,7 +845,7 @@ def add_file_triggers(spec: list[str], control_dir: Path, package_name: str) -> 
         paths.append(trigger_path)
     if not paths:
         return
-    parts = scriptlet_parts(package_name, control_dir, "postinst")
+    parts = scriptlet_parts(package_name, control_dir, "postinst", arch)
     if parts is None:
         raise ConversionError(f"{package_name} declares an APT interest trigger without postinst")
     rpm_interpreter, body = parts
@@ -1035,11 +1037,11 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
             "",
         ]
     )
-    add_scriptlet(spec, control_dir, name, "preinst", "pre", "pre")
-    add_scriptlet(spec, control_dir, name, "postinst", "post", "post")
-    add_scriptlet(spec, control_dir, name, "prerm", "preun", "preun")
-    add_scriptlet(spec, control_dir, name, "postrm", "postun", "postun")
-    add_file_triggers(spec, control_dir, name)
+    add_scriptlet(spec, control_dir, name, "preinst", "pre", "pre", arch)
+    add_scriptlet(spec, control_dir, name, "postinst", "post", "post", arch)
+    add_scriptlet(spec, control_dir, name, "prerm", "preun", "preun", arch)
+    add_scriptlet(spec, control_dir, name, "postrm", "postun", "postun", arch)
+    add_file_triggers(spec, control_dir, name, arch)
 
     spec_path = package_work / f"{name}.spec"
     spec_path.write_text("\n".join(spec) + "\n")
@@ -1134,7 +1136,7 @@ def build_command(args: argparse.Namespace) -> None:
 
 
 def add_common_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--arch", default="aarch64", choices=("aarch64",))
+    parser.add_argument("--arch", default="aarch64", choices=("aarch64", "x86_64"))
     parser.add_argument("--seeds", default="config/termux-apt-seeds.txt")
     parser.add_argument("--keyring", default="config/termux-autobuilds.gpg")
     parser.add_argument("--work", required=True)
@@ -1158,12 +1160,12 @@ def main() -> int:
     add_common_arguments(download_parser)
     add_jobs_argument(download_parser)
     convert_parser = subparsers.add_parser("convert")
-    convert_parser.add_argument("--arch", default="aarch64", choices=("aarch64",))
+    convert_parser.add_argument("--arch", default="aarch64", choices=("aarch64", "x86_64"))
     convert_parser.add_argument("--work", required=True)
     convert_parser.add_argument("--out", required=True)
     add_jobs_argument(convert_parser)
     fetch_convert_parser = subparsers.add_parser("fetch-convert")
-    fetch_convert_parser.add_argument("--arch", default="aarch64", choices=("aarch64",))
+    fetch_convert_parser.add_argument("--arch", default="aarch64", choices=("aarch64", "x86_64"))
     fetch_convert_parser.add_argument("--work", required=True)
     fetch_convert_parser.add_argument("--out", required=True)
     add_jobs_argument(fetch_convert_parser)
