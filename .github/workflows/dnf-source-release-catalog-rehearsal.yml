@@ -14,7 +14,7 @@ on:
       - tests/test_source_release_rehearsal.py
 
 permissions:
-  actions: write
+  actions: read
   contents: read
 
 jobs:

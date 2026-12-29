@@ -19,6 +19,7 @@ def load(name, path):
 
 pruner = load("prune_rpm_release_assets", ROOT / "scripts/prune-rpm-release-assets.py")
 catalog_builder = load("build_source_release_catalog", ROOT / "scripts/build-source-release-catalog.py")
+checkpoint_reattester = load("reattest_apt_source_checkpoint", ROOT / "scripts/reattest-apt-source-checkpoint.py")
 
 
 class SourceReleaseRehearsalTests(unittest.TestCase):
@@ -29,6 +30,16 @@ class SourceReleaseRehearsalTests(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         with self.assertRaises(catalog_builder.CatalogError):
             catalog_builder.add_unique_source_name(seen, "termux-main", "aarch64", "box2d")
+
+    def test_checkpoint_reattester_uses_source_qualified_exact_identity(self):
+        self.assertEqual(checkpoint_reattester.package_key("termux-main", "box2d", "3.2.0-1", "aarch64"),
+                         "termux-main/box2d/3.2.0-1/aarch64")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "good.rpm").write_bytes(b"fixture")
+            self.assertEqual(checkpoint_reattester.checked_child(root, "good.rpm"), root / "good.rpm")
+            with self.assertRaises(checkpoint_reattester.ReattestError):
+                checkpoint_reattester.checked_child(root, "../escape.rpm")
 
     def test_pruner_union_accepts_only_published_source_qualified_urls(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,333 @@
+name: DNF ARM64 catalog continuation
+
+on:
+  push:
+    branches:
+      - feat/arm64-catalog-continuation-2026-12-29
+    paths:
+      - .github/workflows/dnf-arm64-catalog-continuation.yml
+      - .github/workflows/dnf-source-release-catalog-rehearsal.yml
+      - scripts/reattest-apt-source-checkpoint.py
+      - scripts/plan-apt-source-inventory.py
+      - scripts/stage-apt-source-job.py
+      - scripts/resume-apt-source-pipeline.py
+      - tests/test_source_release_rehearsal.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  stage-three-current-jobs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run focused pipeline and reattestation tests
+        run: python3 -m unittest tests/test_source_release_rehearsal.py tests/test_apt_source_pipeline.py tests/test_apt_source_inventory_planner.py tests/test_stage_apt_source_job.py -v
+      - name: Install non-publishing ARM64 converter tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip unzip python3-rpm
+      - name: Verify and unpack exact prior tranche
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/prior-tranche.zip"
+          curl --fail --silent --show-error --location \
+            -H 'Accept: application/vnd.github+json' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/18105719639/zip" \
+            -o "$artifact"
+          echo '76b10fa88dd1d315acd4a564f0564c001d94275cb0566b1408aca0c521255b91  '"$artifact" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/prior-outer" "$RUNNER_TEMP/prior"
+          unzip -q "$artifact" -d "$RUNNER_TEMP/prior-outer"
+          inner="$RUNNER_TEMP/prior-outer/dnf-catalog-job0001-aarch64.zip"
+          test -s "$inner"
+          unzip -q "$inner" -d "$RUNNER_TEMP/prior"
+          root="$RUNNER_TEMP/prior/qualification"
+          schedule="$root/global-schedule-aarch64.json"
+          echo 'e0c13400f778397e5abc58d7faea992d99994bbee10e364b8324b8b5330b4423  '"$schedule" | sha256sum --check
+          python3 - "$schedule" "$root/global-out/source-manifest.json" <<'PY'
+          import json, sys
+          schedule, manifest = (json.load(open(path)) for path in sys.argv[1:])
+          assert schedule['arch'] == manifest['arch'] == 'aarch64'
+          assert schedule['converter_identity_sha256'] == '5d5458fd9d6029d0a99228ed3fddb6b205952ed158bcd9067d4dd871c9dbb3f7'
+          assert manifest['package_count'] == 118 and len(manifest['packages']) == 118
+          print(json.dumps({'prior_manifest_packages': manifest['package_count'],
+                            'prior_schedule_sha256': 'e0c13400f778397e5abc58d7faea992d99994bbee10e364b8324b8b5330b4423'}, sort_keys=True))
+          PY
+          mkdir -p "$RUNNER_TEMP/global-work"
+          cp "$schedule" "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          cp "$root/global-checkpoint.json" "$RUNNER_TEMP/prior-checkpoint.json"
+          cp "$root/global-out/source-manifest.json" "$RUNNER_TEMP/previous-manifest.json"
+          mkdir -p "$RUNNER_TEMP/prior-input"
+          cp "$root/global-schedule-aarch64.json" "$root/global-checkpoint.json" \
+            "$root/global-out/source-manifest.json" "$root/global-out/source-manifest.json.asc" \
+            "$root/global-out/fixture-public.gpg" "$RUNNER_TEMP/prior-input/"
+          cp -a "$root/rpm-cache" "$RUNNER_TEMP/global-work/rpm-cache"
+          cp -a "$root/global-out" "$RUNNER_TEMP/global-out"
+      - name: Verify fresh signed inventory and re-attest exact prior cache identities
+        run: |
+          set -euo pipefail
+          python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
+            --checkpoint "$RUNNER_TEMP/prior-checkpoint.json" \
+            --cache-root "$RUNNER_TEMP/global-work/rpm-cache" \
+            --out "$RUNNER_TEMP/inventory-before-reattest.json" \
+            | tee "$RUNNER_TEMP/inventory-before-reattest.log"
+          python3 scripts/reattest-apt-source-checkpoint.py --arch aarch64 \
+            --manifest "$RUNNER_TEMP/global-out/source-manifest.json" \
+            --signature "$RUNNER_TEMP/global-out/source-manifest.json.asc" \
+            --public-key "$RUNNER_TEMP/global-out/fixture-public.gpg" \
+            --manifest-signer-fingerprint 6A7DDA303415368E2A57A6BC552ABC019A64E50C \
+            --schedule "$RUNNER_TEMP/global-work/global-schedule-aarch64.json" \
+            --schedule-sha256 e0c13400f778397e5abc58d7faea992d99994bbee10e364b8324b8b5330b4423 \
+            --converter-identity-sha256 5d5458fd9d6029d0a99228ed3fddb6b205952ed158bcd9067d4dd871c9dbb3f7 \
+            --input-checkpoint "$RUNNER_TEMP/prior-checkpoint.json" \
+            --inventory "$RUNNER_TEMP/inventory-before-reattest.json" \
+            --cache-root "$RUNNER_TEMP/global-work/rpm-cache" \
+            --output-root "$RUNNER_TEMP/global-out" \
+            --output-checkpoint "$RUNNER_TEMP/reattested-checkpoint.json" \
+            --report "$RUNNER_TEMP/reattest-report.json" \
+            --rpm-dbpath "$RUNNER_TEMP/prior-rpmdb"
+          cat "$RUNNER_TEMP/reattest-report.json"
+      - name: Build current immutable schedule and retain prior exact conversions
+        run: |
+          set -euo pipefail
+          python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
+            --checkpoint "$RUNNER_TEMP/reattested-checkpoint.json" \
+            --cache-root "$RUNNER_TEMP/global-work/rpm-cache" \
+            --out "$RUNNER_TEMP/current-inventory.json" \
+            | tee "$RUNNER_TEMP/current-inventory.log"
+          python3 - "$RUNNER_TEMP/current-inventory.json" "$RUNNER_TEMP/reattest-report.json" <<'PY'
+          import json, sys
+          inventory, report = (json.load(open(path)) for path in sys.argv[1:])
+          assert report['verified_prior_reuse'] == 118
+          assert inventory['totals']['already_identical'] == 118
+          assert inventory['totals']['indexed_records'] == sum(row['indexed'] for row in inventory['source_counts'].values())
+          assert inventory['converter_identity']['target_arch'] == 'aarch64'
+          print(json.dumps({'verified_prior_reuse': report['verified_prior_reuse'],
+                            'current_inventory': inventory['totals'],
+                            'by_source': inventory['source_counts']}, sort_keys=True))
+          PY
+          schedule="$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
+          python3 scripts/build-apt-source-global-schedule.py --inventory-plan "$RUNNER_TEMP/current-inventory.json" --out "$schedule"
+          python3 - "$schedule" "$RUNNER_TEMP/reattested-checkpoint.json" "$RUNNER_TEMP/schedule-provenance.json" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          schedule_path, checkpoint_path, provenance_path = map(Path, sys.argv[1:])
+          schedule = json.loads(schedule_path.read_text())
+          checkpoint = json.loads(checkpoint_path.read_text())
+          canonical = json.dumps(schedule, sort_keys=True, separators=(',', ':')).encode()
+          checkpoint['plan_sha256'] = hashlib.sha256(canonical).hexdigest()
+          checkpoint_path.write_text(json.dumps(checkpoint, indent=2, sort_keys=True) + '\n')
+          jobs = schedule['jobs'][:3]
+          assert len(jobs) == 3
+          batches = {row['id']: row for row in schedule['batches']}
+          for job in jobs:
+              assert job['deb_download_bytes'] <= 67108864
+              packages = [pkg for batch_id in job['batch_ids'] for pkg in batches[batch_id]['packages']]
+              assert len(packages) >= 50
+              assert all(pkg['conversion_key'] not in set(schedule['verified_prior_conversion_keys']) for pkg in packages)
+          provenance = {'schedule_sha256': hashlib.sha256(schedule_path.read_bytes()).hexdigest(),
+                        'arch': schedule['arch'], 'converter_identity_sha256': schedule['converter_identity_sha256'],
+                        'source_snapshots': schedule['source_snapshots'], 'selected_jobs': jobs,
+                        'limits': schedule['limits'], 'totals': schedule['totals']}
+          provenance_path.write_text(json.dumps(provenance, indent=2, sort_keys=True) + '\n')
+          print(json.dumps({'selected_jobs': jobs, 'schedule_sha256': provenance['schedule_sha256'],
+                            'verified_prior_reuse': schedule['totals']['verified_prior_reuse'],
+                            'new_unique_conversions': schedule['totals']['new_unique_conversions']}, sort_keys=True))
+          PY
+      - name: Execute three bounded current ARM64 jobs with failure ledgers
+        run: |
+          set -euo pipefail
+          for job_id in job-0001 job-0002 job-0003; do
+            python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id "$job_id" \
+              --work "$RUNNER_TEMP/global-work" --out "$RUNNER_TEMP/global-out" \
+              --checkpoint "$RUNNER_TEMP/reattested-checkpoint.json" \
+              --max-packages 16 --max-deb-bytes 1048576 \
+              --max-single-package-bytes 8388608 --max-job-deb-bytes 67108864 \
+              --continue-on-batch-error --failure-report "$RUNNER_TEMP/$job_id-failures.json" \
+              | tee "$RUNNER_TEMP/$job_id-staging.log"
+          done
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root=Path(sys.argv[1]); rows=[]
+          for job_id in ('job-0001','job-0002','job-0003'):
+              report=json.load(open(root/f'{job_id}-failures.json'))
+              assert report['batch_count'] == report['completed_batch_count'] + report['failed_batch_count']
+              rows.append({'job_id':job_id,'batch_count':report['batch_count'],
+                           'completed_batch_count':report['completed_batch_count'],
+                           'failed_batch_count':report['failed_batch_count'],
+                           'failed_batches':report['failed_batches']})
+          json.dump({'jobs':rows},open(root/'job-ledger.json','w'),indent=2,sort_keys=True)
+          print(json.dumps(rows,sort_keys=True))
+          PY
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import json,sys
+          from collections import Counter
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          old=json.load(open(root/'previous-manifest.json'))
+          now=json.load(open(root/'global-out/source-manifest.json'))
+          old_keys={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) for p in old['packages']}
+          fresh=[p for p in now['packages'] if (p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) not in old_keys]
+          by_source=dict(sorted(Counter(p['source'] for p in fresh).items()))
+          failed_identities=set()
+          for job in ('job-0001','job-0002','job-0003'):
+              report=json.load(open(root/f'{job}-failures.json'))
+              for failure in report['failed_batches']:
+                  for package in failure['packages']:
+                      failed_identities.add((package.get('source',''),package.get('name',''),package.get('version',''),package.get('architecture',''),package.get('sha256','')))
+          failed_by_source=dict(sorted(Counter(identity[0] for identity in failed_identities).items()))
+          converted=resumed=0
+          for path in root.glob('job-*-staging.log'):
+              for line in path.read_text().splitlines():
+                  try: row=json.loads(line)
+                  except json.JSONDecodeError: continue
+                  if 'converted' in row: converted+=int(row['converted']); resumed+=int(row.get('resumed',0))
+          ledger=json.load(open(root/'job-ledger.json'))
+          result={'prior_exact_reused':len(old_keys),'new_distinct_completed':len(fresh),
+                  'new_distinct_by_source':by_source,'converted_this_run':converted,
+                  'resumed_exact_cache_this_run':resumed,
+                  'failed_distinct_by_source':failed_by_source,
+                  'prior_exact_reused_by_source':json.load(open(root/'reattest-report.json'))['verified_prior_reuse_by_source'],
+                  'failed_batches':sum(row['failed_batch_count'] for row in ledger['jobs']),
+                  'jobs':ledger['jobs']}
+          json.dump(result,open(root/'staging-summary.json','w'),indent=2,sort_keys=True)
+          print(json.dumps(result,sort_keys=True))
+          PY
+      - name: Sign staged output with an ephemeral key and verify source repos
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/ephemeral-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF ARM64 continuation fixture <fixture@invalid>' rsa2048 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/continuation-public.gpg"
+          rpm --import "$RUNNER_TEMP/continuation-public.gpg"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          mapfile -d '' rpms < <(find "$RUNNER_TEMP/global-out" -type f -name '*.rpm' -print0)
+          test "${#rpms[@]}" -ge 118
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+          printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --addsign
+          : > "$RUNNER_TEMP/rpm-verification.log"
+          for rpm_file in "${rpms[@]}"; do rpm -K "$rpm_file" >> "$RUNNER_TEMP/rpm-verification.log"; done
+          python3 - "$RUNNER_TEMP/global-out/source-manifest.json" "$RUNNER_TEMP/global-out/source-manifest-signed.json" "$key_fpr" "$RUNNER_TEMP/global-out" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          source=Path(sys.argv[1]); output=Path(sys.argv[2]); signer=sys.argv[3]; root=Path(sys.argv[4])
+          manifest=json.load(open(source)); packages=manifest['packages']
+          for row in packages:
+              path=root/row['source']/row['rpm_filename']
+              if path.is_symlink() or not path.is_file(): raise SystemExit(f'missing signed RPM {path}')
+              row['rpm_sha256_signed']=hashlib.sha256(path.read_bytes()).hexdigest()
+              row['rpm_size_signed']=path.stat().st_size
+              row['rpm_signer_fingerprint']=signer
+          manifest['artifact_state']='rpms-signed-and-hashed'
+          manifest['package_count']=len(packages)
+          output.write_text(json.dumps(manifest,indent=2,sort_keys=True)+'\n')
+          PY
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$RUNNER_TEMP/global-out/source-manifest-signed.json.asc" \
+            "$RUNNER_TEMP/global-out/source-manifest-signed.json"
+          gpg --batch --verify "$RUNNER_TEMP/global-out/source-manifest-signed.json.asc" \
+            "$RUNNER_TEMP/global-out/source-manifest-signed.json"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/continuation-public.gpg"
+          for repo in "$RUNNER_TEMP/global-out"/termux-*; do
+            [ -d "$repo" ] || continue
+            if ! find "$repo" -maxdepth 1 -type f -name '*.rpm' -print -quit | grep -q .; then continue; fi
+            bash scripts/mkrepo.sh "$repo"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+            gpg --batch --verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+          done
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$RUNNER_TEMP/global-out/source-manifest.json.asc" \
+            "$RUNNER_TEMP/global-out/source-manifest.json"
+          echo "$key_fpr" > "$RUNNER_TEMP/continuation-signer-fingerprint.txt"
+      - name: DNF5 download-only closure from signed staged source view
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/global-out/source-manifest.json" "$RUNNER_TEMP/previous-manifest.json" "$RUNNER_TEMP/dnf-probe.json" <<'PY'
+          import json,sys
+          current,previous=(json.load(open(p)) for p in sys.argv[1:3])
+          prior={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) for p in previous['packages']}
+          fresh=[p for p in current['packages'] if (p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) not in prior]
+          candidates=[p for p in fresh if p.get('dependencies') and all(d['source']==p['source'] for d in p['dependencies'])]
+          if not candidates: candidates=[p for p in fresh if not p.get('dependencies')]
+          if not candidates: raise SystemExit('no newly staged source-local dependency closure for DNF consumer probe')
+          row=candidates[0]
+          json.dump({'source':row['source'],'name':row['name'],'version':row['version'],'rpm_filename':row['rpm_filename'],
+                     'dependencies':row.get('dependencies',[])},open(sys.argv[3],'w'),indent=2,sort_keys=True)
+          print(json.dumps(json.load(open(sys.argv[3])),sort_keys=True))
+          PY
+          source="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source"])' "$RUNNER_TEMP/dnf-probe.json")"
+          rpm_file="$RUNNER_TEMP/global-out/$source/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rpm_filename"])' "$RUNNER_TEMP/dnf-probe.json")"
+          read -r name version release arch < <(rpm -qp --qf '%{NAME} %{VERSION} %{RELEASE} %{ARCH}\n' "$rpm_file")
+          spec="$name-$version-$release.$arch"
+          repo_dir="$RUNNER_TEMP/probe-repos/$source"
+          mkdir -p "$repo_dir" "$RUNNER_TEMP/probe-downloads"
+          cat > "$repo_dir/$source.repo" <<EOF
+          [$source]
+          name=$source continuation
+          baseurl=file:///mnt/source/$source
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=file:///mnt/public.gpg
+          skip_if_unavailable=0
+          EOF
+          docker run --rm -v "$RUNNER_TEMP/global-out:/mnt/source:ro" \
+            -v "$RUNNER_TEMP/continuation-public.gpg:/mnt/public.gpg:ro" \
+            -v "$repo_dir:/mnt/repos:ro" -v "$RUNNER_TEMP/probe-downloads:/mnt/downloads" \
+            fedora:latest bash -euc '
+              dnf5 install -y dnf5 dnf5-plugins
+              query="$(dnf5 --assumeyes --setopt=reposdir=/mnt/repos --setopt=cachedir=/tmp/dnf-cache \
+                repoquery --queryformat="%{name}-%{version}-%{release}.%{arch}" "$1")"
+              test "$query" = "$1"
+              printf "DNF5 exact query: %s\\n" "$query"
+              dnf5 --assumeyes --setopt=reposdir=/mnt/repos --setopt=cachedir=/tmp/dnf-cache \
+                download --resolve --alldeps --destdir=/mnt/downloads "$1"
+              test "$(find /mnt/downloads -maxdepth 1 -name '*.rpm' -type f | wc -l)" -ge 1
+            ' bash "$spec"
+          rpm --dbpath "$RUNNER_TEMP/prior-rpmdb" --import "$RUNNER_TEMP/continuation-public.gpg"
+          for downloaded in "$RUNNER_TEMP"/probe-downloads/*.rpm; do rpm --dbpath "$RUNNER_TEMP/prior-rpmdb" -K "$downloaded"; done
+      - name: Preserve bounded conversion evidence and package outputs
+        if: always()
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/continuation-evidence"
+          mkdir -p "$evidence/input" "$evidence/logs" "$evidence/output"
+          for file in inventory-before-reattest.json inventory-before-reattest.log reattest-report.json current-inventory.json current-inventory.log schedule-provenance.json job-ledger.json staging-summary.json continuation-signer-fingerprint.txt previous-manifest.json prior-checkpoint.json; do
+            [ ! -f "$RUNNER_TEMP/$file" ] || cp "$RUNNER_TEMP/$file" "$evidence/"
+          done
+          [ ! -d "$RUNNER_TEMP/prior-input" ] || cp -a "$RUNNER_TEMP/prior-input" "$evidence/input/"
+          [ ! -f "$RUNNER_TEMP/reattested-checkpoint.json" ] || cp "$RUNNER_TEMP/reattested-checkpoint.json" "$evidence/"
+          [ ! -f "$RUNNER_TEMP/global-work/global-schedule-aarch64.json" ] || cp "$RUNNER_TEMP/global-work/global-schedule-aarch64.json" "$evidence/"
+          [ ! -d "$RUNNER_TEMP/global-work/rpm-cache" ] || cp -a "$RUNNER_TEMP/global-work/rpm-cache" "$evidence/output/"
+          [ ! -d "$RUNNER_TEMP/global-out" ] || cp -a "$RUNNER_TEMP/global-out" "$evidence/output/"
+          for file in "$RUNNER_TEMP"/job-*-staging.log "$RUNNER_TEMP"/job-*-failures.json; do [ ! -f "$file" ] || cp "$file" "$evidence/logs/"; done
+          [ ! -d "$RUNNER_TEMP/probe-downloads" ] || cp -a "$RUNNER_TEMP/probe-downloads" "$evidence/output/"
+          cp config/source-release-rehearsal.json config/termux-apt-sources.json config/termux-bootstrap-target-policy.json \
+             config/termux-bootstrap-owned-directories.txt config/termux-autobuilds.gpg config/tur-autobuilds.gpg \
+             "$evidence/input/" 2>/dev/null || true
+          [ ! -f "$RUNNER_TEMP/continuation-public.gpg" ] || cp "$RUNNER_TEMP/continuation-public.gpg" "$evidence/"
+          echo "run_id=$GITHUB_RUN_ID" > "$evidence/logs/run.txt"
+          echo "commit=$GITHUB_SHA" >> "$evidence/logs/run.txt"
+          echo "production_secrets_used=false" >> "$evidence/logs/run.txt"
+          echo "release_or_pages_publish=false" >> "$evidence/logs/run.txt"
+          (cd "$evidence" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf-arm64-catalog-continuation-${{ github.run_id }}
+          path: ${{ runner.temp }}/continuation-evidence/
+          if-no-files-found: error
+          retention-days: 14
