@@ -514,19 +514,14 @@ jobs:
           snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-static-first.txt"
           dnf_coinstall install libx11-glibc \
             2>&1 | tee "$RUNNER_TEMP/x86-coinstall-install-dynamic-second.txt"
-          dynamic_second_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
-          test -n "$dynamic_second_id" && test "$static_first_id" != "$dynamic_second_id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q \
+            libx11-glibc libx11-glibc-static | tee "$RUNNER_TEMP/x86-coinstall-reverse-installed.txt"
           snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-dynamic-second.txt"
-          dnf_coinstall history undo "$dynamic_second_id" \
-            2>&1 | tee "$RUNNER_TEMP/x86-coinstall-undo-dynamic-second.txt"
-          snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-dynamic-second.txt"
           dnf_coinstall history undo "$static_first_id" \
             2>&1 | tee "$RUNNER_TEMP/x86-coinstall-undo-static-first.txt"
           snapshot_coinstall_dirs | tee "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-first.txt"
           diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-static-first.txt"
           diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-dynamic-second.txt"
-          diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-dynamic-second.txt"
           diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-first.txt"
           installed_nevras > "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
           diff -u "$RUNNER_TEMP/x86-coinstall-nevra-before.txt" "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
@@ -616,8 +611,9 @@ jobs:
             'x86-coinstall-dirs-before.txt','x86-coinstall-dirs-after-dynamic-first.txt',
             'x86-coinstall-dirs-after-static-second.txt','x86-coinstall-dirs-after-undo-static-second.txt',
             'x86-coinstall-dirs-after-undo-dynamic-first.txt','x86-coinstall-dirs-after-static-first.txt',
-            'x86-coinstall-dirs-after-dynamic-second.txt','x86-coinstall-dirs-after-undo-dynamic-second.txt',
-            'x86-coinstall-dirs-after-undo-static-first.txt','x86-coinstall-nevra-before.txt',
+            'x86-coinstall-dirs-after-dynamic-second.txt','x86-coinstall-reverse-installed.txt',
+            'x86-coinstall-dirs-after-undo-static-first.txt','x86-coinstall-undo-static-first.txt',
+            'x86-coinstall-nevra-before.txt',
             'x86-coinstall-nevra-after-undo.txt','x86-coinstall-nevra-after-reverse-undo.txt')
           runtime_files={name:hashlib.sha256((runner_temp/name).read_bytes()).hexdigest()
             for name in runtime_names if (runner_temp/name).is_file()}

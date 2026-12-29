@@ -28,3 +28,11 @@ allowed. This qualification is intended to check both `libx11-glibc` then
 `libx11-glibc-static` and the reverse install order in the pinned x86 Bionic
 PRoot, with the four exact paths seeded to `0755` as an explicitly labeled
 fixture and checked before, after each install, and after history undo.
+
+The first CI run converted and header-checked all 108 historical identities,
+then reached the reverse-order runtime case. DNF installed
+`libx11-glibc-static` together with its `libx11-glibc` dependency; a following
+request for the already-installed dependency correctly produced no history
+transaction. The initial harness incorrectly expected a second transaction
+ID. The check now records that no-op and undoes the single dependency-closed
+transaction. This is a harness correction, not a package conversion failure.
