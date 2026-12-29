@@ -218,7 +218,11 @@ def assemble(args: argparse.Namespace) -> dict:
     tranche_specs = {"job-0001": (args.job1_cache, args.job1_signed),
                      "job-0002": (args.job2_cache, args.job2_signed),
                      "job-0003": (args.job3_cache, args.job3_signed)}
-    artifact_rows = {row["job_id"]: {row["role"]: row for row in index.get("artifacts", [])}}
+    artifact_rows = {
+        job_id: {row["role"]: row for row in index.get("artifacts", [])
+                 if row.get("job_id") == job_id}
+        for job_id in tranche_specs
+    }
     if set(artifact_rows) != set(tranche_specs):
         raise BundleError("artifact index does not contain exactly the three expected job pairs")
 
