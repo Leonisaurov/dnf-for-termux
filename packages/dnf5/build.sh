@@ -104,7 +104,7 @@ termux_step_pre_configure() {
 		x86_64) fmt_library_sha="ddb6530f20cc882253cff98fc1e240e8aecee68e5d2c81fc139db65abb36fe46" ;;
 		*) echo "ERROR: no signed fmt 12.2.1 runtime pin for TERMUX_ARCH=${TERMUX_ARCH:-missing}" >&2; exit 1 ;;
 	esac
-	printf '%s  %s\\n' "$fmt_library_sha" "$fmt_library" | sha256sum --check --status \
+	printf '%s  %s\n' "$fmt_library_sha" "$fmt_library" | sha256sum --check --status \
 		|| { echo "ERROR: fmt runtime library bytes differ from signed Termux fmt 1:12.2.1 for $TERMUX_ARCH" >&2; exit 1; }
 	echo "Verified pinned Termux fmt 1:12.2.1 headers and runtime library before configuring dnf5"
 	LDFLAGS+=" -landroid-glob"
