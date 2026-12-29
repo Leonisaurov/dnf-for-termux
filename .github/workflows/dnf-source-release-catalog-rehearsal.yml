@@ -124,7 +124,8 @@ jobs:
           repo_dir="$RUNNER_TEMP/dnf-repos"
           mkdir -p "$repo_dir" "$RUNNER_TEMP/dnf-cache" "$RUNNER_TEMP/dnf-download-main" "$RUNNER_TEMP/dnf-download-x11"
           for source in termux-main termux-x11; do
-            cat > "$repo_dir/$source.repo" <<EOF
+            mkdir -p "$repo_dir/$source"
+            cat > "$repo_dir/$source/$source.repo" <<EOF
           [$source]
           name=$source rehearsal
           baseurl=file:///mnt/views/$source
@@ -145,8 +146,8 @@ jobs:
             fedora:latest bash -euc '
               dnf5 install -y dnf5 dnf5-plugins
               for source in termux-main termux-x11; do
-                query="$(dnf5 --assumeyes --setopt=reposdir=/mnt/repos --setopt=cachedir=/mnt/cache/$source \
-                  repoquery --repo="$source" --queryformat="%{name}-%{version}-%{release}.%{arch}" box2d)"
+                query="$(dnf5 --assumeyes --setopt=reposdir=/mnt/repos/$source --setopt=cachedir=/mnt/cache/$source \
+                  repoquery --queryformat="%{name}-%{version}-%{release}.%{arch}" box2d)"
                 test "$(printf "%s\\n" "$query" | wc -l)" -eq 1
                 expected=box2d-3.2.0-1.aarch64
                 target=/mnt/download-main
@@ -156,7 +157,8 @@ jobs:
                 fi
                 test "$query" = "$expected"
                 printf "%s\\n" "$query" > "/mnt/cache/$source.query"
-                dnf5 download --repo="$source" --destdir="$target" box2d
+                dnf5 --setopt=reposdir=/mnt/repos/$source --setopt=cachedir=/mnt/cache/$source \
+                  download --destdir="$target" box2d
                 test "$(find "$target" -maxdepth 1 -type f -name "*.rpm" | wc -l)" -eq 1
               done
               test "$(cat /mnt/cache/termux-main.query)" != "$(cat /mnt/cache/termux-x11.query)"
