@@ -104,7 +104,7 @@ def verify(root: Path, output: Path, run_id: str, expected_count: int | None = N
             checked = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
             if checked.returncode:
                 raise TrancheVerifyError("assembled manifest signature failed: " + checked.stderr.strip())
-    dbpath = output.resolve() / "rpmdb"
+    dbpath = output.resolve().parent / (output.stem + "-rpmdb")
     dbpath.mkdir(parents=True, exist_ok=True)
     subprocess.run(["rpm", "--dbpath", str(dbpath), "--initdb"], check=True,
                    capture_output=True, text=True)
