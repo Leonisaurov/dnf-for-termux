@@ -238,6 +238,7 @@ jobs:
             echo "metadata-only qualification installed hello-tur unexpectedly" >&2
             exit 1
           fi
+          cat "$evidence/key-state.txt"
           printf '%s\n' \
             'PASS: trusted cold and warm exact-NEVRA queries; tampered repomd rejected; unknown signer rejected; no package installed' \
             'target=ARM64 Bionic through Termux Runtime PRoot, not fast namespace, MicroVM, or physical Android' \
