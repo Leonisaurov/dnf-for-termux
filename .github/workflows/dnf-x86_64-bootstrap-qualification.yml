@@ -12,6 +12,8 @@ on:
       - scripts/check-rpm-file-conflicts.py
       - config/termux-apt-seeds-x86_64.txt
       - tests/test_x86_architecture.py
+      - tests/test_bootstrap_symlink_restore.py
+      - .github/scripts/restore-bootstrap-symlinks.py
   workflow_dispatch:
 
 permissions:
@@ -114,6 +116,10 @@ jobs:
           prefix="$rootfs/data/data/com.termux/files/usr"
           mkdir -p "$prefix"
           unzip -oq "$RUNNER_TEMP/x86-bootstrap-output/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py \
+            "$prefix/SYMLINKS.txt" "$prefix" | tee "$RUNNER_TEMP/x86-symlinks-restored.txt"
+          rm "$prefix/SYMLINKS.txt"
+          test -e "$prefix/lib/liblua5.4.so.5.4"
           test -x "$prefix/bin/bash"
           file "$prefix/bin/bash" | tee "$RUNNER_TEMP/x86-bootstrap-bash.txt"
           readelf -h "$prefix/bin/bash" | grep -E 'Machine:.*X86-64'
