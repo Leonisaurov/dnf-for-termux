@@ -347,7 +347,8 @@ jobs:
           test -n "$key_fpr"
           gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/x86-stack/test-public.asc"
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/x86-stack/test-public.asc"
-          printf '%%_gpg_name %s\n%%__gpg_sign_cmd gpg --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" > "$HOME/.rpmmacros"
+          gpg_bin="$(command -v gpg)"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" "$gpg_bin" > "$HOME/.rpmmacros"
           for rpm_file in "$RUNNER_TEMP"/x86-stack/rpm/*.x86_64.rpm; do
             rpm --addsign "$rpm_file"
             rpm --checksig --define "_dbpath $HOME/rpmdb" "$rpm_file"
