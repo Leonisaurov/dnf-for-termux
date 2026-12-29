@@ -137,7 +137,12 @@ def audit_bootstrap_directories(rpms: list[Path], roster_path: Path) -> list[dic
     for path in rpms:
         fd = os.open(path, os.O_RDONLY)
         try:
-            header = rpm.TransactionSet().hdrFromFdno(fd)
+            transaction = rpm.TransactionSet()
+            # RPM signatures were verified against the two pinned public keys
+            # immediately before this metadata-only pass. Avoid a second,
+            # keyless signature check while reading header file/mode arrays.
+            transaction.setVSFlags(rpm._RPMVSF_NOSIGNATURES | rpm._RPMVSF_NODIGESTS)
+            header = transaction.hdrFromFdno(fd)
         except rpm.error as error:
             raise BundleError(f"cannot inspect RPM header {path.name}: {error}") from error
         finally:

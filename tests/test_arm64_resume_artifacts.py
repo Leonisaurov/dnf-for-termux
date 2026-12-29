@@ -80,8 +80,10 @@ class ResumeArtifactTests(unittest.TestCase):
             fake = types.SimpleNamespace(
                 RPMTAG_FILENAMES="files", RPMTAG_FILEMODES="modes", RPMTAG_NAME="name",
                 RPMTAG_VERSION="version", RPMTAG_RELEASE="release", RPMTAG_ARCH="arch",
+                _RPMVSF_NOSIGNATURES=1, _RPMVSF_NODIGESTS=2,
                 error=type("RpmError", (Exception,), {}),
-                TransactionSet=lambda: types.SimpleNamespace(hdrFromFdno=lambda _fd: header),
+                TransactionSet=lambda: types.SimpleNamespace(
+                    setVSFlags=lambda _flags: None, hdrFromFdno=lambda _fd: header),
             )
             old = sys.modules.get("rpm")
             sys.modules["rpm"] = fake
