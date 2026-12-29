@@ -68,20 +68,48 @@ def verify_manifest_signature(manifest: Path, signature: Path, public_key: Path,
                                     + verified.stderr.strip())
 
 
+def validate_final_manifest(manifest: dict, expected_package_count: int | None = None,
+                            expected_signer_fingerprint: str | None = None) -> list[dict]:
+    packages = manifest.get("packages", [])
+    if manifest.get("artifact_state") != "rpms-signed-and-hashed":
+        raise ReattestError("prior artifact manifest is not finalized after signing")
+    if manifest.get("package_count") != len(packages):
+        raise ReattestError("prior manifest package count mismatch")
+    if expected_package_count is not None and len(packages) != expected_package_count:
+        raise ReattestError(
+            f"prior manifest package count differs from fixture pin: {len(packages)} != {expected_package_count}"
+        )
+    seen = set()
+    for row in packages:
+        identity = (row["source"], row["name"], row["version"],
+                    row["architecture"], row["deb_sha256"])
+        if identity in seen:
+            raise ReattestError(f"duplicate prior manifest package identity: {identity}")
+        seen.add(identity)
+        if (not isinstance(row.get("rpm_size_signed"), int) or row["rpm_size_signed"] <= 0
+                or not isinstance(row.get("rpm_sha256_signed"), str)
+                or len(row["rpm_sha256_signed"]) != 64
+                or any(char not in "0123456789abcdef" for char in row["rpm_sha256_signed"])):
+            raise ReattestError(f"prior signed RPM digest or size is invalid: {identity}")
+        if (expected_signer_fingerprint is not None
+                and row.get("rpm_signer_fingerprint") != expected_signer_fingerprint):
+            raise ReattestError(f"prior RPM signer differs from exact fixture key: {identity}")
+    return packages
+
+
 def reattest(args: argparse.Namespace) -> dict:
     manifest_path = args.manifest.resolve()
     manifest = json.loads(manifest_path.read_text())
+    packages = validate_final_manifest(
+        manifest, args.expected_package_count, args.manifest_signer_fingerprint
+    )
     checkpoint = json.loads(args.input_checkpoint.resolve().read_text())
     inventory = json.loads(args.inventory.resolve().read_text())
     if (manifest.get("arch") != args.arch or checkpoint.get("arch") != args.arch
             or inventory.get("arch") != args.arch):
         raise ReattestError("prior artifact, checkpoint, and current inventory architectures differ")
-    if manifest.get("artifact_state") != "rpms-signed-and-hashed":
-        raise ReattestError("prior artifact manifest is not finalized after signing")
     if manifest.get("source_registry") != inventory.get("source_registry"):
         raise ReattestError("prior and current source registries differ")
-    if manifest.get("package_count") != len(manifest.get("packages", [])):
-        raise ReattestError("prior manifest package count mismatch")
     converter = inventory["converter_identity"]
     converter_hash = PIPELINE.canonical_hash(converter)
     if converter_hash != args.converter_identity_sha256:
@@ -113,7 +141,7 @@ def reattest(args: argparse.Namespace) -> dict:
     retained = {}
     rejected = []
     seen = set()
-    for row in manifest["packages"]:
+    for row in packages:
         source, name, version = row["source"], row["name"], row["version"]
         architecture, deb_sha = row["architecture"], row["deb_sha256"]
         identity = (source, name, version, architecture, deb_sha)
@@ -132,6 +160,8 @@ def reattest(args: argparse.Namespace) -> dict:
         unsigned = checked_child(source_cache, saved["rpm_filename"])
         if sha256(signed) != row.get("rpm_sha256_signed"):
             raise ReattestError(f"prior signed RPM digest mismatch: {key}")
+        if signed.stat().st_size != row.get("rpm_size_signed"):
+            raise ReattestError(f"prior signed RPM size mismatch: {key}")
         if sha256(unsigned) != row.get("rpm_sha256_unsigned") or sha256(unsigned) != saved.get("rpm_sha256_unsigned"):
             raise ReattestError(f"prior unsigned cache digest mismatch: {key}")
         verification = subprocess.run(["rpm", "--dbpath", str(dbpath), "-K", str(signed)],
@@ -154,7 +184,7 @@ def reattest(args: argparse.Namespace) -> dict:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(output, indent=2, sort_keys=True) + "\n")
     retained_by_source = dict(sorted(Counter(row["source"] for row in retained.values()).items()))
-    report = {"schema": 1, "arch": args.arch, "prior_manifest_count": len(manifest["packages"]),
+    report = {"schema": 1, "arch": args.arch, "prior_manifest_count": len(packages),
               "verified_prior_reuse": len(retained), "verified_prior_reuse_by_source": retained_by_source,
               "rejected_prior_rows": rejected,
               "converter_identity_sha256": converter_hash,
@@ -170,6 +200,8 @@ def main() -> int:
     parser.add_argument("--signature", type=Path, required=True)
     parser.add_argument("--public-key", type=Path, required=True)
     parser.add_argument("--manifest-signer-fingerprint", required=True)
+    parser.add_argument("--expected-package-count", type=int,
+                        help="optional fixture-specific package-count assertion")
     parser.add_argument("--schedule", type=Path, required=True)
     parser.add_argument("--schedule-sha256", required=True)
     parser.add_argument("--converter-identity-sha256", required=True)

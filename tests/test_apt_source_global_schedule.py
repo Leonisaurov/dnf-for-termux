@@ -107,6 +107,43 @@ class GlobalScheduleTests(unittest.TestCase):
                      if any(pkg["conversion_key"] == independent["conversion_key"] for pkg in row["packages"]))
         self.assertEqual(batch["prerequisites"], [])
 
+    def test_source_404_quarantine_is_exact_snapshot_scoped_and_root_local(self):
+        converter = {"apt_converter": "a" * 64, "source_verifier": "b" * 64,
+                     "pipeline": "c" * 64}
+        converter_hash = GLOBAL.PIPELINE.canonical_hash(converter)
+
+        def package(name):
+            row = {"source": "main", "name": name, "version": "1-1",
+                   "architecture": "aarch64", "sha256": hashlib.sha256(name.encode()).hexdigest(),
+                   "deb_size": 10, "converter_sha256": converter_hash}
+            row["conversion_key"] = GLOBAL.PIPELINE.canonical_hash(row)
+            return row
+
+        missing, ready = package("missing-deb"), package("ready-root")
+        snapshot = "f" * 64
+        inventory = {
+            "arch": "aarch64", "source_registry": "fixture@sha", "source_ids": ["main"],
+            "source_abis": {"main": "bionic"}, "verified_sources": {},
+            "source_snapshots": {"main": snapshot}, "converter_identity": converter,
+            "root_closures": [
+                {"root": missing, "package_identities": [missing], "dependency_edges": [], "status": "pending"},
+                {"root": ready, "package_identities": [ready], "dependency_edges": [], "status": "pending"},
+            ], "verified_prior_conversion_keys": [],
+            "limits": {"packages": 4, "deb_bytes": 100, "single_package_bytes": 200, "job_deb_bytes": 200},
+        }
+        quarantine = [{"source": "main", "name": "missing-deb", "version": "1-1",
+                       "architecture": "aarch64", "sha256": missing["sha256"],
+                       "source_snapshot_id": snapshot}]
+        same_snapshot = GLOBAL.build_global_schedule(inventory, quarantine)
+        self.assertEqual(same_snapshot["totals"]["source_404_quarantined_roots"], 1)
+        self.assertEqual(len(same_snapshot["batches"]), 1)
+        self.assertEqual(same_snapshot["batches"][0]["packages"][0]["name"], "ready-root")
+        inventory["source_snapshots"]["main"] = "e" * 64
+        refreshed = GLOBAL.build_global_schedule(inventory, quarantine)
+        self.assertEqual(refreshed["totals"]["source_404_quarantined_roots"], 0)
+        self.assertEqual(refreshed["totals"]["new_unique_conversions"], 2)
+        self.assertEqual(len(refreshed["stale_quarantine_records"]), 1)
+
     def test_inventory_hard_cap_deferral_survives_globalization(self):
         converter = {"apt_converter": "a" * 64, "source_verifier": "b" * 64,
                      "pipeline": "c" * 64}

@@ -20,6 +20,7 @@ def load(name, path):
 pruner = load("prune_rpm_release_assets", ROOT / "scripts/prune-rpm-release-assets.py")
 catalog_builder = load("build_source_release_catalog", ROOT / "scripts/build-source-release-catalog.py")
 checkpoint_reattester = load("reattest_apt_source_checkpoint", ROOT / "scripts/reattest-apt-source-checkpoint.py")
+tranche_packager = load("package_apt_source_tranches", ROOT / "scripts/package-apt-source-tranches.py")
 
 
 class SourceReleaseRehearsalTests(unittest.TestCase):
@@ -40,6 +41,73 @@ class SourceReleaseRehearsalTests(unittest.TestCase):
             self.assertEqual(checkpoint_reattester.checked_child(root, "good.rpm"), root / "good.rpm")
             with self.assertRaises(checkpoint_reattester.ReattestError):
                 checkpoint_reattester.checked_child(root, "../escape.rpm")
+
+    def test_final_signed_manifest_shape_is_count_and_signer_pinned(self):
+        row = {"source": "termux-main", "name": "fixture", "version": "1-1",
+               "architecture": "aarch64", "deb_sha256": "a" * 64,
+               "rpm_sha256_signed": "b" * 64, "rpm_size_signed": 1234,
+               "rpm_signer_fingerprint": "1D8B5476E72BA2A1FE0BA6D0B64671A2146E8389"}
+        manifest = {"artifact_state": "rpms-signed-and-hashed", "package_count": 1,
+                    "packages": [row]}
+        checked = checkpoint_reattester.validate_final_manifest(
+            manifest, 1, "1D8B5476E72BA2A1FE0BA6D0B64671A2146E8389"
+        )
+        self.assertEqual(len(checked), 1)
+        with self.assertRaisesRegex(checkpoint_reattester.ReattestError, "count differs"):
+            checkpoint_reattester.validate_final_manifest(
+                manifest, 470, "1D8B5476E72BA2A1FE0BA6D0B64671A2146E8389"
+            )
+        with self.assertRaisesRegex(checkpoint_reattester.ReattestError, "signer differs"):
+            checkpoint_reattester.validate_final_manifest(manifest, 1, "F" * 40)
+
+    def test_tranche_export_preserves_exact_signed_and_unsigned_hashes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = root / "cache" / "termux-main"
+            output = root / "output" / "termux-main"
+            cache.mkdir(parents=True)
+            output.mkdir(parents=True)
+            (cache / "fixture.rpm").write_bytes(b"unsigned fixture")
+            (output / "fixture.rpm").write_bytes(b"signed fixture")
+            unsigned_hash = tranche_packager.sha256(cache / "fixture.rpm")
+            signed_hash = tranche_packager.sha256(output / "fixture.rpm")
+            row = {"source": "termux-main", "name": "fixture", "version": "1-1",
+                   "architecture": "aarch64", "deb_sha256": "a" * 64,
+                   "rpm_filename": "fixture.rpm", "rpm_sha256_signed": signed_hash,
+                   "rpm_sha256_unsigned": unsigned_hash, "rpm_size_signed": 14,
+                   "deb_size": 12}
+            previous = {"packages": []}
+            checkpoint = {"converter_sha256": "c" * 64, "source_snapshots": {"termux-main": "snap"},
+                          "packages": {"termux-main/fixture/1-1/aarch64":
+                                       {"rpm_filename": "fixture.rpm",
+                                        "rpm_sha256_unsigned": unsigned_hash,
+                                        "batch_ids": ["batch-1"]}}}
+            schedule = {"jobs": [{"id": "job-0001", "batch_ids": ["batch-1"]},
+                                 {"id": "job-0002", "batch_ids": []},
+                                 {"id": "job-0003", "batch_ids": []}]}
+            manifest = {"arch": "aarch64", "source_registry": "fixture", "packages": [row]}
+            prior_artifact = {"id": 10, "run_id": 20, "digest": "sha256:" + "d" * 64,
+                              "name": "prior"}
+            paths = {}
+            for name, value in (("previous", previous), ("checkpoint", checkpoint),
+                                ("schedule", schedule), ("manifest", manifest),
+                                ("prior", prior_artifact)):
+                paths[name] = root / f"{name}.json"
+                paths[name].write_text(json.dumps(value))
+            args = type("Args", (), {
+                "manifest": paths["manifest"], "previous_manifest": paths["previous"],
+                "checkpoint": paths["checkpoint"], "schedule": paths["schedule"],
+                "cache_root": root / "cache", "output_root": root / "output",
+                "prior_artifact": paths["prior"], "export_root": root / "export",
+            })()
+            result = tranche_packager.export(args)
+            self.assertEqual(result["new_distinct_packages"], 1)
+            exported = json.loads((root / "export/job-0001-signed/tranche-manifest.json").read_text())
+            self.assertEqual(exported["packages"][0]["rpm_sha256_signed"], signed_hash)
+            self.assertEqual(exported["packages"][0]["rpm_sha256_unsigned"], unsigned_hash)
+            (cache / "fixture.rpm").write_bytes(b"corrupted")
+            with self.assertRaises(tranche_packager.TrancheError):
+                tranche_packager.export(args)
 
     def test_pruner_union_accepts_only_published_source_qualified_urls(self):
         with tempfile.TemporaryDirectory() as directory:

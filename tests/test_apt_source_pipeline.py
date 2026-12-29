@@ -24,8 +24,9 @@ class ResumablePipelineTests(unittest.TestCase):
         self.assertIn("--checkpoint \"$RUNNER_TEMP/reattested-checkpoint.json\" \\", stage)
         self.assertIn("--roll-forward \\", stage)
         signing = workflow.split("Sign staged output with an ephemeral key and verify source repos", 1)[1]
-        self.assertIn('rpm --import "$RUNNER_TEMP/prior-input/fixture-public.gpg"', signing)
-        self.assertIn('rpm --dbpath "$rpm_db" --import "$RUNNER_TEMP/prior-input/fixture-public.gpg"', signing)
+        self.assertIn('rpm --import "$PRIOR_ROOT/continuation-public.gpg"', signing)
+        self.assertIn('rpm --dbpath "$rpm_db" --import "$PRIOR_ROOT/continuation-public.gpg"', signing)
+        self.assertIn('rpm --dbpath "$signing_db" -K "$rpm_file"', signing)
         self.assertIn('rpm --dbpath "$rpm_db" -K "$rpm_file"', signing)
 
     def setUp(self):

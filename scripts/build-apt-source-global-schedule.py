@@ -15,11 +15,37 @@ PIPELINE = PLANNER.PIPELINE
 CANARY = PLANNER.CANARY
 
 
-def build_global_schedule(inventory: dict) -> dict:
+def build_global_schedule(inventory: dict, quarantine: list[dict] | None = None) -> dict:
     arch = inventory["arch"]
     converter_hash = PIPELINE.canonical_hash(inventory["converter_identity"])
     by_key: dict[str, tuple[str, dict]] = {}
-    root_rows = inventory.get("root_closures", [])
+    source_snapshots = inventory.get("source_snapshots", {})
+    active_quarantine = {
+        (row.get("source"), row.get("name"), row.get("version"),
+         row.get("architecture"), row.get("sha256"))
+        for row in (quarantine or [])
+        if row.get("source_snapshot_id") == source_snapshots.get(row.get("source"))
+    }
+    stale_quarantine = [row for row in (quarantine or [])
+                        if row.get("source_snapshot_id") != source_snapshots.get(row.get("source"))]
+    root_rows = []
+    quarantined_roots = []
+    for row in inventory.get("root_closures", []):
+        matches = [item for item in row["package_identities"]
+                   if (item["source"], item["name"], item["version"],
+                       item["architecture"], item["sha256"]) in active_quarantine]
+        if matches:
+            quarantined_roots.append({
+                "root": row["root"]["conversion_key"],
+                "reason": "previous-source-404-same-signed-snapshot",
+                "quarantined_identities": [
+                    {"source": item["source"], "name": item["name"], "version": item["version"],
+                     "architecture": item["architecture"], "sha256": item["sha256"]}
+                    for item in matches
+                ],
+            })
+            continue
+        root_rows.append(row)
     root_contexts: dict[str, set[str]] = {}
     edges: set[tuple[str, str]] = set()
     roots: list[dict] = []
@@ -226,6 +252,8 @@ def build_global_schedule(inventory: dict) -> dict:
         "converter_identity_sha256": converter_hash,
         "limits": limits, "batches": batches, "jobs": jobs,
         "root_closures": roots, "verified_prior_conversion_keys": sorted(prior),
+        "quarantined_roots": quarantined_roots,
+        "stale_quarantine_records": stale_quarantine,
         "hard_cap_deferred_packages": [hard_cap_packages[key] for key in sorted(hard_cap_packages)],
         "inventory_deferred_roots": inventory.get("deferred", []),
         "deferred": deferred,
@@ -233,6 +261,7 @@ def build_global_schedule(inventory: dict) -> dict:
             "root_batches_before_dedup": inventory.get("totals", {}).get("planned_batches", 0),
             "root_jobs_before_dedup": inventory.get("totals", {}).get("planned_jobs", 0),
             "inventory_deferred_roots": len(inventory.get("deferred", [])),
+            "source_404_quarantined_roots": len(quarantined_roots),
             "hard_cap_deferred_unique_packages": len(hard_cap_packages),
             "root_package_references_before_dedup": total_root_refs,
             "root_deb_bytes_before_dedup": root_bytes,
@@ -255,9 +284,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory-plan", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--quarantine-json", type=Path,
+                        help="optional exact-identity 404 ledger scoped to signed source snapshots")
     args = parser.parse_args()
     inventory = json.loads(args.inventory_plan.read_text())
-    result = build_global_schedule(inventory)
+    quarantine = json.loads(args.quarantine_json.read_text()) if args.quarantine_json else []
+    result = build_global_schedule(inventory, quarantine)
     PIPELINE.atomic_json(args.out.resolve(), result)
     print(json.dumps(result["totals"], sort_keys=True))
     return 0
