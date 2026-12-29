@@ -227,10 +227,13 @@ jobs:
           selected=[]
           for lane in manifest['lanes']:
             schedule=json.load(open(root/'lanes'/lane['schedule_file']))
-            matches=[p for batch in schedule['batches'] for p in batch['packages']
-              if p['source']=='termux-main' and p['name']=='wakatime-cli']
+            by_key={p['conversion_key']:p for batch in schedule['batches']
+              for p in batch['packages']}
+            matches=[by_key[item['root']] for item in schedule['root_closures']
+              if item['root'] in by_key and by_key[item['root']]['source']=='termux-main'
+              and by_key[item['root']]['name']=='wakatime-cli']
             if matches:
-              if len(matches)!=1: raise SystemExit('Wakatime appears more than once in its lane')
+              if len(matches)!=1: raise SystemExit('Wakatime has multiple distinct root closures')
               selected.append((lane,schedule,matches[0]))
           if len(selected)!=1: raise SystemExit('Wakatime does not have one unique historical lane')
           lane,schedule,candidate=selected[0]
@@ -241,8 +244,11 @@ jobs:
           htop_selected=[]
           for htop_lane in manifest['lanes']:
             htop_schedule=json.load(open(root/'lanes'/htop_lane['schedule_file']))
-            htop_matches=[p for batch in htop_schedule['batches'] for p in batch['packages']
-              if p['source']=='termux-main' and p['name']=='htop']
+            htop_by_key={p['conversion_key']:p for batch in htop_schedule['batches']
+              for p in batch['packages']}
+            htop_matches=[htop_by_key[item['root']] for item in htop_schedule['root_closures']
+              if item['root'] in htop_by_key and htop_by_key[item['root']]['source']=='termux-main'
+              and htop_by_key[item['root']]['name']=='htop']
             if htop_matches:
               if len(htop_matches)!=1: raise SystemExit('htop appears more than once in its lane')
               htop_selected.append((htop_lane,htop_schedule,htop_matches[0]))

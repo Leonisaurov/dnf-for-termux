@@ -94,10 +94,19 @@ after undo. The workflow stopped before the dbus/libunbound pair because
 `libunbound` was already in the exact bootstrap, a test assumption corrected
 in a separate dbus transaction.
 
-Run `52484652480` reached the actual PRoot and verified `dnf5 version
-5.4.2.1`, but stopped in host-side test-RPM selection: the broad
-`dbus-*.rpm` glob also matched `dbus-glib`, so its one-NEVRA assertion failed
-before guest installation. The workflow now filters by the RPM header's exact
-`NAME=dbus`, requires one signed package, and is queued for a fresh run.
-Until that run passes, the dbus/libunbound install/undo interaction remains
-unverified.
+Run `52485642182`, job `162370810780`, passed on the exact catalog and
+bootstrap artifacts above. The pinned native x86_64 Termux Runtime PRoot ran
+`dnf5 version 5.4.2.1`, confirmed `libunbound-1.26.3-1.x86_64` was already
+installed and `dbus` was absent, then installed signed
+`dbus-1.16.6-0.x86_64` from the local signed repository. The actual
+`/data/data/com.termux/files/usr/bin/dbus-daemon --version` printed
+`D-Bus Message Bus Daemon 1.16.6`. DNF history undo removed dbus and retained
+libunbound; the sorted installed NEVRA inventory matched before and after.
+`usr/var/run` remained `0700 10001:10001` before install, after install,
+and after undo.
+
+The dbus post-install scriptlet emitted `dbus-uuidgen: not found`, while the
+RPM transaction returned success and the daemon executable worked. That
+scriptlet command/path remains a package-level follow-up; this run proves the
+shared-directory and DNF transaction behavior, not a fully clean dbus
+post-install lifecycle.
