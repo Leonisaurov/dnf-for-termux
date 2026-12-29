@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "input_artifact": {
+    "id": 18105719639,
+    "sha256": "76b10fa88dd1d315acd4a564f0564c001d94275cb0566b1408aca0c521255b91",
+    "run_id": 52431718332,
+    "schedule_sha256": "e0c13400f778397e5abc58d7faea992d99994bbee10e364b8324b8b5330b4423",
+    "converter_identity_sha256": "5d5458fd9d6029d0a99228ed3fddb6b205952ed158bcd9067d4dd871c9dbb3f7",
+    "manifest_signer_fingerprint": "6A7DDA303415368E2A57A6BC552ABC019A64E50C"
+  },
+  "arch": "aarch64",
+  "box2d": {
+    "termux-main": {
+      "version": "3.2.0-1",
+      "architecture": "aarch64",
+      "deb_sha256": "ea44407f7ab079b0d613aa360b31d5244353ae7dc2bb7777156769a32069d3e5",
+      "inrelease_sha256": "15008a99620d0b13ec8be519eb3b12e65ddaa2d1d06c933035417fc3a088aaf2",
+      "index_sha256": "b7bceef58f39d1b392fde55c79d11b6d958bfbe95b14ea6f3ce4319b1b3cd099",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C"
+    },
+    "termux-x11": {
+      "version": "3.2.0",
+      "architecture": "aarch64",
+      "deb_sha256": "eaadbcf6b80f45c1a412f033e9dd3dcfe66c2bfdfa802f3caf0c8b7ee23452a0",
+      "inrelease_sha256": "44980f7a0d73b9eb2b1496ceef4a6b5515683d6c252be49002667d31cdcbd13e",
+      "index_sha256": "b9208343b0ecb330aed3228e85268c2fc7c26d63c5dd54d18f6b20dde19be2e9",
+      "key_fingerprint": "CC72CF8BA7DBFA0182877D045A897D96E57CF20C"
+    }
+  },
+  "release_contract": {
+    "max_assets_per_release": 900,
+    "max_asset_bytes": 2147483648,
+    "rehearsal_tag": "dnf5-aarch64-rehearsal-001",
+    "repository": "Leonisaurov/dnf-for-termux"
+  }
+}

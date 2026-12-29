@@ -287,4 +287,5 @@ jobs:
           python3 scripts/prune-rpm-release-assets.py \
             --repository "$GITHUB_REPOSITORY" \
             --catalog staging/rpm/catalog.json \
+            --retained-catalog previous/catalog.json \
             --retain-days 14
