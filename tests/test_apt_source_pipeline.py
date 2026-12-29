@@ -17,6 +17,15 @@ SPEC.loader.exec_module(PIPELINE)
 
 
 class ResumablePipelineTests(unittest.TestCase):
+    def test_catalog_continuation_rolls_forward_reattested_snapshot_and_imports_prior_public_key(self):
+        workflow = (ROOT / ".github/workflows/dnf-arm64-catalog-continuation.yml").read_text()
+        stage = workflow.split("Execute three bounded current ARM64 jobs with failure ledgers", 1)[1]
+        stage = stage.split("- name:", 1)[0]
+        self.assertIn("--checkpoint \"$RUNNER_TEMP/reattested-checkpoint.json\" \\", stage)
+        self.assertIn("--roll-forward \\", stage)
+        signing = workflow.split("Sign staged output with an ephemeral key and verify source repos", 1)[1]
+        self.assertIn('rpm --import "$RUNNER_TEMP/prior-input/fixture-public.gpg"', signing)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

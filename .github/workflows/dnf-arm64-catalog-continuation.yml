@@ -148,6 +148,7 @@ jobs:
             python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id "$job_id" \
               --work "$RUNNER_TEMP/global-work" --out "$RUNNER_TEMP/global-out" \
               --checkpoint "$RUNNER_TEMP/reattested-checkpoint.json" \
+              --roll-forward \
               --max-packages 16 --max-deb-bytes 1048576 \
               --max-single-package-bytes 8388608 --max-job-deb-bytes 67108864 \
               --continue-on-batch-error --failure-report "$RUNNER_TEMP/$job_id-failures.json" \
@@ -211,6 +212,10 @@ jobs:
           test -n "$key_fpr"
           gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/continuation-public.gpg"
           rpm --import "$RUNNER_TEMP/continuation-public.gpg"
+          # The preflight reads old, already re-attested RPM headers as well as
+          # newly converted ones. Import only the exact prior fixture public
+          # key whose manifest and RPM signatures were verified above.
+          rpm --import "$RUNNER_TEMP/prior-input/fixture-public.gpg"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
           mapfile -d '' rpms < <(find "$RUNNER_TEMP/global-out" -type f -name '*.rpm' -print0)
