@@ -5,6 +5,90 @@
       "claims": [
         {
           "architecture": "x86_64",
+          "deb_sha256": "cc1490b7079896f8bbf044915ac682106be5bae94b0f7edabef8eed457602f43",
+          "name": "libglvnd-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.7.0-1"
+        },
+        {
+          "architecture": "all",
+          "deb_sha256": "b3d8464a6e07cb85e7e707ab33ce490f8318f20d4ea94b0e6ce055f501600dce",
+          "name": "mesa-dev-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "24.2.6"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/include/GL"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "b22a4cd2a8b96a94cb5816cfbd101688f6fe14d4617c94935709a957988576aa",
+          "name": "libomxil-bellagio-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "0.9.3"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "1f28cd7d91f5ff4925a3a0f7922799db8e5ab2c18e86c8a0a2cfd0c01b976721",
+          "name": "libomxil-bellagio-glibc-static",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "0.9.3"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/lib/bellagio"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "b22a4cd2a8b96a94cb5816cfbd101688f6fe14d4617c94935709a957988576aa",
+          "name": "libomxil-bellagio-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "0.9.3"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "1f28cd7d91f5ff4925a3a0f7922799db8e5ab2c18e86c8a0a2cfd0c01b976721",
+          "name": "libomxil-bellagio-glibc-static",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "0.9.3"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/lib/omxloaders"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "85271c23ad0db60d327565491b70c4b65c04c1ff9bdd1614d4f823adc6312fba",
+          "name": "libxinerama-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "1.1.5"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "bdfb7ecee961e49b18d9eca138235335904a8ecc79717861fb5295d1930a95c8",
+          "name": "libblkid-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "2.42.1"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/share/man/man3"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
           "deb_sha256": "4720f36e62a38accc3b6851215d876830f677a26a864f25e55eb4ca67ef9bee8",
           "name": "which-glibc",
           "source": "termux-glibc",

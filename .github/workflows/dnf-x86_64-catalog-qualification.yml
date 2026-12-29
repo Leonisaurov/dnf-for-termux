@@ -25,8 +25,10 @@ on:
       - scripts/seed-verified-x86-resume.py
       - scripts/extend-apt-source-inventory.py
       - scripts/select-apt-source-root-expansion.py
+      - scripts/scan-apt-source-directory-conflicts.py
       - tests/test_dbus_scriptlet_translation.py
       - tests/test_apt_source_root_expansion.py
+      - tests/test_apt_source_directory_conflict_scan.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
       - tests/test_apt_source_lanes.py
@@ -74,6 +76,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_termux_bootstrap_directory_policy.py' -v
           python3 -m unittest discover -s tests -p 'test_rpm_bootstrap_directory_modes.py' -v
           python3 -m unittest tests.test_apt_coinstall_directory_policy -v
+          python3 -m unittest tests.test_apt_source_directory_conflict_scan -v
           python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner \
             tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_apt_source_lanes \
             tests.test_stage_apt_source_job tests.test_bootstrap_project_stack -v
@@ -233,6 +236,12 @@ jobs:
             --evidence "$work/source-directory-metadata.json" \
             --deb-dir "$work/verified-conflict-debs" \
             --selected-closures "$work/scaled-current-closures.json"
+          python3 scripts/scan-apt-source-directory-conflicts.py \
+            --selected-closures "$work/scaled-current-closures.json" \
+            --sources config/termux-apt-sources.json \
+            --baseline config/termux-bootstrap-shared-directories-x86_64.tsv \
+            --active-policy "$work/active-coinstall-directory-policy.json" \
+            --out "$work/source-directory-conflict-scan.json"
           python3 scripts/build-apt-source-lanes.py \
             --inventory-plan "$work/scaled-current-closures.json" --out-dir "$work/lanes"
           python3 - "$work" <<'PY'
@@ -850,6 +859,7 @@ jobs:
                         extra-root-selection.json expanded-current-closures.json \
                         scaled-root-selection.json scaled-current-closures.json \
                         active-coinstall-directory-policy.json source-directory-metadata.json \
+                        source-directory-conflict-scan.json \
                         x86-catalog-public.asc x86-catalog-signer.txt; do
               [ ! -f "$work/$file" ] || cp "$work/$file" "$export/state/"
             done

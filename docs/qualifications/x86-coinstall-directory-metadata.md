@@ -275,3 +275,39 @@ only old `util-linux-glibc` versions, not `which-glibc`. This exact path/pair
 is now in the policy, still subject to selected-closure verification and the
 unchanged file collision gate. The 327 batches completed, but signing and
 runtime did not run in this attempt.
+
+## Whole-tranche source directory preflight
+
+To stop discovering one source mode conflict per expensive conversion run, I
+scanned the exact 327 package identities from the immutable selected-closure
+evidence for run `52498281275`. The scanner reverified each exact DEB size and
+SHA-256 against its current signed APT index, then read directory modes from
+the DEB `data.tar` payloads. It found 24 shared paths with differing source
+modes: 11 paths already present in the 659-path bootstrap filesystem
+baseline, and 13 non-baseline paths covered by the explicit x86 exclusion
+policy. The preflight now runs before conversion and fails if the observed
+non-baseline path set differs from that policy.
+
+The new source-backed non-baseline paths are:
+
+| Path | Signed source pair used as the mode-conflict witness |
+| --- | --- |
+| `/data/data/com.termux/files/usr/glibc/include/GL` | `libglvnd-glibc 1.7.0-1` (`0700`) and `mesa-dev-glibc 24.2.6` (`0755`) |
+| `/data/data/com.termux/files/usr/glibc/lib/bellagio` | `libomxil-bellagio-glibc 0.9.3` (`0700`) and `libomxil-bellagio-glibc-static 0.9.3` (`0755`) |
+| `/data/data/com.termux/files/usr/glibc/lib/omxloaders` | `libomxil-bellagio-glibc 0.9.3` (`0700`) and `libomxil-bellagio-glibc-static 0.9.3` (`0755`) |
+| `/data/data/com.termux/files/usr/glibc/share/man/man3` | `libxinerama-glibc 1.1.5` (`0700`) and `libblkid-glibc 2.42.1` (`0755`) |
+
+For these pairs, signed index metadata resolves them together (including the
+static/dynamic dependency pairs), and direct DEB listings showed no shared
+non-directory payload paths. The normal all-RPM file collision preflight is
+unchanged and still rejects any non-identical file or symlink collision.
+Together with the previously listed `bin`, `share`, `include`, `pkgconfig`,
+and `man` cases, the selected 327-package scan now has no uncovered
+non-baseline directory mode conflict.
+
+Machine-readable scan: [`x86_64-327-source-directory-mode-scan.json`](evidence/x86_64-327-source-directory-mode-scan.json), SHA-256
+`f20075753a1791b539e5c715a441eda0d6d28919fa0d53798f4c4fcac06e8a53`. It
+records all 327 verified DEB identities, 167,586,548 bytes, signed source
+index proofs, and 1,391 exact directory claims across the 24 conflicting
+paths. This scan is evidence for the selected source snapshot, not a claim
+that future indexes or package tranches have the same conflict set.
