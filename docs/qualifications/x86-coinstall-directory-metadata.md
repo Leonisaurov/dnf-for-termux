@@ -242,3 +242,23 @@ policy now pins this second exact path and pair. As above, the new policy
 changes converter identity, so neither failed run's RPM bytes are reused as
 outputs. Signing, actual Bionic transaction, and broader tranche coverage
 remain pending.
+
+The next policy-qualified rerun found a third conflict. Run
+`52496081506`, job `162405990524`, completed the 327 conversions and passed
+the baseline header gate, then stopped before signing at:
+
+```
+shared directory metadata conflict at /data/data/com.termux/files/usr/glibc/include:
+libxshmfence-glibc-1.3.3-0 mode=40700 root:root vs libuuid-glibc-2.42.1-0 mode=40755 root:root
+```
+
+Both exact DEBs were verified from the same signed `termux-glibc` index.
+`libuuid-glibc 2.42.1` has SHA-256
+`4ceefff6f7133681596266bc7db5081d6b6037fbaf163d3c7307048946a306d5`, depends
+on `glibc`, and declares no Conflicts, Breaks, or Replaces. The already
+verified `libxshmfence-glibc` also depends on `glibc` and declares none. Their
+payloads have no shared non-directory paths. The exact source DEB metadata
+also shows a second mode disagreement at `/usr/glibc/lib/pkgconfig`; the
+policy now records both paths for this exact pair. These policy additions
+change converter identity. A fresh conversion/signing/runtime gate is
+pending.
