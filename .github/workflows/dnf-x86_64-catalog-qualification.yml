@@ -170,7 +170,7 @@ jobs:
           summary={k:v for k,v in manifest.items() if k!='lanes'}
           summary['lanes']=[{k:v for k,v in item.items() if k!='schedule'} for item in manifest['lanes']]
           (root/'selected-lane-manifest.json').write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'legacy_exact_roots':legacy['matched_root_count'],
+          print(json.dumps({'legacy_exact_roots':len(legacy['root_closures']),
             'lane_count':len(manifest['lanes']),'schedule_totals':manifest['totals'],
             'wakatime_lane':lane['id']},sort_keys=True))
           PY
