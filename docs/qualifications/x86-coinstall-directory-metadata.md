@@ -36,3 +36,43 @@ request for the already-installed dependency correctly produced no history
 transaction. The initial harness incorrectly expected a second transaction
 ID. The check now records that no-op and undoes the single dependency-closed
 transaction. This is a harness correction, not a package conversion failure.
+
+## Completed x86 qualification
+
+Run `52480137807`, job `162352385672`, passed on branch head
+`7d473aff1f738cf74d46edd9741f83ee086b6984`. The signed-index plan selected
+108 historical roots plus 17 exact current-index roots (`hello`, `bc`, `figlet`,
+`tree`, `which`, `jq`, `less`, `nano`, `unzip`, `zip`, `dialog`, `ripgrep`,
+`fd`, `toilet`, `curl`, `wget`, `procps`). The planner produced 125 schedulable
+roots and 149 unique conversion identities (84,999,596 DEB bytes): 149 of 149
+batches completed, zero failed batches, zero rejected roots, and zero deferred
+conversions. The complete RPM-header conflict gate passed.
+
+The pinned native x86_64 Termux Runtime PRoot ran `dnf5` with network isolation
+and explicitly enabled only the signed local `termux-main` and `termux-glibc`
+repositories. WakaTime `2.28.5` installed, printed `2.28.5`, and was removed by
+`dnf5 history undo`. The new `hello` RPM installed, printed
+`hello (GNU Hello) 2.12.3`, and was removed by history undo. Sorted installed
+NEVRA lists matched before and after each undo.
+
+For the directory conflict gate, the four exact paths listed above were seeded
+to `0755` inside the disposable PRoot fixture. Both
+`dnf5 --assumeyes --disablerepo='*' --enablerepo=termux-main,termux-glibc install libx11-glibc`
+then `install libx11-glibc-static`, and the reverse request order passed. The
+static RPM brings in the dynamic RPM as a dependency, so the reverse request
+sequence correctly treated the second dynamic request as already installed
+and undid the single dependency-closed transaction. Before/after install and
+undo snapshots remained `0755 10001:10001` for all four paths in both orders.
+This is a PRoot observation with test-seeded modes; it is not a physical-device
+or SELinux-enforcing MicroVM result.
+
+The staged signed RPM artifact is `18126449566`,
+`sha256:50f7af6c2ed12590d83b11724cf5e1381280774c0981d2dd01a5eb6552aec347`.
+Its ephemeral qualification signer fingerprint is
+`E66AB0F6456BF1512A20540D503D0B2F95575F21`. State artifact
+`18128415135` has digest
+`sha256:bb5dd1a56a90d97434bd53122d1184894c235fffba10b051530435110382530e`;
+evidence artifact `18128405131` has digest
+`sha256:37428bf24e621d87d26c8abc07b17b69a144dec18a412bd233d01b4a93d4a0c3`.
+These are qualification artifacts, not a production release or published
+repository update.
