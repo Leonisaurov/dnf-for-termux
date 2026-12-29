@@ -1,0 +1,164 @@
+name: DNF x86 legacy directory-mode repro
+
+on:
+  push:
+    branches:
+      - qualify/x86-directory-policy-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-legacy-directory-runtime.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  legacy-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+      LEGACY_CATALOG_ARTIFACT_ID: "18120763107"
+      LEGACY_CATALOG_ARTIFACT_SHA256: 39f5bfc8fa09c7e15f54702c3931c0327fce0952a2766fe1ed0663f6ad231497
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native PRoot runtime prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential libtalloc-dev pkg-config libarchive-tools \
+            rpm gpg unzip zip curl ca-certificates xz-utils file sqlite3
+      - name: Fetch exact legacy catalog and qualified bootstrap artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          old="$RUNNER_TEMP/x86-legacy-catalog.zip"
+          bootstrap="$RUNNER_TEMP/x86-bootstrap-artifact.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${LEGACY_CATALOG_ARTIFACT_ID}/zip" > "$old"
+          echo "$LEGACY_CATALOG_ARTIFACT_SHA256  $old" | sha256sum --check
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap"
+          echo "$BOOTSTRAP_ARTIFACT_SHA256  $bootstrap" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/x86-legacy-catalog" "$RUNNER_TEMP/x86-bootstrap-artifact"
+          unzip -q "$old" -d "$RUNNER_TEMP/x86-legacy-catalog"
+          unzip -q "$bootstrap" -d "$RUNNER_TEMP/x86-bootstrap-artifact"
+          archive="$(find "$RUNNER_TEMP/x86-bootstrap-artifact" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          cp "$archive" "$RUNNER_TEMP/bootstrap-x86_64.zip"
+          old_rpm="$(find "$RUNNER_TEMP/x86-legacy-catalog" -type f -name 'wakatime-cli-2.28.5-0.x86_64.rpm' -print -quit)"
+          public_key="$(find "$RUNNER_TEMP/x86-legacy-catalog" -type f -name x86-catalog-public.asc -print -quit)"
+          test -n "$old_rpm" && test -n "$public_key"
+          db="$RUNNER_TEMP/legacy-host-rpmdb"
+          mkdir -p "$db"
+          rpm --dbpath "$db" --initdb
+          rpm --dbpath "$db" --import "$public_key"
+          rpm --dbpath "$db" -K "$old_rpm"
+          echo "$old_rpm" > "$RUNNER_TEMP/legacy-rpm-path.txt"
+          echo "$public_key" > "$RUNNER_TEMP/legacy-key-path.txt"
+      - name: Checkout pinned native Termux Runtime PRoot
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Provision x86_64 Bionic and run old install, execute, undo
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/x86-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          test -e "$rootfs/system/bin/linker64"
+          unzip -oq "$RUNNER_TEMP/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$RUNNER_TEMP/x86-legacy-symlinks.log"
+          rm -f "$prefix/SYMLINKS.txt"
+          db="$prefix/var/lib/rpm/rpmdb.sqlite"
+          echo "$RPMDB_SHA256  $db" | sha256sum --check
+          old_rpm="$(cat "$RUNNER_TEMP/legacy-rpm-path.txt")"
+          public_key="$(cat "$RUNNER_TEMP/legacy-key-path.txt")"
+          catalog_root="$(dirname "$(dirname "$old_rpm")")"
+          repo_prefix="$prefix/tmp/dnf-x86-legacy-signed"
+          mkdir -p "$repo_prefix"
+          for source in "$catalog_root"/termux-*; do
+            [ -d "$source" ] || continue
+            cp -a "$source" "$repo_prefix/"
+          done
+          cp "$public_key" "$repo_prefix/public.asc"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-x86-legacy-signed/public.asc
+          repo_ids=()
+          for source in "$repo_prefix"/termux-*; do
+            [ -d "$source" ] || continue
+            name="$(basename "$source")"
+            cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
+          [$name]
+          name=$name immutable legacy signed catalog
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-legacy-signed/$name
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-legacy-signed/public.asc
+          EOF
+            repo_ids+=("$name")
+          done
+          test "${#repo_ids[@]}" -gt 0
+          enabled_repos="$(IFS=,; echo "${repo_ids[*]}")"
+          before="$RUNNER_TEMP/x86-legacy-dirs-before.txt"
+          installed="$RUNNER_TEMP/x86-legacy-dirs-after-install.txt"
+          undone="$RUNNER_TEMP/x86-legacy-dirs-after-undo.txt"
+          stat_cmd='stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc'
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$before"
+          grep -Ec '^755 0:0 ' "$before" | grep -Fx '4'
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" install wakatime-cli \
+            2>&1 | tee "$RUNNER_TEMP/x86-legacy-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/wakatime-cli --version \
+            | tee "$RUNNER_TEMP/x86-legacy-execute.txt"
+          grep -E '[0-9]+\.[0-9]+' "$RUNNER_TEMP/x86-legacy-execute.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$installed"
+          grep -Ec '^700 0:0 ' "$installed" | grep -Fx '4'
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-legacy-nevra-before-undo.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
+            | tee "$RUNNER_TEMP/x86-legacy-history.txt"
+          history_id="$(awk '/^[[:space:]]*[0-9]+[[:space:]]/ {gsub(/^[[:space:]]+/, ""); print $1; exit}' "$RUNNER_TEMP/x86-legacy-history.txt")"
+          test -n "$history_id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" history undo "$history_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-legacy-undo.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q wakatime-cli; then
+            echo 'legacy Wakatime package remained after undo' >&2
+            exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-legacy-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-legacy-nevra-before-undo.txt" "$RUNNER_TEMP/x86-legacy-nevra-after-undo.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$stat_cmd" | tee "$undone"
+          grep -Ec '^700 0:0 ' "$undone" | grep -Fx '4'
+          diff -u "$installed" "$undone"
+          if diff -q "$before" "$installed"; then
+            echo 'legacy package unexpectedly preserved baseline directory modes' >&2
+            exit 1
+          fi
+      - name: Upload runtime mode comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-legacy-directory-runtime-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-legacy-*.txt
+          if-no-files-found: error
+          retention-days: 14
