@@ -61,7 +61,42 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             payload = self.make_payload(Path(temporary))
             result = APT.package_paths(payload, set(), "hello-tur", "x86_64")
-        self.assertIn('%dir "/data/data/com.termux/files/usr/bin"', result)
+        self.assertNotIn('%dir "/data/data/com.termux/files/usr/bin"', result)
+
+    def test_x86_shared_baseline_is_separate_complete_filesystem_policy(self):
+        modes = APT.bootstrap_shared_directory_modes("x86_64")
+        prefix = "/data/data/com.termux/files/usr"
+        self.assertEqual(len(modes), 659)
+        self.assertEqual(modes[prefix], 0o755)
+        self.assertEqual(modes[prefix + "/bin"], 0o755)
+        self.assertEqual(modes[prefix + "/share"], 0o755)
+        self.assertEqual(modes[prefix + "/share/doc"], 0o755)
+        self.assertNotIn(prefix + "/lib/terminfo", modes)
+        self.assertEqual(len(APT.bootstrap_owned_directories("x86_64")), 4)
+
+    def test_x86_conversion_omits_shared_dirs_but_keeps_package_specific_dir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            payload = self.make_payload(Path(temporary))
+            result = APT.package_paths(payload, set(), "hello-tur", "x86_64")
+        self.assertNotIn('"/data/data/com.termux/files/usr"', result)
+        self.assertNotIn('"/data/data/com.termux/files/usr/bin"', result)
+        self.assertNotIn('"/data/data/com.termux/files/usr/share/doc"', result)
+        self.assertIn('%dir "/data/data/com.termux/files/usr/share/doc/hello-tur"', result)
+
+    def test_x86_shared_policy_digest_drift_fails_closed(self):
+        policy_path = APT.BOOTSTRAP_TARGET_POLICY
+        policy = json.loads(policy_path.read_text())
+        shared_path = policy_path.parent / policy["targets"]["x86_64"]["shared_directories_file"]
+        with tempfile.TemporaryDirectory() as temporary:
+            copy = Path(temporary) / shared_path.name
+            copy.write_bytes(shared_path.read_bytes() + b"/tampered\n")
+            policy["targets"]["x86_64"]["shared_directories_file"] = copy.name
+            alternate_policy = Path(temporary) / "policy.json"
+            alternate_policy.write_text(json.dumps(policy))
+            with mock.patch.object(APT, "BOOTSTRAP_TARGET_POLICY", alternate_policy), \
+                 mock.patch.object(APT, "BOOTSTRAP_TARGET_POLICY_SHA256", hashlib.sha256(alternate_policy.read_bytes()).hexdigest()):
+                with self.assertRaisesRegex(APT.ConversionError, "shared-directory policy changed"):
+                    APT.bootstrap_shared_directories("x86_64")
 
     def test_x86_policy_pins_transaction_qualified_bootstrap_and_rpmdb(self):
         policy = json.loads(APT.BOOTSTRAP_TARGET_POLICY.read_text())['targets']['x86_64']

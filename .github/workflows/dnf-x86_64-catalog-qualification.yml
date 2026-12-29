@@ -4,16 +4,20 @@ on:
   push:
     branches:
       - feat/x86-catalog-policy-2026-12-29
+      - qualify/x86-directory-policy-2026-12-29
     paths:
       - .github/workflows/dnf-x86_64-catalog-qualification.yml
       - .github/scripts/restore-bootstrap-symlinks.py
       - config/termux-bootstrap-target-policy.json
       - config/termux-bootstrap-owned-directories-x86_64.txt
+      - config/termux-bootstrap-shared-directories-x86_64.tsv
       - scripts/termux-apt-to-rpm.py
+      - scripts/check-rpm-bootstrap-directory-modes.py
       - scripts/plan-apt-source-inventory.py
       - scripts/resume-apt-source-pipeline.py
       - scripts/run-apt-source-lane.py
       - tests/test_termux_bootstrap_directory_policy.py
+      - tests/test_rpm_bootstrap_directory_modes.py
       - tests/test_apt_source_lanes.py
   workflow_dispatch:
 
@@ -31,8 +35,11 @@ jobs:
       BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
       BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
       RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
-      TARGET_POLICY_SHA256: 643727e5ae4fda56c847481ae1723e8e7bc561d50f1d5af452c3de1d34666079
+      TARGET_POLICY_SHA256: 256f269cf8b62645aaccf93abd3d7f65c2f33a09d25eecb09f263df4e0baa515
       X86_ROSTER_SHA256: d11faa68b993b8ab75f9e633f5e6891c2d3c8e241119beb3dd89a7a95d283887
+      X86_SHARED_DIRECTORY_SHA256: 57e625b26139ce31012e86507b56f0738fedfbdb83eaa6460a0940536a6bdb62
+      LEGACY_CATALOG_ARTIFACT_ID: "18120763107"
+      LEGACY_CATALOG_ARTIFACT_SHA256: 39f5bfc8fa09c7e15f54702c3931c0327fce0952a2766fe1ed0663f6ad231497
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated conversion and signing tools
@@ -44,21 +51,45 @@ jobs:
       - name: Test architecture-specific bootstrap policy and pipeline
         run: |
           python3 -m unittest discover -s tests -p 'test_termux_bootstrap_directory_policy.py' -v
+          python3 -m unittest discover -s tests -p 'test_rpm_bootstrap_directory_modes.py' -v
           python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner \
             tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_apt_source_lanes \
             tests.test_stage_apt_source_job -v
+      - name: Prove the immutable legacy Wakatime RPM fails the new baseline gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          outer="$RUNNER_TEMP/x86-legacy-catalog.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${LEGACY_CATALOG_ARTIFACT_ID}/zip" > "$outer"
+          echo "$LEGACY_CATALOG_ARTIFACT_SHA256  $outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/x86-legacy-catalog"
+          unzip -q "$outer" -d "$RUNNER_TEMP/x86-legacy-catalog"
+          old_rpm="$(find "$RUNNER_TEMP/x86-legacy-catalog" -type f -name 'wakatime-cli-2.28.5-0.x86_64.rpm' -print -quit)"
+          test -n "$old_rpm"
+          if python3 scripts/check-rpm-bootstrap-directory-modes.py \
+              config/termux-bootstrap-shared-directories-x86_64.tsv "$old_rpm" \
+              > "$RUNNER_TEMP/x86-legacy-header-gate.txt" 2>&1; then
+            echo 'immutable legacy signed Wakatime RPM unexpectedly passed the corrected baseline gate' >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/x86-legacy-header-gate.txt"
+          test "$(grep -c 'bootstrap baseline 0755' "$RUNNER_TEMP/x86-legacy-header-gate.txt")" -ge 4
       - name: Verify x86 bootstrap provenance and plan current signed indexes
         run: |
           set -euo pipefail
-          python3 - "$TARGET_POLICY_SHA256" "$X86_ROSTER_SHA256" "$BOOTSTRAP_INNER_SHA256" "$RPMDB_SHA256" <<'PY'
+          python3 - "$TARGET_POLICY_SHA256" "$X86_ROSTER_SHA256" "$X86_SHARED_DIRECTORY_SHA256" "$BOOTSTRAP_INNER_SHA256" "$RPMDB_SHA256" <<'PY'
           import hashlib,json,sys
           from pathlib import Path
           policy_path=Path('config/termux-bootstrap-target-policy.json')
           policy=json.loads(policy_path.read_text())['targets']['x86_64']
-          policy_sha,roster_sha,archive_sha,rpmdb_sha=sys.argv[1:]
+          policy_sha,roster_sha,shared_sha,archive_sha,rpmdb_sha=sys.argv[1:]
           assert hashlib.sha256(policy_path.read_bytes()).hexdigest()==policy_sha
           assert policy['status']=='verified'
           assert policy['owned_directories_sha256']==roster_sha
+          assert policy['shared_directories_sha256']==shared_sha
+          assert policy['shared_directory_count']==659
           assert policy['bootstrap_inner_sha256']==archive_sha
           assert policy['rpmdb_sha256']==rpmdb_sha
           assert policy['bootstrap_artifact_run_id']==int(__import__('os').environ['BOOTSTRAP_RUN_ID'])
@@ -149,6 +180,16 @@ jobs:
           print(json.dumps({'completed_batches':report['completed_batch_count'],
             'failed_batches':report['failed_batch_count'],'wakatime_rpm':files[0].name},sort_keys=True))
           PY
+      - name: Enforce exact x86 bootstrap directory metadata in every converted RPM
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-catalog"
+          choice="$work/lane-selection.json"
+          lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
+          mapfile -d '' rpms < <(find "$work/out-x86_64/$lane_id" -type f -name '*.rpm' -print0)
+          test "${#rpms[@]}" -gt 0
+          python3 scripts/check-rpm-bootstrap-directory-modes.py \
+            config/termux-bootstrap-shared-directories-x86_64.tsv "${rpms[@]}"
       - name: Sign staged RPMs and source metadata with an ephemeral key
         run: |
           set -euo pipefail
@@ -315,6 +356,9 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/x86-nevra-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c \
+            'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc' \
+            | tee "$RUNNER_TEMP/x86-shared-directories-before.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" install wakatime-cli \
             2>&1 | tee "$RUNNER_TEMP/x86-dnf-install.txt"
@@ -322,6 +366,10 @@ jobs:
             /data/data/com.termux/files/usr/bin/wakatime-cli --version \
             | tee "$RUNNER_TEMP/x86-wakatime-execution.txt"
           grep -E '[0-9]+\.[0-9]+' "$RUNNER_TEMP/x86-wakatime-execution.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c \
+            'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc' \
+            | tee "$RUNNER_TEMP/x86-shared-directories-after-install.txt"
+          diff -u "$RUNNER_TEMP/x86-shared-directories-before.txt" "$RUNNER_TEMP/x86-shared-directories-after-install.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
             | tee "$RUNNER_TEMP/x86-dnf-history-before-undo.txt"
           history_id="$(awk '/^[[:space:]]*[0-9]+[[:space:]]/ {gsub(/^[[:space:]]+/, ""); print $1; exit}' \
@@ -338,6 +386,10 @@ jobs:
             --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/x86-nevra-after-undo.txt"
           diff -u "$RUNNER_TEMP/x86-nevra-before.txt" "$RUNNER_TEMP/x86-nevra-after-undo.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c \
+            'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/doc' \
+            | tee "$RUNNER_TEMP/x86-shared-directories-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-shared-directories-before.txt" "$RUNNER_TEMP/x86-shared-directories-after-undo.txt"
       - name: Write signed resumable state and bounded package artifacts
         if: always()
         run: |
@@ -376,7 +428,9 @@ jobs:
           cp -a "$RUNNER_TEMP"/x86-*.log "$evidence/" 2>/dev/null || true
           for file in x86-dnf5-version.txt x86-dnf-query.txt x86-dnf-install.txt \
                       x86-wakatime-execution.txt x86-dnf-history-before-undo.txt \
-                      x86-dnf-history-undo.txt x86-nevra-before.txt x86-nevra-after-undo.txt; do
+                      x86-dnf-history-undo.txt x86-nevra-before.txt x86-nevra-after-undo.txt \
+                      x86-shared-directories-before.txt x86-shared-directories-after-install.txt \
+                      x86-shared-directories-after-undo.txt; do
             [ ! -f "$RUNNER_TEMP/$file" ] || cp "$RUNNER_TEMP/$file" "$evidence/"
           done
           [ ! -f "$work/conversion.log" ] || cp "$work/conversion.log" "$evidence/"
@@ -400,7 +454,9 @@ jobs:
           runner_temp=Path(os.environ['RUNNER_TEMP'])
           runtime_names=('x86-dnf5-version.txt','x86-dnf-query.txt','x86-dnf-install.txt',
             'x86-wakatime-execution.txt','x86-dnf-history-before-undo.txt',
-            'x86-dnf-history-undo.txt','x86-nevra-before.txt','x86-nevra-after-undo.txt')
+            'x86-dnf-history-undo.txt','x86-nevra-before.txt','x86-nevra-after-undo.txt',
+            'x86-shared-directories-before.txt','x86-shared-directories-after-install.txt',
+            'x86-shared-directories-after-undo.txt')
           runtime_files={name:hashlib.sha256((runner_temp/name).read_bytes()).hexdigest()
             for name in runtime_names if (runner_temp/name).is_file()}
           before=runner_temp/'x86-nevra-before.txt'; after=runner_temp/'x86-nevra-after-undo.txt'

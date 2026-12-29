@@ -33,7 +33,7 @@ BOOTSTRAP_OWNED_DIRECTORIES_SHA256 = "df2bd6fbe890c9aaaef8f321d5575262939f88d541
 BOOTSTRAP_TARGET_POLICY = (
     Path(__file__).resolve().parents[1] / "config/termux-bootstrap-target-policy.json"
 )
-BOOTSTRAP_TARGET_POLICY_SHA256 = "643727e5ae4fda56c847481ae1723e8e7bc561d50f1d5af452c3de1d34666079"
+BOOTSTRAP_TARGET_POLICY_SHA256 = "256f269cf8b62645aaccf93abd3d7f65c2f33a09d25eecb09f263df4e0baa515"
 PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 RELATION_NAME = re.compile(r"^[a-z0-9][a-z0-9+_.-]*$")
 SPEC_VERSION = re.compile(r"^[A-Za-z0-9._+~^]+$")
@@ -676,6 +676,7 @@ def has_elf_payload(payload: Path) -> bool:
 
 def package_paths(payload: Path, conffiles: set[str], package_name: str, arch: str) -> list[str]:
     bootstrap_owned = bootstrap_owned_directories(arch)
+    shared_baseline = bootstrap_shared_directories(arch)
     if not (payload / "data").exists():
         marker = f"{TERMUX_PREFIX}/lib/.termux-rpm-meta-{package_name}"
         return ["%ghost " + rpm_file_token(marker)]
@@ -712,7 +713,7 @@ def package_paths(payload: Path, conffiles: set[str], package_name: str, arch: s
         if any(character in relative for character in "\n\r"):
             raise ConversionError(f"RPM file manifest cannot represent newline path: {relative}")
         absolute = "/" + relative
-        if kind == "directory" and absolute in bootstrap_owned:
+        if kind == "directory" and (absolute in bootstrap_owned or absolute in shared_baseline):
             continue
         quoted = rpm_file_token(absolute, known_paths)
         if kind == "directory":
@@ -885,10 +886,68 @@ def conversion_revision(arch: str) -> str:
         )
     roster_path = bootstrap_owned_directories_path(arch)
     policy = roster_path.read_bytes()
+    shared_path = bootstrap_shared_directories_path(arch)
+    shared_policy = shared_path.read_bytes() if shared_path else b""
     return hashlib.sha256(
         code + b"\0target-arch\0" + arch.encode() + b"\0bootstrap-target-policy\0"
         + target_policy + b"\0bootstrap-owned-directories\0" + policy
+        + b"\0bootstrap-shared-directories\0" + shared_policy
     ).hexdigest()
+
+
+def bootstrap_shared_directories_path(arch: str) -> Path | None:
+    """Return the separately pinned filesystem baseline directory policy, when present."""
+    try:
+        target = json.loads(BOOTSTRAP_TARGET_POLICY.read_bytes())["targets"][arch]
+    except (KeyError, OSError, json.JSONDecodeError, TypeError) as error:
+        raise ConversionError(f"no verified bootstrap directory policy for target {arch}") from error
+    filename = target.get("shared_directories_file")
+    if filename is None:
+        return None
+    if not isinstance(filename, str) or Path(filename).name != filename:
+        raise ConversionError(f"target {arch} names an unsafe shared-directory policy")
+    expected = target.get("shared_directories_sha256")
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ConversionError(f"target {arch} has an invalid shared-directory policy digest")
+    path = BOOTSTRAP_TARGET_POLICY.parent / filename
+    try:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise ConversionError(f"cannot read bootstrap shared-directory policy: {error}") from error
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ConversionError("bootstrap shared-directory policy changed without a converter revision update")
+    return path
+
+
+def bootstrap_shared_directories(arch: str) -> frozenset[str]:
+    """Return exact pre-existing shared paths from the target bootstrap filesystem baseline."""
+    path = bootstrap_shared_directories_path(arch)
+    if path is None:
+        return frozenset()
+    return frozenset(bootstrap_shared_directory_modes(arch))
+
+
+def bootstrap_shared_directory_modes(arch: str) -> dict[str, int]:
+    path = bootstrap_shared_directories_path(arch)
+    if path is None:
+        return {}
+    modes = {}
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        if not line or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 2 or not re.fullmatch(r"0[0-7]{3}", fields[0]):
+            raise ConversionError(f"invalid shared-directory policy row {number}")
+        mode_text, value = fields
+        if (value != TERMUX_PREFIX and not value.startswith(TERMUX_PREFIX + "/")) or ".." in Path(value).parts:
+            raise ConversionError(f"shared-directory policy contains an unsafe path: {value}")
+        if value in modes:
+            raise ConversionError(f"duplicate shared-directory policy path: {value}")
+        modes[value] = int(mode_text, 8)
+    target = json.loads(BOOTSTRAP_TARGET_POLICY.read_text())["targets"][arch]
+    if len(modes) != target.get("shared_directory_count"):
+        raise ConversionError(f"target {arch} shared-directory count does not match pinned policy")
+    return modes
 
 
 def bootstrap_owned_directories_path(arch: str) -> Path:

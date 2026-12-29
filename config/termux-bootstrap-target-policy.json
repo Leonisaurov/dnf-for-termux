@@ -25,7 +25,11 @@
       "owned_directory_count": 4,
       "rpmdb_filename": "rpmdb.sqlite",
       "rpmdb_sha256": "5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac",
-      "status": "verified"
+      "status": "verified",
+      "shared_directories_file": "termux-bootstrap-shared-directories-x86_64.tsv",
+      "shared_directories_sha256": "57e625b26139ce31012e86507b56f0738fedfbdb83eaa6460a0940536a6bdb62",
+      "shared_directory_count": 659,
+      "shared_directory_evidence": "Exact real directory entries and modes from bootstrap artifact 18108929644 inner archive d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e, plus the Termux PREFIX root created by the pinned runtime setup with umask 022. This filesystem baseline is distinct from the four RPM-owned directory entries in the exact RPM database."
     }
   }
 }
