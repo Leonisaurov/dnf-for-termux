@@ -825,6 +825,22 @@ def scriptlet_parts(
         )
         if notice_count != 1:
             raise ConversionError("proot-distro postinst no longer matches its known RPM translation")
+    if package_name == "dbus" and filename == "postinst":
+        # Termux's generated DEB script initializes machine-id with a bare
+        # dbus-uuidgen command. RPM invokes this script under /system/bin/sh,
+        # whose PATH is not guaranteed to contain Termux PREFIX/bin. Match
+        # the exact upstream generated command and use its package-owned path;
+        # fail closed if upstream changes the scriptlet semantics.
+        dbus_uuidgen = re.compile(
+            rf"(?m)^dbus-uuidgen > {re.escape(TERMUX_PREFIX)}/var/lib/dbus/machine-id$"
+        )
+        body, dbus_count = dbus_uuidgen.subn(
+            f'"{TERMUX_PREFIX}/bin/dbus-uuidgen" > '
+            f'"{TERMUX_PREFIX}/var/lib/dbus/machine-id"',
+            body,
+        )
+        if dbus_count != 1:
+            raise ConversionError("dbus postinst no longer matches the known Termux scriptlet")
     if package_name in DPKG_ARCH_PACKAGES:
         body = body.replace("dpkg --print-architecture", "printf '%s\\n' aarch64")
     if re.search(r"\b(?:dpkg(?:-trigger|-maintscript-helper)?)\s+(?:--|[A-Za-z])", body):

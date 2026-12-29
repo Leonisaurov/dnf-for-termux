@@ -24,6 +24,9 @@ on:
       - scripts/verify-apt-coinstall-directory-policy.py
       - scripts/seed-verified-x86-resume.py
       - scripts/extend-apt-source-inventory.py
+      - scripts/select-apt-source-root-expansion.py
+      - tests/test_dbus_scriptlet_translation.py
+      - tests/test_apt_source_root_expansion.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
       - tests/test_apt_source_lanes.py
@@ -74,6 +77,7 @@ jobs:
           python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner \
             tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_apt_source_lanes \
             tests.test_stage_apt_source_job tests.test_bootstrap_project_stack -v
+          python3 -m unittest tests.test_dbus_scriptlet_translation tests.test_apt_source_root_expansion -v
       - name: Prove the immutable legacy Wakatime RPM fails the new baseline gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,7 +183,7 @@ jobs:
             --deb-dir "$work/verified-conflict-debs"
           TERMUX_X86_COINSTALL_DIRECTORY_POLICY="$work/active-coinstall-directory-policy.json" \
           python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
-            --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
+            --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 33554432 \
             --max-job-deb-bytes 67108864 \
             --checkpoint "$work/prior-resume/prior-checkpoint.json" \
             --cache-root "$work/prior-resume/cache" --out "$work/inventory-x86_64.json"
@@ -187,8 +191,10 @@ jobs:
           import json,sys
           inventory=json.load(open(sys.argv[1]))
           count=len(inventory.get('verified_prior_conversion_keys',[]))
-          if count != 149: raise SystemExit(f'expected 149 verified resume conversions, got {count}')
-          print(json.dumps({'verified_prior_conversions':count,'converter_identity_sha256':
+          if count != 0: raise SystemExit(f'new converter must invalidate old cache rows, got {count} reusable')
+          print(json.dumps({'prior_signatures_and_cache_bytes_verified_before_planning':149,
+            'current_converter_cache_reuse':count,'prior_bytes_preserved_as_distinct_history':True,
+            'converter_identity_sha256':
             __import__('hashlib').sha256(json.dumps(inventory['converter_identity'],sort_keys=True,
             separators=(',',':')).encode()).hexdigest()},sort_keys=True))
           PY
@@ -210,8 +216,18 @@ jobs:
             --roots config/termux-x86-qualification-extra-roots.json \
             --out "$work/expanded-current-closures.json" \
             --evidence "$work/extra-root-selection.json"
+          python3 scripts/select-apt-source-root-expansion.py \
+            --base "$work/expanded-current-closures.json" \
+            --inventory "$work/inventory-x86_64.json" \
+            --target-new-conversions 200 \
+            --max-new-deb-bytes 67108864 \
+            --max-single-deb-bytes 33554432 \
+            --max-root-additions 300 \
+            --required-root termux-main/dbus \
+            --out "$work/scaled-current-closures.json" \
+            --report "$work/scaled-root-selection.json"
           python3 scripts/build-apt-source-lanes.py \
-            --inventory-plan "$work/expanded-current-closures.json" --out-dir "$work/lanes"
+            --inventory-plan "$work/scaled-current-closures.json" --out-dir "$work/lanes"
           python3 - "$work" <<'PY'
           import hashlib,json,sys
           from pathlib import Path
@@ -219,7 +235,9 @@ jobs:
           manifest=json.load(open(root/'lanes/lanes-x86_64.json'))
           legacy=json.load(open(root/'legacy-108-current-closures.json'))
           extras=json.load(open(root/'extra-root-selection.json'))
-          expected_roots=108+extras['extra_root_count']
+          scale=json.load(open(root/'scaled-root-selection.json'))
+          scaled=json.load(open(root/'scaled-current-closures.json'))
+          expected_roots=len(scaled['root_closures'])
           if manifest['totals']['rejected_roots'] or manifest['totals']['scheduled_roots'] != expected_roots:
             raise SystemExit('historical and extra exact roots did not all produce schedulable closures')
           if manifest['totals']['lane_deferred_unique_conversions']:
@@ -258,6 +276,20 @@ jobs:
             if roots_by_key[key][1]['source']=='termux-main'
             and roots_by_key[key][1]['name']=='htop')][0]
           htop_rows=htop_closure['package_identities']
+          dbus_selected=[]
+          for dbus_lane in manifest['lanes']:
+            matches=[roots_by_key[key][1] for key in dbus_lane['root_keys']
+              if key in roots_by_key and roots_by_key[key][1]['source']=='termux-main'
+              and roots_by_key[key][1]['name']=='dbus']
+            if matches:
+              if len(matches)!=1: raise SystemExit('dbus appears more than once in its lane')
+              dbus_selected.append((dbus_lane,matches[0]))
+          if len(dbus_selected)!=1: raise SystemExit('dbus does not have one unique selected lane')
+          dbus_lane,dbus_candidate=dbus_selected[0]
+          dbus_closure=roots_by_key[next(key for key in dbus_lane['root_keys']
+            if roots_by_key[key][1]['source']=='termux-main'
+            and roots_by_key[key][1]['name']=='dbus')][0]
+          dbus_rows=dbus_closure['package_identities']
           choice={'lane_id':lane['id'],'target_arch':'x86_64',
             'all_lane_ids':[item['id'] for item in manifest['lanes']],
             'install_sources':sorted({p['source'] for p in closure_rows}),
@@ -268,7 +300,13 @@ jobs:
             'htop_install_sources':sorted({p['source'] for p in htop_rows}),
             'htop_install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
               'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in htop_rows],
-            'historical_roots':108,'additional_roots':extras['extra_roots'],
+            'dbus_lane_id':dbus_lane['id'],
+            'dbus_install_sources':sorted({p['source'] for p in dbus_rows}),
+            'dbus_install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
+              'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in dbus_rows],
+            'historical_roots':108,'curated_additional_roots':extras['extra_roots'],
+            'scaled_unique_additions':scale['new_unique_conversion_count'],
+            'scaled_additional_roots':scale['added_root_count'],
             'selected_root_count':expected_roots,
             'planned_unique_conversions':manifest['totals']['globally_unique_conversion_keys'],
             'converter_identity_sha256':manifest['converter_identity_sha256']}
@@ -278,19 +316,12 @@ jobs:
           (root/'selected-lane-manifest.json').write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
           print(json.dumps({'legacy_exact_roots':len(legacy['root_closures']),
             'additional_exact_roots':extras['extra_root_count'],
+            'scaled_unique_additions':scale['new_unique_conversion_count'],
             'selected_root_count':expected_roots,
             'lane_count':len(manifest['lanes']),'schedule_totals':manifest['totals'],
-            'wakatime_lane':lane['id'],'htop_lane':htop_lane['id']},sort_keys=True))
+            'wakatime_lane':lane['id'],'htop_lane':htop_lane['id'],
+            'dbus_lane':dbus_lane['id']},sort_keys=True))
           PY
-          python3 scripts/seed-verified-x86-resume.py seed \
-            --inventory "$work/inventory-x86_64.json" \
-            --lane-manifest "$work/lanes/lanes-x86_64.json" \
-            --lanes-dir "$work/lanes" \
-            --prior-checkpoint "$work/prior-resume/prior-checkpoint.json" \
-            --prior-cache "$work/prior-resume/cache" \
-            --work-root "$work/work-x86_64" \
-            --checkpoint-root "$work/checkpoints-x86_64" \
-            | tee "$work/resume-seed-report.json"
       - name: Convert all exact historical x86 dependency lanes
         run: |
           set -euo pipefail
@@ -650,6 +681,72 @@ jobs:
             --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/x86-htop-nevra-after-undo.txt"
           diff -u "$RUNNER_TEMP/x86-htop-nevra-before.txt" "$RUNNER_TEMP/x86-htop-nevra-after-undo.txt"
+          dbus_lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dbus_lane_id"])' "$choice")"
+          dbus_out="$work/out-x86_64/$dbus_lane_id"
+          dbus_repo="$prefix/tmp/dnf-x86-dbus-scriptlet"
+          mkdir -p "$dbus_repo"
+          for source in "$dbus_out"/termux-*; do [ ! -d "$source" ] || cp -a "$source" "$dbus_repo/"; done
+          dbus_repo_ids=""
+          while IFS= read -r source_id; do
+            [ -n "$source_id" ] || continue
+            name="x86-dbus-$source_id"
+            source_dir="$dbus_repo/$source_id"
+            test -d "$source_dir"
+            cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
+          [$name]
+          name=$name signed dbus scriptlet lane
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-dbus-scriptlet/$source_id
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-source-catalog/public.asc
+          EOF
+            dbus_repo_ids="${dbus_repo_ids:+$dbus_repo_ids,}$name"
+          done < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["dbus_install_sources"]))' "$choice")
+          test -n "$dbus_repo_ids"
+          dbus_rpm="$(find "$dbus_out/termux-main" -maxdepth 1 -type f -name 'dbus-*.rpm' -print -quit)"
+          test -n "$dbus_rpm"
+          expected_dbus="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$dbus_rpm")"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$dbus_repo_ids" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' dbus \
+            | tee "$RUNNER_TEMP/x86-dbus-dnf-query.txt"
+          test "$(cat "$RUNNER_TEMP/x86-dbus-dnf-query.txt")" = "$expected_dbus"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q dbus; then
+            echo 'dbus unexpectedly exists in the qualified bootstrap before scriptlet test' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q libunbound
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-dbus-nevra-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$dbus_repo_ids" install dbus \
+            2>&1 | tee "$RUNNER_TEMP/x86-dbus-install.txt"
+          if grep -F 'dbus-uuidgen: not found' "$RUNNER_TEMP/x86-dbus-install.txt"; then
+            echo 'dbus post-install scriptlet could not resolve its package-owned uuidgen' >&2; exit 1
+          fi
+          test -s "$prefix/var/lib/dbus/machine-id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            sha256sum /data/data/com.termux/files/usr/var/lib/dbus/machine-id \
+            | tee "$RUNNER_TEMP/x86-dbus-machine-id-sha256.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/dbus-daemon --version \
+            | tee "$RUNNER_TEMP/x86-dbus-execution.txt"
+          grep -Fx 'D-Bus Message Bus Daemon 1.16.6' "$RUNNER_TEMP/x86-dbus-execution.txt"
+          dbus_history_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$dbus_history_id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$dbus_repo_ids" history undo "$dbus_history_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-dbus-undo.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q dbus; then
+            echo 'dbus remains installed after history undo' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-dbus-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-dbus-nevra-before.txt" "$RUNNER_TEMP/x86-dbus-nevra-after-undo.txt"
           fixture_paths=(
             "$prefix/glibc" "$prefix/glibc/lib"
             "$prefix/include/elfutils" "$prefix/var/run"
@@ -744,6 +841,7 @@ jobs:
                         failures.json source-manifest-signed.json source-manifest-signed.json.asc \
                         legacy-108-current-coverage.json \
                         extra-root-selection.json expanded-current-closures.json \
+                        scaled-root-selection.json scaled-current-closures.json \
                         active-coinstall-directory-policy.json source-directory-metadata.json \
                         x86-catalog-public.asc x86-catalog-signer.txt; do
               [ ! -f "$work/$file" ] || cp "$work/$file" "$export/state/"
@@ -819,7 +917,10 @@ jobs:
             'x86-extra-hello-install.txt','x86-extra-hello-execution.txt','x86-extra-hello-undo.txt',
             'x86-extra-hello-nevra-before.txt','x86-extra-hello-nevra-after-undo.txt',
             'x86-coinstall-nevra-before.txt',
-            'x86-coinstall-nevra-after-undo.txt','x86-coinstall-nevra-after-reverse-undo.txt')
+            'x86-coinstall-nevra-after-undo.txt','x86-coinstall-nevra-after-reverse-undo.txt',
+            'x86-dbus-dnf-query.txt','x86-dbus-install.txt','x86-dbus-execution.txt',
+            'x86-dbus-undo.txt','x86-dbus-machine-id-sha256.txt',
+            'x86-dbus-nevra-before.txt','x86-dbus-nevra-after-undo.txt')
           runtime_files={name:hashlib.sha256((runner_temp/name).read_bytes()).hexdigest()
             for name in runtime_names if (runner_temp/name).is_file()}
           before=runner_temp/'x86-nevra-before.txt'; after=runner_temp/'x86-nevra-after-undo.txt'
@@ -838,6 +939,18 @@ jobs:
             and (runner_temp/'x86-coinstall-nevra-after-reverse-undo.txt').is_file()
             and (runner_temp/'x86-coinstall-nevra-before.txt').read_bytes()==
                 (runner_temp/'x86-coinstall-nevra-after-reverse-undo.txt').read_bytes())
+          runtime_verified=(runtime_verified
+            and (runner_temp/'x86-dbus-execution.txt').is_file()
+            and b'D-Bus Message Bus Daemon 1.16.6' in
+                (runner_temp/'x86-dbus-execution.txt').read_bytes()
+            and (runner_temp/'x86-dbus-undo.txt').is_file()
+            and (runner_temp/'x86-dbus-machine-id-sha256.txt').is_file()
+            and (runner_temp/'x86-dbus-nevra-before.txt').is_file()
+            and (runner_temp/'x86-dbus-nevra-after-undo.txt').is_file()
+            and (runner_temp/'x86-dbus-nevra-before.txt').read_bytes()==
+                (runner_temp/'x86-dbus-nevra-after-undo.txt').read_bytes()
+            and b'dbus-uuidgen: not found' not in
+                (runner_temp/'x86-dbus-install.txt').read_bytes())
           export_root=runner_temp/'x86-catalog-export'
           result={'schema':1,'run_id':int(os.environ['GITHUB_RUN_ID']),'arch':'x86_64',
             'artifact_names':{'state':f"dnf-x86-catalog-state-{os.environ['GITHUB_RUN_ID']}",
