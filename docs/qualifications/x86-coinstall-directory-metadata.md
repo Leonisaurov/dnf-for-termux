@@ -77,6 +77,28 @@ evidence artifact `18128405131` has digest
 These are qualification artifacts, not a production release or published
 repository update.
 
+## Safe resume across a newer signed index
+
+The current APT signed indexes advanced after the 149-package cache artifact
+was produced. The qualification planner now reuses a cached conversion across
+that index roll-forward only when the current signed index contains the same
+source, package name, version, architecture, and DEB SHA-256, while the
+converter identity and cached unsigned RPM digest also match. It writes the
+current signed source snapshot ID into the seeded checkpoint row. If the
+package digest changes, the old conversion is not reused and the package is
+scheduled for conversion.
+
+The regression test
+`test_identical_verified_package_cache_survives_unrelated_signed_index_roll_forward`
+passes for the identical package bytes and rejects reuse when the DEB SHA-256
+changes. The isolated workflow verifies all 149 prior RPM signatures and
+cache digests before planning; the first corrected planner pass reported all
+149 as reusable. The expanded plan contains 133 exact roots and 166 unique
+conversion identities, 17 beyond the immutable prior tranche. The latest
+global inventory still reports 59 blocked records and 2,270 hard-cap deferred
+records outside those selected roots; those are not counted as completed
+catalog coverage.
+
 ## Fresh, unseeded Bionic PRoot observations
 
 Run `52483048187`, job `162362163313`, provisioned the pinned native x86_64

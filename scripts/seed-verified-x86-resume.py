@@ -166,9 +166,12 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
         packages = {}
         for conversion in sorted(wanted & prior_keys.keys()):
             key, old_row = prior_keys[conversion]
-            if old_row.get("source") not in inventory["source_snapshots"]:
+            if old_row.get("source") not in inventory.get("pipeline_source_snapshots", {}):
                 raise ValueError(f"prior package source is absent from current signed index: {key}")
-            row = {**old_row, "snapshot_id": inventory["source_snapshots"][old_row["source"]]}
+            current_snapshot = inventory["pipeline_source_snapshots"][old_row["source"]]
+            if not isinstance(current_snapshot, dict) or not current_snapshot.get("snapshot_id"):
+                raise ValueError(f"current signed source snapshot is malformed: {old_row['source']}")
+            row = {**old_row, "snapshot_id": current_snapshot["snapshot_id"]}
             if old_row.get("snapshot_id") != row["snapshot_id"]:
                 snapshot_rebound.add(key)
             cached = prior_cache / row["source"] / row["rpm_filename"]
@@ -182,7 +185,8 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
         checkpoint = {
             "schema": 1, "arch": "x86_64", "source_registry": inventory["source_registry"],
             "plan_sha256": PIPELINE.canonical_hash(schedule),
-            "converter_sha256": converter, "source_snapshots": inventory["source_snapshots"],
+            "converter_sha256": converter,
+            "source_snapshots": inventory["pipeline_source_snapshots"],
             "packages": packages, "batches": {}, "generation": int(prior.get("generation", 0)) + 1,
         }
         checkpoint_root.mkdir(parents=True, exist_ok=True)

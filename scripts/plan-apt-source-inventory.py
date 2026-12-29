@@ -214,10 +214,32 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         raise ValueError("job payload cap must be >= singleton cap")
     config = json.loads(config_path.read_text())
     sources = config["sources"]
-    indexes, verified, snapshots = {}, {}, {}
+    indexes, verified, snapshots, pipeline_snapshots = {}, {}, {}, {}
     for source_id in sorted(sources):
         packages, proof = CANARY.source_packages(source_id, sources[source_id], arch, config_path.parent)
         indexes[source_id], verified[source_id] = packages, proof
+        snapshot_identity = {
+            "source": source_id, "arch": arch,
+            "distribution": sources[source_id]["distribution"],
+            "component": sources[source_id]["component"],
+            "abi": sources[source_id]["abi"],
+            "priority": sources[source_id]["priority"],
+            "architectures": sources[source_id]["architectures"],
+            "key_fingerprint": proof["key_fingerprint"],
+            "inrelease_sha256": proof["inrelease_sha256"],
+            "index_sha256": proof["index_sha256"],
+        }
+        pipeline_snapshots[source_id] = {
+            "distribution": sources[source_id]["distribution"],
+            "component": sources[source_id]["component"],
+            "abi": sources[source_id]["abi"],
+            "priority": sources[source_id]["priority"],
+            "architectures": sources[source_id]["architectures"],
+            "key_fingerprint": proof["key_fingerprint"],
+            "inrelease_sha256": proof["inrelease_sha256"],
+            "index_sha256": proof["index_sha256"],
+            "snapshot_id": PIPELINE.canonical_hash(snapshot_identity),
+        }
         snapshots[source_id] = PIPELINE.canonical_hash({
             "source": source_id, "arch": arch,
             "distribution": sources[source_id]["distribution"],
@@ -445,6 +467,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         "source_ids": sorted(sources),
         "source_abis": {source_id: sources[source_id]["abi"] for source_id in sorted(sources)},
         "verified_sources": verified, "source_snapshots": snapshots,
+        "pipeline_source_snapshots": pipeline_snapshots,
         "converter_identity": converter, "source_counts": source_records,
         "verified_prior_conversion_keys": sorted(verified_prior_conversion_keys),
         "eligible_pending": eligible, "already_identical": already,

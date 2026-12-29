@@ -39,7 +39,7 @@ class InventoryPlannerTests(unittest.TestCase):
             checkpoint = root / "checkpoint.json"
             row = {"source": "main", "name": "cached", "version": "1.0-1",
                    "architecture": "x86_64", "deb_sha256": package["SHA256"],
-                   "snapshot_id": old_plan["source_snapshots"]["main"],
+                   "snapshot_id": old_plan["pipeline_source_snapshots"]["main"]["snapshot_id"],
                    "converter_sha256": old_plan["converter_identity"],
                    "rpm_filename": cache.name,
                    "rpm_sha256_unsigned": hashlib.sha256(cache.read_bytes()).hexdigest()}
@@ -53,6 +53,8 @@ class InventoryPlannerTests(unittest.TestCase):
             self.assertEqual(len(rolled["verified_prior_conversion_keys"]), 1)
             self.assertEqual(rolled["totals"]["already_identical"], 1)
             self.assertNotEqual(old_plan["source_snapshots"], rolled["source_snapshots"])
+            self.assertNotEqual(old_plan["pipeline_source_snapshots"]["main"]["snapshot_id"],
+                                rolled["pipeline_source_snapshots"]["main"]["snapshot_id"])
 
             changed = {**package, "SHA256": "e" * 64}
             with patch.object(PLANNER.CANARY, "source_packages",
