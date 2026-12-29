@@ -53,6 +53,14 @@ class InventoryPlannerTests(unittest.TestCase):
             self.assertEqual(len(rolled["verified_prior_conversion_keys"]), 1)
             self.assertEqual(rolled["totals"]["already_identical"], 1)
             self.assertNotEqual(old_plan["source_snapshots"], rolled["source_snapshots"])
+            expected_snapshot_id = PLANNER.PIPELINE.canonical_hash({
+                "source": "main", "arch": "x86_64", "distribution": "stable",
+                "component": "main", "key_fingerprint": new_proof["key_fingerprint"],
+                "inrelease_sha256": new_proof["inrelease_sha256"],
+                "index_sha256": new_proof["index_sha256"],
+            })
+            self.assertEqual(rolled["pipeline_source_snapshots"]["main"]["snapshot_id"],
+                             expected_snapshot_id)
             self.assertNotEqual(old_plan["pipeline_source_snapshots"]["main"]["snapshot_id"],
                                 rolled["pipeline_source_snapshots"]["main"]["snapshot_id"])
 
