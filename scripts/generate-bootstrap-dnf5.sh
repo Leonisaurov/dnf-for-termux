@@ -145,6 +145,10 @@ Opciones:
   --project-stack-dir DIR stack RPM x86_64 staged (requiere key y fingerprint)
   --project-stack-key PATH clave pública del stack staged (solo x86_64)
   --project-stack-key-fingerprint FPR fingerprint fijado de esa clave
+  --project-rpm-override RPM --project-rpm-override-key KEY
+                  --project-rpm-override-sha256 SHA256
+                  sustitución aarch64 para cualificación bootstrap; RPM, key y hash
+                  se verifican, y el resolver firmado valida los demás paquetes
   --sign-key PATH ruta a la clave pública termux-rpm.gpg (importa en $HOME/rpmdb);
                   si se omite, se espera que ya esté importada en $HOME/rpmdb
   --help          muestra esta ayuda
