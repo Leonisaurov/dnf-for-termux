@@ -151,13 +151,13 @@ def main() -> int:
     )
     if args.failure_report:
         report_path = args.failure_report.resolve()
-        atomic_json(report_path, {"schema": 1, "arch": args.arch,
-                                  "job_id": args.job_id,
-                                  "batch_count": len(selected),
-                                  "completed_batch_count": len(completed),
-                                  "failed_batch_count": len(failures),
-                                  "completed_batches": [row["batch"] for row in completed],
-                                  "failed_batches": failures})
+        PIPELINE.atomic_json(report_path, {"schema": 1, "arch": args.arch,
+                                           "job_id": args.job_id,
+                                           "batch_count": len(selected),
+                                           "completed_batch_count": len(completed),
+                                           "failed_batch_count": len(failures),
+                                           "completed_batches": [row["batch"] for row in completed],
+                                           "failed_batches": failures})
     if args.job_id:
         print(json.dumps({"job_id": args.job_id,
                           "signed_indexes_verified_once": len(verified_indexes),
