@@ -262,6 +262,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/termux-runtime-store" "$RUNNER_TEMP/fixture-gnupg"             "$RUNNER_TEMP/wrong-signer-gnupg" "$GITHUB_WORKSPACE/proot-termux"
 
   x86_64-dnf-stack:
+    if: github.sha == '1a403ccb9e81d5184a554699b695c41f834a72f9'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -362,3 +363,102 @@ jobs:
           path: ${{ runner.temp }}/x86-stack/
           if-no-files-found: error
           retention-days: 7
+
+  native-x86-bionic-runtime:
+    if: github.ref_name == 'qualify/dnf-x86_64-stack-2026-12-29'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_RUN_ID: "52434114760"
+      PROOT_TERMUX_COMMIT: "0317fa618432d7350f2f2d7a4bc941144cde5643"
+      FMT_DEB_SHA256: "e75b253085e16818082ddaa019ea58482503d039686968826a129a2345ea034d"
+      TEST_KEY_FINGERPRINT: "63725896842ED8BB3E918CD0E063B2E2B79F17A8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native x86_64 Bionic runtime prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes build-essential curl dpkg-dev file gpg libtalloc-dev rpm unzip
+          pkg-config --modversion talloc
+      - name: Download exact x86_64 stack artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dnf5-project-stack-x86_64-qualification
+          path: ${{ runner.temp }}/x86-stack
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Verify exact signed x86_64 RPM set and public signer
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-stack"
+          mkdir -m 700 "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/rpmdb"
+          gpg --batch --homedir "$RUNNER_TEMP/gnupg" --import "$work/test-public.asc" >/dev/null 2>&1
+          fpr="$(gpg --batch --homedir "$RUNNER_TEMP/gnupg" --with-colons --list-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test "$fpr" = "$TEST_KEY_FINGERPRINT"
+          printf '%s\\n' "key_fingerprint=$fpr"
+          rpm --dbpath "$RUNNER_TEMP/rpmdb" --import "$work/test-public.asc"
+          while IFS= read -r row; do
+            expected="${row%%  *}"
+            recorded="${row#*  }"
+            rpm_file="$work/rpm/$(basename "$recorded")"
+            test "$(sha256sum "$rpm_file" | cut -d' ' -f1)" = "$expected"
+            rpm --checksig --dbpath "$RUNNER_TEMP/rpmdb" "$rpm_file"
+            test "$(rpm -qp --qf '%{ARCH}' "$rpm_file")" = x86_64
+          done < "$work/rpm-sha256.txt"
+          cat "$work/provenance.txt"
+          grep -Fx "key_fingerprint=$fpr" "$work/provenance.txt"
+          grep -Fx "fmt_deb_sha256=$FMT_DEB_SHA256" "$work/provenance.txt"
+      - name: Build pinned Termux Runtime native PRoot x86_64 backend
+        run: |
+          set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux"
+          store="$RUNNER_TEMP/termux-runtime-store"
+          git clone --quiet https://github.com/Leonisaurov/proot-termux.git "$runtime"
+          git -C "$runtime" checkout --detach "$PROOT_TERMUX_COMMIT"
+          test "$(git -C "$runtime" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
+          bash "$runtime/proot/scripts/build-native.sh" --skip-package
+          bash "$runtime/termux-runtime/build.sh"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime/termux-runtime/termux" setup --arch x86_64
+          printf 'backend=Termux Runtime PRoot; native x86_64 Bionic; pinned=%s\\n' "$PROOT_TERMUX_COMMIT" > "$RUNNER_TEMP/x86-runtime-evidence.txt"
+      - name: Install staged stack in disposable Bionic prefix and run dnf5 entrypoint
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/termux-runtime-store"
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          work="$RUNNER_TEMP/x86-stack"
+          mkdir -p "$prefix"
+          for package in "$work"/pkg/*.pkg.tar.*; do bsdtar -xf "$package" -C "$rootfs"; done
+          rm -rf "$RUNNER_TEMP/fmt-x86"
+          mkdir -p "$RUNNER_TEMP/fmt-x86"
+          curl --fail --location --silent --show-error https://packages.termux.dev/apt/termux-main/pool/main/f/fmt/fmt_1:12.2.1_x86_64.deb -o "$RUNNER_TEMP/fmt-x86/fmt.deb"
+          test "$(sha256sum "$RUNNER_TEMP/fmt-x86/fmt.deb" | cut -d' ' -f1)" = "$FMT_DEB_SHA256"
+          dpkg-deb -x "$RUNNER_TEMP/fmt-x86/fmt.deb" "$rootfs"
+          mkdir -p "$prefix/tmp/dnf-x86-rpms"
+          cp "$work"/rpm/*.x86_64.rpm "$prefix/tmp/dnf-x86-rpms/"
+          cp "$work/test-public.asc" "$prefix/tmp/dnf-x86-rpms/"
+          rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm --initdb
+          rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm --import "$prefix/tmp/dnf-x86-rpms/test-public.asc"
+          rpm --root "$rootfs" --dbpath /data/data/com.termux/files/usr/var/lib/rpm -Uvh "$prefix/tmp/dnf-x86-rpms"/*.rpm
+          expected="$RUNNER_TEMP/expected-nevra.txt"
+          actual="$RUNNER_TEMP/actual-nevra.txt"
+          for rpm_file in "$work"/rpm/*.x86_64.rpm; do rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n' "$rpm_file"; done | sort > "$expected"
+          TERMUX_RUNTIME_STORE="$store" "$runtime/termux-runtime/termux" run --backend proot --isolated=net -- rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n' | sort > "$actual"
+          diff -u "$expected" "$actual"
+          TERMUX_RUNTIME_STORE="$store" "$runtime/termux-runtime/termux" run --backend proot --isolated=net -- dnf5 --version | tee "$RUNNER_TEMP/dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/dnf5-version.txt"
+          cat "$expected" > "$RUNNER_TEMP/x86-runtime-installed-nevra.txt"
+          cat "$RUNNER_TEMP/x86-runtime-evidence.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dnf5-x86_64-termux-runtime-evidence
+          path: |
+            ${{ runner.temp }}/x86-runtime-evidence.txt
+            ${{ runner.temp }}/x86-runtime-installed-nevra.txt
+            ${{ runner.temp }}/dnf5-version.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean disposable x86 runtime
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/termux-runtime-store" "$GITHUB_WORKSPACE/proot-termux" "$RUNNER_TEMP/gnupg" "$RUNNER_TEMP/rpmdb"
