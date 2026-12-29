@@ -100,9 +100,18 @@ def validate_final_manifest(manifest: dict, expected_package_count: int | None =
 def reattest(args: argparse.Namespace) -> dict:
     manifest_path = args.manifest.resolve()
     manifest = json.loads(manifest_path.read_text())
-    packages = validate_final_manifest(
-        manifest, args.expected_package_count, args.manifest_signer_fingerprint
-    )
+    # The detached manifest is signed by a dedicated metadata key. Package
+    # RPMs can legitimately retain more than one historical package signer.
+    packages = validate_final_manifest(manifest, args.expected_package_count)
+    allowed_rpm_fingerprints = set(args.rpm_fingerprint or ())
+    if not allowed_rpm_fingerprints:
+        allowed_rpm_fingerprints.add(args.manifest_signer_fingerprint)
+    for row in packages:
+        if row.get("rpm_signer_fingerprint") not in allowed_rpm_fingerprints:
+            raise ReattestError(
+                f"prior RPM signer is not in the explicit key set: "
+                f"{row.get('rpm_signer_fingerprint')} for {row['source']}/{row['name']}"
+            )
     checkpoint = json.loads(args.input_checkpoint.resolve().read_text())
     inventory = json.loads(args.inventory.resolve().read_text())
     if (manifest.get("arch") != args.arch or checkpoint.get("arch") != args.arch
@@ -131,8 +140,10 @@ def reattest(args: argparse.Namespace) -> dict:
 
     dbpath = Path(args.rpm_dbpath).resolve()
     dbpath.mkdir(parents=True, exist_ok=True)
-    for command in (["rpm", "--dbpath", str(dbpath), "--initdb"],
-                    ["rpm", "--dbpath", str(dbpath), "--import", str(Path(args.public_key).resolve())]):
+    for command in [["rpm", "--dbpath", str(dbpath), "--initdb"]] + [
+        ["rpm", "--dbpath", str(dbpath), "--import", str(Path(key).resolve())]
+        for key in (args.rpm_public_key or [args.public_key])
+    ]:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
         if result.returncode:
             raise ReattestError("cannot initialize isolated prior RPM verifier: " + result.stderr.strip())
@@ -199,6 +210,10 @@ def main() -> int:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--signature", type=Path, required=True)
     parser.add_argument("--public-key", type=Path, required=True)
+    parser.add_argument("--rpm-public-key", type=Path, action="append",
+                        help="additional exact package-signing public key; repeat for old/new signers")
+    parser.add_argument("--rpm-fingerprint", action="append",
+                        help="allowed package-signing fingerprint; repeat for retained signers")
     parser.add_argument("--manifest-signer-fingerprint", required=True)
     parser.add_argument("--expected-package-count", type=int,
                         help="optional fixture-specific package-count assertion")

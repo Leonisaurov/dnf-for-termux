@@ -8,6 +8,7 @@ on:
       - .github/workflows/dnf-arm64-resume-704-verify.yml
       - scripts/verify-arm64-resume-artifacts.py
       - scripts/rebuild-arm64-consumer-repos.py
+      - scripts/reattest-arm64-assembled-checkpoint.py
       - tests/test_arm64_resume_artifacts.py
   workflow_dispatch:
 
@@ -144,6 +145,195 @@ jobs:
             [[ "$rpm_check" == *'digests signatures OK'* ]]
             printf 'RPM signature PASS: %s | %s\n' "$rpm_identity" "$rpm_check"
           done
+      - name: Stage one bounded continuation job from the verified 704-record base
+        run: |
+          set -euo pipefail
+          root="$RESUME_INPUT/assembled"
+          work="$RUNNER_TEMP/advance-work"
+          mkdir -p "$work"
+          ln -s "$root/rpm-cache" "$work/rpm-cache"
+          python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
+            --checkpoint "$root/continuation-checkpoint.json" --cache-root "$root/rpm-cache" \
+            --out "$RUNNER_TEMP/inventory-before-rollforward.json" \
+            | tee "$RUNNER_TEMP/inventory-before-rollforward.log"
+          python3 scripts/reattest-arm64-assembled-checkpoint.py \
+            --checkpoint "$root/continuation-checkpoint.json" \
+            --inventory "$RUNNER_TEMP/inventory-before-rollforward.json" \
+            --manifest "$root/assembled-source-manifest.json" \
+            --cache-root "$root/rpm-cache" --signed-root "$root/global-out" \
+            --converter-identity 5d5458fd9d6029d0a99228ed3fddb6b205952ed158bcd9067d4dd871c9dbb3f7 \
+            --output "$RUNNER_TEMP/advance-checkpoint.json" \
+            | tee "$RUNNER_TEMP/advance-reattest-report.json"
+          python3 scripts/plan-apt-source-inventory.py --arch aarch64 \
+            --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" --cache-root "$root/rpm-cache" \
+            --out "$RUNNER_TEMP/advance-inventory.json" \
+            | tee "$RUNNER_TEMP/advance-inventory.log"
+          python3 scripts/build-apt-source-global-schedule.py \
+            --inventory-plan "$RUNNER_TEMP/advance-inventory.json" \
+            --quarantine-json "$RESUME_INPUT/state/state/source-quarantine.json" \
+            --out "$work/global-schedule-aarch64.json"
+          python3 - "$work/global-schedule-aarch64.json" "$RUNNER_TEMP/advance-checkpoint.json" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          schedule_path,checkpoint_path=map(Path,sys.argv[1:])
+          schedule=json.loads(schedule_path.read_text())
+          if not schedule['jobs']: raise SystemExit('no safe pending ARM64 batches remain')
+          first=schedule['jobs'][0]
+          if first['deb_download_bytes'] > 67108864: raise SystemExit('first job exceeds 64 MiB payload cap')
+          checkpoint=json.loads(checkpoint_path.read_text())
+          canonical=json.dumps(schedule,sort_keys=True,separators=(',',':')).encode()
+          checkpoint['plan_sha256']=hashlib.sha256(canonical).hexdigest()
+          checkpoint_path.write_text(json.dumps(checkpoint,indent=2,sort_keys=True)+'\n')
+          print(json.dumps({'selected_job':first,'schedule_sha256':hashlib.sha256(schedule_path.read_bytes()).hexdigest(),
+                            'verified_704_base':len(checkpoint['packages']),'new_inventory':schedule['totals']},sort_keys=True))
+          PY
+          python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id job-0001 \
+            --work "$work" --out "$root/global-out" --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" \
+            --roll-forward --max-packages 16 --max-deb-bytes 1048576 \
+            --max-single-package-bytes 8388608 --max-job-deb-bytes 67108864 \
+            --continue-on-batch-error --failure-report "$RUNNER_TEMP/job-0001-advance-failures.json" \
+            | tee "$RUNNER_TEMP/job-0001-advance-staging.log"
+          python3 scripts/package-apt-source-tranches.py filter-manifest \
+            --manifest "$root/global-out/source-manifest.json" --output-root "$root/global-out"
+          echo "ADVANCE_ROOT=$root" >> "$GITHUB_ENV"
+          echo "ADVANCE_WORK=$work" >> "$GITHUB_ENV"
+      - name: Sign new tranche and rebuild source metadata from exact bytes
+        run: |
+          set -euo pipefail
+          root="$ADVANCE_ROOT"
+          python3 - "$root/assembled-source-manifest.json" "$root/global-out/source-manifest.json" \
+            "$RUNNER_TEMP/new-tranche-plan.json" <<'PY'
+          import json,sys
+          from pathlib import Path
+          base,staged,out=map(Path,sys.argv[1:])
+          old=json.load(open(base)); current=json.load(open(staged))
+          old_ids={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) for p in old['packages']}
+          fresh=[p for p in current['packages'] if (p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) not in old_ids]
+          if not fresh: raise SystemExit('bounded job produced no new distinct RPM identities')
+          json.dump({'new_package_count':len(fresh),'new_packages':fresh},open(out,'w'),indent=2,sort_keys=True)
+          print(json.dumps({'new_distinct_packages':len(fresh),'by_source':{
+            source:sum(row['source']==source for row in fresh) for source in sorted({row['source'] for row in fresh})}},sort_keys=True))
+          PY
+          export GNUPGHOME="$RUNNER_TEMP/new-package-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key \
+            'DNF ARM64 new package fixture <new-package-fixture@invalid>' rsa2048 sign 1d
+          package_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')"
+          test -n "$package_fpr"
+          gpg --batch --armor --export "$package_fpr" > "$RUNNER_TEMP/new-package-public.gpg"
+          signing_db="$RUNNER_TEMP/new-package-rpmdb"
+          rpm --dbpath "$signing_db" --initdb
+          rpm --dbpath "$signing_db" --import "$RUNNER_TEMP/new-package-public.gpg"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$package_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          mapfile -t new_rpms < <(python3 - "$root/global-out" "$RUNNER_TEMP/new-tranche-plan.json" <<'PY'
+          import json,sys
+          from pathlib import Path
+          root,plan=Path(sys.argv[1]),json.load(open(sys.argv[2]))
+          for row in plan['new_packages']: print(root/row['source']/row['rpm_filename'])
+          PY
+          )
+          test "${#new_rpms[@]}" -eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["new_package_count"])' "$RUNNER_TEMP/new-tranche-plan.json")"
+          printf '%s\0' "${new_rpms[@]}" | xargs -0 rpm --addsign
+          python3 - "$root/assembled-source-manifest.json" "$RUNNER_TEMP/new-tranche-plan.json" \
+            "$root/global-out/source-manifest-signed.json" "$root/global-out" "$package_fpr" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          base_path,plan_path,out_path,repo_root=map(Path,sys.argv[1:5]); package_fpr=sys.argv[5]
+          base=json.load(open(base_path)); plan=json.load(open(plan_path)); new=[]
+          for row in plan['new_packages']:
+            path=repo_root/row['source']/row['rpm_filename']
+            row=dict(row); row['rpm_sha256_signed']=hashlib.sha256(path.read_bytes()).hexdigest()
+            row['rpm_size_signed']=path.stat().st_size; row['rpm_signer_fingerprint']=package_fpr
+            new.append(row)
+          old_ids={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) for p in base['packages']}
+          if any((p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256']) in old_ids for p in new):
+            raise SystemExit('new tranche overlaps a prior exact identity')
+          result={**base,'artifact_state':'rpms-signed-and-hashed','packages':base['packages']+new}
+          result['package_count']=len(result['packages'])
+          out_path.write_text(json.dumps(result,indent=2,sort_keys=True)+'\n')
+          print(json.dumps({'assembled_total':len(result['packages']),'new_signed':len(new),'new_signer':package_fpr},sort_keys=True))
+          PY
+          for rpm_file in "${new_rpms[@]}"; do
+            check="$(rpm --dbpath "$signing_db" -K "$rpm_file" 2>&1)"
+            [[ "$check" == *'digests signatures OK'* ]]
+            printf 'new RPM signature PASS: %s | %s\n' "$(basename "$rpm_file")" "$check"
+          done
+          export GNUPGHOME="$RUNNER_TEMP/metadata-fixture-gpg"
+          metadata_fpr="$(cat "$RUNNER_TEMP/metadata-signer-fingerprint.txt")"
+          gpg --batch --yes --armor --detach-sign --local-user "$metadata_fpr" \
+            --output "$root/global-out/source-manifest-signed.json.asc" "$root/global-out/source-manifest-signed.json"
+          gpg --batch --verify "$root/global-out/source-manifest-signed.json.asc" "$root/global-out/source-manifest-signed.json"
+          python3 scripts/rebuild-arm64-consumer-repos.py \
+            --repos-root "$root/global-out" --manifest "$root/global-out/source-manifest-signed.json" \
+            --original-repodata-root "$root/provenance/original-repomd" \
+            --signer-fingerprint "$metadata_fpr" --gnupghome "$GNUPGHOME" \
+            | tee "$RUNNER_TEMP/advance-repodata-report.json"
+          repo_source="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["new_packages"][0]["source"])' "$RUNNER_TEMP/new-tranche-plan.json")"
+          rpm_path="${new_rpms[0]}"
+          spec="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_path")"
+          mkdir -p "$RUNNER_TEMP/new-dnf-repos" "$RUNNER_TEMP/new-dnf-keys"
+          cp "$RESUME_INPUT/prior/continuation-public.gpg" "$RUNNER_TEMP/new-dnf-keys/prior.gpg"
+          cp "$root/continuation-public.gpg" "$RUNNER_TEMP/new-dnf-keys/current.gpg"
+          cp "$RUNNER_TEMP/new-package-public.gpg" "$RUNNER_TEMP/new-dnf-keys/new.gpg"
+          cp "$root/metadata-fixture-public.gpg" "$RUNNER_TEMP/new-dnf-keys/metadata.gpg"
+          cat > "$RUNNER_TEMP/new-dnf-repos/termux-new.repo" <<EOF
+          [termux-new]
+          name=verified new ARM64 source tranche
+          baseurl=file:///mnt/catalog/global-out/$repo_source
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=file:///mnt/keys/prior.gpg file:///mnt/keys/current.gpg file:///mnt/keys/new.gpg file:///mnt/keys/metadata.gpg
+          skip_if_unavailable=0
+          EOF
+          docker run --rm -v "$root:/mnt/catalog:ro" \
+            -v "$RUNNER_TEMP/new-dnf-keys:/mnt/keys:ro" \
+            -v "$RUNNER_TEMP/new-dnf-repos:/mnt/repos:ro" fedora:latest bash -euc '
+              dnf5 install -y dnf5 dnf5-plugins
+              actual="$(dnf5 --assumeyes --setopt=reposdir=/mnt/repos --setopt=cachedir=/tmp/new-dnf-cache \
+                repoquery --queryformat="%{name}-%{version}-%{release}.%{arch}" "$1")"
+              test "$actual" = "$1"
+              printf "new source-specific DNF5 query: %s\n" "$actual"
+            ' _ "$spec"
+      - name: Export bounded signed tranche and resume evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          root="${ADVANCE_ROOT:-$RESUME_INPUT/assembled}"
+          mkdir -p "$RUNNER_TEMP/advance-evidence"
+          [ ! -f "$RUNNER_TEMP/advance-reattest-report.json" ] || cp "$RUNNER_TEMP/advance-reattest-report.json" "$RUNNER_TEMP/advance-evidence/"
+          [ ! -f "$RUNNER_TEMP/advance-inventory.log" ] || cp "$RUNNER_TEMP/advance-inventory.log" "$RUNNER_TEMP/advance-evidence/"
+          [ ! -f "$RUNNER_TEMP/job-0001-advance-staging.log" ] || cp "$RUNNER_TEMP/job-0001-advance-staging.log" "$RUNNER_TEMP/advance-evidence/"
+          [ ! -f "$RUNNER_TEMP/job-0001-advance-failures.json" ] || cp "$RUNNER_TEMP/job-0001-advance-failures.json" "$RUNNER_TEMP/advance-evidence/"
+          [ ! -f "$RUNNER_TEMP/advance-repodata-report.json" ] || cp "$RUNNER_TEMP/advance-repodata-report.json" "$RUNNER_TEMP/advance-evidence/"
+          [ ! -f "$RUNNER_TEMP/new-package-public.gpg" ] || cp "$RUNNER_TEMP/new-package-public.gpg" "$RUNNER_TEMP/advance-evidence/"
+          [ ! -f "$RUNNER_TEMP/new-tranche-plan.json" ] || cp "$RUNNER_TEMP/new-tranche-plan.json" "$RUNNER_TEMP/advance-evidence/"
+          if [ -f "$root/global-out/source-manifest-signed.json" ]; then
+            cp "$root/global-out/source-manifest-signed.json" "$root/global-out/source-manifest-signed.json.asc" \
+               "$root/global-out/metadata-fixture-public.gpg" "$RUNNER_TEMP/advance-evidence/"
+            if [ -f "$RUNNER_TEMP/new-tranche-plan.json" ] && [ -f "$RUNNER_TEMP/advance-checkpoint.json" ]; then
+              mkdir -p "$RUNNER_TEMP/advance-export"
+              python3 scripts/package-apt-source-tranches.py export-tranches \
+                --manifest "$root/global-out/source-manifest-signed.json" \
+                --previous-manifest "$root/assembled-source-manifest.json" \
+                --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" \
+                --schedule "$ADVANCE_WORK/global-schedule-aarch64.json" \
+                --cache-root "$ADVANCE_WORK/rpm-cache" --output-root "$root/global-out" \
+                --prior-artifact "$RESUME_INPUT/state/state/catalog-state.json" \
+                --export-root "$RUNNER_TEMP/advance-export"
+              cp -a "$RUNNER_TEMP/advance-export/job-0001-cache" \
+                "$RUNNER_TEMP/advance-export/job-0001-signed" "$RUNNER_TEMP/advance-export/state.json" \
+                "$RUNNER_TEMP/advance-evidence/"
+              cp "$RUNNER_TEMP/advance-checkpoint.json" "$RUNNER_TEMP/advance-evidence/"
+            fi
+          fi
+          cp config/termux-bootstrap-owned-directories.txt "$RUNNER_TEMP/advance-evidence/"
+          echo "run_id=$GITHUB_RUN_ID" > "$RUNNER_TEMP/advance-evidence/run.txt"
+          echo "commit=$GITHUB_SHA" >> "$RUNNER_TEMP/advance-evidence/run.txt"
+          echo "production_secrets_used=false" >> "$RUNNER_TEMP/advance-evidence/run.txt"
+          echo "publish_or_release=false" >> "$RUNNER_TEMP/advance-evidence/run.txt"
+          (cd "$RUNNER_TEMP/advance-evidence" && sha256sum * > SHA256SUMS)
       - name: Retain compact verification evidence
         if: always()
         run: |
@@ -169,4 +359,11 @@ jobs:
           name: dnf-arm64-resume-704-verification-${{ github.run_id }}
           path: ${{ runner.temp }}/resume-evidence/
           if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf-arm64-next-tranche-${{ github.run_id }}
+          path: ${{ runner.temp }}/advance-evidence/
+          if-no-files-found: warn
           retention-days: 90

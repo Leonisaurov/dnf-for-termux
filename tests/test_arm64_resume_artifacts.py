@@ -16,9 +16,53 @@ VERIFY = importlib.machinery.SourceFileLoader(
 REBUILD = importlib.machinery.SourceFileLoader(
     "rebuild_arm64_consumer_repos", str(ROOT / "scripts/rebuild-arm64-consumer-repos.py")
 ).load_module()
+REATTEST = importlib.machinery.SourceFileLoader(
+    "reattest_arm64_assembled_checkpoint", str(ROOT / "scripts/reattest-arm64-assembled-checkpoint.py")
+).load_module()
 
 
 class ResumeArtifactTests(unittest.TestCase):
+    def test_assembled_checkpoint_rollforward_requires_exact_signed_and_unsigned_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache_root, signed_root = root / "cache", root / "signed"
+            (cache_root / "termux-main").mkdir(parents=True)
+            (signed_root / "termux-main").mkdir(parents=True)
+            cache = cache_root / "termux-main" / "sample.rpm"
+            signed = signed_root / "termux-main" / "sample.rpm"
+            cache.write_bytes(b"unsigned exact bytes")
+            signed.write_bytes(b"signed exact bytes")
+            converter = {"target_arch": "aarch64", "policy": "pinned"}
+            identity_hash = __import__("hashlib").sha256(
+                json.dumps(converter, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            row = {"source": "termux-main", "name": "sample", "version": "1-0",
+                   "architecture": "aarch64", "deb_sha256": "a" * 64,
+                   "rpm_filename": "sample.rpm", "rpm_sha256_unsigned": REATTEST.sha256(cache),
+                   "converter_sha256": converter, "snapshot_id": "old"}
+            signed_row = {**row, "rpm_sha256_signed": REATTEST.sha256(signed),
+                          "rpm_size_signed": signed.stat().st_size}
+            checkpoint = {"arch": "aarch64", "source_registry": "fixture",
+                          "converter_sha256": converter, "packages": {"termux-main/sample/1-0/aarch64": row}}
+            inventory = {"arch": "aarch64", "source_registry": "fixture", "converter_identity": converter,
+                         "source_snapshots": {"termux-main": "fresh"},
+                         "root_closures": [{"package_identities": [{"source": "termux-main",
+                             "name": "sample", "version": "1-0", "architecture": "aarch64",
+                             "sha256": "a" * 64}]}]}
+            manifest = {"arch": "aarch64", "source_registry": "fixture", "package_count": 1,
+                        "converter_sha256": converter, "packages": [signed_row]}
+            for name, value in (("checkpoint.json", checkpoint), ("inventory.json", inventory),
+                                ("manifest.json", manifest)):
+                (root / name).write_text(json.dumps(value))
+            report = REATTEST.reattest(root / "checkpoint.json", root / "inventory.json",
+                root / "manifest.json", cache_root, signed_root, identity_hash, root / "out.json")
+            self.assertEqual(report["retained_exact_verified"], 1)
+            self.assertEqual(json.loads((root / "out.json").read_text())["packages"][
+                "termux-main/sample/1-0/aarch64"]["snapshot_id"], "fresh")
+            cache.write_bytes(b"tampered")
+            with self.assertRaisesRegex(REATTEST.ReattestError, "unsigned cache hash mismatch"):
+                REATTEST.reattest(root / "checkpoint.json", root / "inventory.json",
+                    root / "manifest.json", cache_root, signed_root, identity_hash, root / "bad.json")
     def test_exact_source_identity_partition_rejects_duplicates(self):
         converter = {"target_arch": "aarch64", "policy": "pinned"}
         row = {"source": "termux-main", "name": "sample", "version": "1-0",
