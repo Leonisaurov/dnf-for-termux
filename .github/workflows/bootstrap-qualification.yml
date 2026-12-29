@@ -1,6 +1,13 @@
 name: bootstrap-qualification
 
 on:
+  push:
+    branches:
+      - qualify/dnf-arm64-rev2-bootstrap-2026-12-29
+    paths:
+      - ".github/workflows/bootstrap-qualification.yml"
+      - "scripts/generate-bootstrap-dnf5.sh"
+      - "scripts/resolve-project-stack.py"
   pull_request:
     paths:
       - ".github/workflows/bootstrap-qualification.yml"
@@ -17,6 +24,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -65,23 +73,218 @@ jobs:
             --homedir "$RUNNER_TEMP/repo-keyring" \
             --fingerprint E4AC7735BD60196E19123DB6247EEE5F6AA25EC9
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/termux-rpm.gpg"
-          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %%{__gpg} gpg --batch --no-verbose --no-armor --output %%{__signature_filename} --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" > "$HOME/.rpmmacros"
-      - name: Generate and verify bootstrap archive
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+      - name: Download and verify exact signed DNF5 revision-2 stage artifact
         env:
-          SUDO: sudo
-        run: ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 --out bootstrap-qualification/ --sign-key "$HOME/rpmdb"
-      - name: Record ARM64 binary identity without executing it
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          unzip -q bootstrap-qualification/bootstrap-aarch64.zip -d "$RUNNER_TEMP/bootstrap-root"
+          archive="$RUNNER_TEMP/dnf-rev2-stage-artifact.zip"
+          stage="$RUNNER_TEMP/dnf-rev2-stage"
+          curl --fail --location --silent --show-error \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/Leonisaurov/dnf-for-termux/actions/artifacts/18091176036/zip" \
+            --output "$archive"
+          printf '%s  %s\n' \
+            "52b6abdcd2977a14827817d4bbb7bf76ba137b725a3a8beded294ea416d1a5cf" "$archive" | sha256sum --check
+          mkdir -p "$stage"
+          unzip -oq "$archive" -d "$stage"
+          rpm="$stage/dnf5-5.4.2.1-2.aarch64.rpm"
+          key="$stage/stage-rpm-public.asc"
+          test -s "$rpm"
+          printf '%s  %s\n' \
+            "e97c3563b3e6c2ed278dff6fd49138746caef7c959292a2385eff1eb5295a737" "$rpm" | sha256sum --check
+          printf '%s  %s\n' \
+            "c0e5f41f313f310f1c7bd2a32449edeb74d38ffb48a661d637ca0d8602523093" "$key" | sha256sum --check
+          test "$(tr -d '\r\n' < "$stage/stage-rpm-key-fingerprint.txt")" = \
+            "72B84267DB634D5241A415CEFCCEC502A960067C"
+          identity="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm")"
+          test "$identity" = "dnf5-5.4.2.1-2.aarch64"
+          mkdir -m 700 "$RUNNER_TEMP/stage-rpm-keyring"
+          gpg --homedir "$RUNNER_TEMP/stage-rpm-keyring" --batch --import "$key"
+          python3 scripts/verify-repo-keyring.py \
+            --homedir "$RUNNER_TEMP/stage-rpm-keyring" \
+            --fingerprint 72B84267DB634D5241A415CEFCCEC502A960067C
+          mkdir -p "$RUNNER_TEMP/stage-rpmdb"
+          rpm --define "_dbpath $RUNNER_TEMP/stage-rpmdb" --import "$key"
+          rpm -K --define "_dbpath $RUNNER_TEMP/stage-rpmdb" "$rpm" \
+            | tee "$RUNNER_TEMP/staged-dnf5-signature.txt"
+          grep -F 'signatures OK' "$RUNNER_TEMP/staged-dnf5-signature.txt"
+      - name: Generate and verify bootstrap archive using verified DNF5 override
+        env:
+          SUDO: sudo
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/dnf-rev2-stage"
+          ./scripts/generate-bootstrap-dnf5.sh \
+            --arch aarch64 \
+            --project-rpm-override "$stage/dnf5-5.4.2.1-2.aarch64.rpm" \
+            --project-rpm-override-key "$stage/stage-rpm-public.asc" \
+            --project-rpm-override-sha256 e97c3563b3e6c2ed278dff6fd49138746caef7c959292a2385eff1eb5295a737 \
+            --out bootstrap-qualification/ --sign-key "$HOME/rpmdb"
+          bootstrap="bootstrap-qualification/bootstrap-aarch64.zip"
+          sha256sum "$bootstrap" | tee "$RUNNER_TEMP/bootstrap-aarch64.sha256"
+          unzip -q "$bootstrap" -d "$RUNNER_TEMP/bootstrap-root"
           dnf="$RUNNER_TEMP/bootstrap-root/bin/dnf5"
           [ -f "$dnf" ]
-          file "$dnf"
+          file "$dnf" | tee "$RUNNER_TEMP/arm64-dnf5-file.txt"
           readelf -h "$dnf" | grep -E 'Machine:.*AArch64'
           readelf -l "$dnf" | grep -E 'Requesting program interpreter:.*linker64'
-      - uses: actions/upload-artifact@v4
+          mkdir -p bootstrap-qualification/staged-dnf5
+          cp "$stage/dnf5-5.4.2.1-2.aarch64.rpm" bootstrap-qualification/staged-dnf5/
+          cp "$stage/stage-rpm-public.asc" "$stage/stage-rpm-public.asc.sha256" \
+            "$stage/stage-rpm-key-fingerprint.txt" "$stage/dnf5-rpm.sha256" \
+            "$stage/source-package-provenance.txt" "$stage/payload-equivalence.txt" \
+            bootstrap-qualification/staged-dnf5/
+      - name: Checkout pinned Termux Runtime PRoot
+        uses: actions/checkout@v4
         with:
-          name: bootstrap-qualification-aarch64
-          path: bootstrap-qualification/
-          if-no-files-found: error
-          retention-days: 7
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Build and provision native ARM64 Bionic runtime
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/termux-runtime-store"
+          TERMUX_RUNTIME_STORE="$store" bash proot-termux/termux-runtime/termux setup --arch aarch64
+          rootfs="$store/rootfs"
+          test -e "$rootfs/system/bin/linker64"
+          file "$rootfs/system/bin/linker64" | tee "$RUNNER_TEMP/arm64-bionic-linker.txt"
+          readelf -h "$rootfs/system/bin/linker64" | grep -E 'Machine:.*AArch64'
+      - name: Run DNF5 and signed local canary transaction in ARM64 Bionic
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/termux-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          mkdir -p "$prefix"
+          unzip -oq bootstrap-qualification/bootstrap-aarch64.zip -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$RUNNER_TEMP/arm64-symlinks-restored.txt"
+          rm "$prefix/SYMLINKS.txt"
+          test -e "$prefix/lib/liblua5.4.so.5.4"
+          test -x "$prefix/bin/bash"
+          file "$prefix/bin/bash" | tee "$RUNNER_TEMP/arm64-bootstrap-bash.txt"
+          readelf -h "$prefix/bin/bash" | grep -E 'Machine:.*AArch64'
+          readelf -l "$prefix/bin/bash" | grep -F '/system/bin/linker64'
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$RUNNER_TEMP/arm64-dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/arm64-dnf5-version.txt"
+
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'dnf-for-termux local ARM64 canary qualification' rsa2048 sign 0
+          canary_key_fpr="$(gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1 == "sec" {want=1; next} $1 == "fpr" && want {print $10; exit}')"
+          test -n "$canary_key_fpr"
+          gpg --batch --armor --export "$canary_key_fpr" > "$RUNNER_TEMP/arm64-canary-public.asc"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$canary_key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          top="$RUNNER_TEMP/arm64-canary-rpm"
+          mkdir -p "$top/SPECS" "$top/BUILD" "$top/RPMS" "$top/SOURCES" "$top/SRPMS"
+          cat > "$top/SPECS/dnf-arm64-canary.spec" <<'SPEC'
+          Name: dnf-arm64-canary
+          Version: 1
+          Release: 1
+          Summary: Disposable DNF ARM64 runtime canary
+          License: Public Domain
+          BuildArch: aarch64
+          Requires: /system/bin/sh
+          %description
+          Disposable package for an isolated ARM64 Bionic DNF qualification.
+          %prep
+          %build
+          %install
+          mkdir -p %{buildroot}/data/data/com.termux/files/usr/bin
+          printf '#!/system/bin/sh\nprintf "ARM64 DNF canary executed\\n"\n' > %{buildroot}/data/data/com.termux/files/usr/bin/dnf-arm64-canary
+          chmod 755 %{buildroot}/data/data/com.termux/files/usr/bin/dnf-arm64-canary
+          %files
+          /data/data/com.termux/files/usr/bin/dnf-arm64-canary
+          SPEC
+          rpmbuild -bb --define "_topdir $top" "$top/SPECS/dnf-arm64-canary.spec"
+          canary="$top/RPMS/aarch64/dnf-arm64-canary-1-1.aarch64.rpm"
+          rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/arm64-canary-public.asc"
+          rpm --addsign "$canary"
+          rpm -K --define "_dbpath $HOME/rpmdb" "$canary" | tee "$RUNNER_TEMP/arm64-canary-rpm-signature.txt"
+          grep -F 'signatures OK' "$RUNNER_TEMP/arm64-canary-rpm-signature.txt"
+          repo="$prefix/tmp/dnf-arm64-localrepo"
+          mkdir -p "$repo"
+          cp "$canary" "$repo/"
+          cp "$RUNNER_TEMP/arm64-canary-public.asc" "$repo/test-key.asc"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-arm64-localrepo/test-key.asc
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            createrepo_c /data/data/com.termux/files/usr/tmp/dnf-arm64-localrepo
+          gpg --batch --armor --detach-sign --local-user "$canary_key_fpr" \
+            --output "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+          gpg --batch --verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+          cat > "$prefix/etc/yum.repos.d/arm64-qualification.repo" <<'REPO'
+          [arm64-qualification]
+          name=Disposable ARM64 qualification repository
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-arm64-localrepo
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-arm64-localrepo/test-key.asc
+          REPO
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/arm64-nevra-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo=arm64-qualification \
+            install dnf-arm64-canary 2>&1 | tee "$RUNNER_TEMP/arm64-dnf-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf-arm64-canary | tee "$RUNNER_TEMP/arm64-canary-execution.txt"
+          grep -Fx 'ARM64 DNF canary executed' "$RUNNER_TEMP/arm64-canary-execution.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
+            | tee "$RUNNER_TEMP/arm64-dnf-history-before-undo.txt"
+          history_id="$(awk '/^[[:space:]]*[0-9]+[[:space:]]/ {gsub(/^[[:space:]]+/, ""); print $1; exit}' \
+            "$RUNNER_TEMP/arm64-dnf-history-before-undo.txt")"
+          test -n "$history_id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo=arm64-qualification \
+            history undo "$history_id" 2>&1 | tee "$RUNNER_TEMP/arm64-dnf-history-undo.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q dnf-arm64-canary; then
+            echo 'ARM64 canary package remained installed after DNF history undo' >&2
+            exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/arm64-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/arm64-nevra-before.txt" "$RUNNER_TEMP/arm64-nevra-after-undo.txt"
+          printf '\n<!-- qualification tamper -->\n' >> "$repo/repodata/repomd.xml"
+          set +e
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --setopt=cachedir=/data/data/com.termux/files/usr/tmp/dnf-arm64-tamper-cache \
+            --assumeyes --disablerepo='*' --enablerepo=arm64-qualification makecache --refresh \
+            > "$RUNNER_TEMP/arm64-tamper-rejection.txt" 2>&1
+          result=$?
+          set -e
+          test "$result" -ne 0
+          grep -Ei 'signature|gpg|public key' "$RUNNER_TEMP/arm64-tamper-rejection.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf5-aarch64-rev2-bootstrap-qualification
+          path: |
+            bootstrap-qualification/
+            ${{ runner.temp }}/bootstrap-aarch64.sha256
+            ${{ runner.temp }}/arm64-bionic-linker.txt
+            ${{ runner.temp }}/arm64-symlinks-restored.txt
+            ${{ runner.temp }}/arm64-bootstrap-bash.txt
+            ${{ runner.temp }}/arm64-dnf5-version.txt
+            ${{ runner.temp }}/arm64-canary-public.asc
+            ${{ runner.temp }}/arm64-canary-rpm-signature.txt
+            ${{ runner.temp }}/arm64-dnf-install.txt
+            ${{ runner.temp }}/arm64-canary-execution.txt
+            ${{ runner.temp }}/arm64-dnf-history-before-undo.txt
+            ${{ runner.temp }}/arm64-dnf-history-undo.txt
+            ${{ runner.temp }}/arm64-nevra-before.txt
+            ${{ runner.temp }}/arm64-nevra-after-undo.txt
+            ${{ runner.temp }}/arm64-tamper-rejection.txt
+          if-no-files-found: warn
+          retention-days: 14
