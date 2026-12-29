@@ -55,7 +55,7 @@ def package_stanza(packages_gz: Path, package: str, version: str, arch: str) -> 
 
 
 def verify(args: argparse.Namespace) -> None:
-    repo_index_path = "main/binary-aarch64/Packages.gz"
+    repo_index_path = f"main/binary-{args.arch}/Packages.gz"
     expected_index_sha, expected_index_size = signed_sha256_entry(args.inrelease, repo_index_path)
     if args.packages_gz.stat().st_size != expected_index_size:
         raise PackageIndexError("Packages.gz size does not match signed InRelease")
