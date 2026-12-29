@@ -15,7 +15,7 @@ import subprocess
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
-from rpm_repo_paths import local_metadata_path
+from rpm_repo_paths import local_metadata_path, resolve_repo_url
 
 
 STACK = (
@@ -202,7 +202,7 @@ def resolve(args: argparse.Namespace) -> None:
         href = select_project_href(
             root, name, args.arch, expected_sha, version, release, use_published_catalog
         )
-        url = urllib.parse.urljoin(base, href)
+        url = resolve_repo_url(base, href)
         target = output / Path(urllib.parse.urlparse(href).path).name
         download(url, target)
         if expected_sha and sha256(target) != expected_sha:
