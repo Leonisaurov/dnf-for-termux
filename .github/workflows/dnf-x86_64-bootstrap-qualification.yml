@@ -88,7 +88,6 @@ jobs:
           cp config/termux-apt-seeds-x86_64.txt "$RUNNER_TEMP/"
           cp "$RUNNER_TEMP/dnf5-x86-stack/rpm-sha256.txt" "$RUNNER_TEMP/x86-project-rpm-sha256.txt"
           cp "$RUNNER_TEMP/dnf5-x86-stack/test-public.asc" "$RUNNER_TEMP/x86-project-public-key.asc"
-          cp "$RUNNER_TEMP/converter-rpm-public.asc" "$RUNNER_TEMP/"
       - name: Checkout and provision pinned lightweight Termux Runtime
         uses: actions/checkout@v4
         with:
