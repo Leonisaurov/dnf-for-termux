@@ -49,6 +49,21 @@ class ResumeArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(VERIFY.BundleError, "unsafe checksum path"):
                 VERIFY.check_sums(root)
 
+    def test_resume_merges_identical_checkpoint_rows_and_rejects_conflicts(self):
+        converter = {"target_arch": "aarch64", "policy": "pinned"}
+        converter_hash = VERIFY.canonical_hash(converter)
+        row = {"source": "termux-main", "name": "sample", "version": "1-0",
+               "architecture": "aarch64", "deb_sha256": "a" * 64,
+               "rpm_sha256_unsigned": "b" * 64, "converter_sha256": converter}
+        checkpoint = {"packages": {"termux-main/sample/1-0/aarch64": dict(row)}}
+        VERIFY.merge_checkpoint_rows(checkpoint, {(row["source"], row["name"], row["version"],
+                                   row["architecture"], row["deb_sha256"]): row}, converter_hash, 1)
+        self.assertEqual(len(checkpoint["packages"]), 1)
+        changed = dict(row, rpm_sha256_unsigned="c" * 64)
+        with self.assertRaisesRegex(VERIFY.BundleError, "conflicts with verified tranche"):
+            VERIFY.merge_checkpoint_rows(checkpoint, {(row["source"], row["name"], row["version"],
+                                       row["architecture"], row["deb_sha256"]): changed}, converter_hash, 1)
+
     def test_header_audit_uses_exact_531_path_roster(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

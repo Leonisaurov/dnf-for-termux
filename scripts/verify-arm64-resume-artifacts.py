@@ -154,6 +154,24 @@ def audit_bootstrap_directories(rpms: list[Path], roster_path: Path) -> list[dic
     return violations
 
 
+def merge_checkpoint_rows(checkpoint: dict, rows: dict[tuple, dict], converter: str,
+                          total_count: int) -> None:
+    checkpoint_rows = checkpoint.get("packages", {})
+    for key, row in rows.items():
+        package_key = "/".join(key[:4])
+        existing = checkpoint_rows.get(package_key)
+        if existing is None:
+            checkpoint_rows[package_key] = row
+            continue
+        if (identity(existing) != key
+                or existing.get("rpm_sha256_unsigned") != row.get("rpm_sha256_unsigned")
+                or canonical_hash(existing.get("converter_sha256")) != converter):
+            raise BundleError(f"checkpoint row conflicts with verified tranche identity: {package_key}")
+    if len(checkpoint_rows) != total_count:
+        raise BundleError(f"merged checkpoint count differs: {len(checkpoint_rows)} != {total_count}")
+    checkpoint["packages"] = checkpoint_rows
+
+
 def assemble(args: argparse.Namespace) -> dict:
     prior = args.prior_root.resolve()
     state = args.state_root.resolve()
@@ -384,15 +402,7 @@ def assemble(args: argparse.Namespace) -> dict:
     checkpoint = json.loads(checkpoint_path.read_text())
     if checkpoint.get("arch") != "aarch64" or checkpoint.get("source_registry") != catalog.get("source_registry"):
         raise BundleError("state checkpoint architecture or source registry differs")
-    checkpoint_rows = checkpoint.get("packages", {})
-    for key, row in new_cache_rows.items():
-        package_key = "/".join(key[:4])
-        if package_key in checkpoint_rows:
-            raise BundleError(f"new tranche duplicates checkpoint package key: {package_key}")
-        checkpoint_rows[package_key] = row
-    if len(checkpoint_rows) != args.total_count:
-        raise BundleError(f"merged checkpoint count differs: {len(checkpoint_rows)} != {args.total_count}")
-    checkpoint["packages"] = checkpoint_rows
+    merge_checkpoint_rows(checkpoint, new_cache_rows, args.converter_identity, args.total_count)
     checkpoint["source_snapshots"] = catalog.get("current_source_snapshots", checkpoint.get("source_snapshots"))
     checkpoint["converter_sha256"] = catalog["converter_sha256"]
     (output / "continuation-checkpoint.json").write_text(json.dumps(checkpoint, indent=2, sort_keys=True) + "\n")
