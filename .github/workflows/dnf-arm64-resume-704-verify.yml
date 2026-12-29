@@ -5,12 +5,32 @@ on:
     branches:
       - feat/arm64-catalog-continuation-2026-12-29
     paths:
-      - .github/workflows/dnf-arm64-resume-704-verify.yml
       - scripts/verify-arm64-resume-artifacts.py
       - scripts/rebuild-arm64-consumer-repos.py
       - scripts/reattest-arm64-assembled-checkpoint.py
       - tests/test_arm64_resume_artifacts.py
   workflow_dispatch:
+    inputs:
+      reuse_run_id:
+        description: Existing already-converted tranche run ID (skips conversion)
+        required: false
+        type: string
+        default: ""
+      reuse_artifact_id:
+        description: Exact uploaded tranche artifact ID
+        required: false
+        type: string
+        default: ""
+      reuse_artifact_digest:
+        description: Exact uploaded tranche artifact SHA-256
+        required: false
+        type: string
+        default: ""
+      reuse_expected_count:
+        description: Expected distinct package count in the reused tranche
+        required: false
+        type: string
+        default: ""
 
 permissions:
   actions: read
@@ -145,7 +165,30 @@ jobs:
             [[ "$rpm_check" == *'digests signatures OK'* ]]
             printf 'RPM signature PASS: %s | %s\n' "$rpm_identity" "$rpm_check"
           done
+      - name: Reuse and verify an already-converted tranche
+        if: ${{ inputs.reuse_run_id != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="dnf-arm64-next-tranche-${{ inputs.reuse_run_id }}"
+          python3 scripts/download-verified-action-artifact.py \
+            --repo "$GITHUB_REPOSITORY" --run-id "${{ inputs.reuse_run_id }}" \
+            --artifact-id "${{ inputs.reuse_artifact_id }}" \
+            --digest "${{ inputs.reuse_artifact_digest }}" --name "$name" \
+            --output "$RUNNER_TEMP/reused-tranche.zip" \
+            --metadata-output "$RUNNER_TEMP/reused-tranche-artifact.json"
+          mkdir -p "$RUNNER_TEMP/reused-tranche"
+          unzip -q "$RUNNER_TEMP/reused-tranche.zip" -d "$RUNNER_TEMP/reused-tranche"
+          python3 scripts/verify-arm64-incremental-tranche.py \
+            --root "$RUNNER_TEMP/reused-tranche" --output "$RUNNER_TEMP/reused-tranche-report.json" \
+            --run-id "${{ inputs.reuse_run_id }}" --expected-count "${{ inputs.reuse_expected_count }}" \
+            | tee "$RUNNER_TEMP/reused-tranche-report.log"
+          cp "$RUNNER_TEMP/reused-tranche-report.json" "$RUNNER_TEMP/reused-tranche/"
+          cp "$RUNNER_TEMP/reused-tranche-report.log" "$RUNNER_TEMP/reused-tranche/"
+          (cd "$RUNNER_TEMP/reused-tranche" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - name: Stage one bounded continuation job from the verified 704-record base
+        if: ${{ inputs.reuse_run_id == '' }}
         run: |
           set -euo pipefail
           root="$RESUME_INPUT/assembled"
@@ -217,6 +260,7 @@ jobs:
           echo "ADVANCE_WORK=$work" >> "$GITHUB_ENV"
           echo "ADVANCE_STAGE_OUT=$stage_out" >> "$GITHUB_ENV"
       - name: Sign new tranche and rebuild source metadata from exact bytes
+        if: ${{ inputs.reuse_run_id == '' }}
         run: |
           set -euo pipefail
           root="$ADVANCE_ROOT"
@@ -320,7 +364,7 @@ jobs:
               printf "new source-specific DNF5 query: %s\n" "$actual"
             ' _ "$spec"
       - name: Export bounded signed tranche and resume evidence
-        if: always()
+        if: ${{ always() && inputs.reuse_run_id == '' }}
         run: |
           set -euo pipefail
           root="${ADVANCE_ROOT:-$RESUME_INPUT/assembled}"
@@ -389,4 +433,11 @@ jobs:
           name: dnf-arm64-next-tranche-${{ github.run_id }}
           path: ${{ runner.temp }}/advance-evidence/
           if-no-files-found: warn
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.reuse_run_id != '' }}
+        with:
+          name: dnf-arm64-incremental-tranche-verified-${{ github.run_id }}
+          path: ${{ runner.temp }}/reused-tranche/
+          if-no-files-found: error
           retention-days: 90
