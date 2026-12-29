@@ -34,9 +34,15 @@ class CurrentPriorClosureTests(unittest.TestCase):
         self.assertEqual(report["stale_root_names"], ["termux-main/openssh/10.6p2-2/x86_64"])
         self.assertEqual(report["current_closure_keys"], 2)
 
-    def test_fails_if_verified_cache_key_cannot_be_rebound(self) -> None:
-        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": ["missing"],
-                     "root_closures": []}
-        previous = {"arch": "x86_64", "root_closures": []}
-        with self.assertRaisesRegex(ValueError, "verified cache keys are absent"):
-            SELECTOR.select(inventory, previous)
+    def test_keeps_unresolvable_byte_matched_cache_rows_historical(self) -> None:
+        cached = ident("termux-main", "unresolvable", "1", "cached")
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": ["cached"],
+                     "root_closures": [],
+                     "blocked": [{"source": "termux-main", "name": "unresolvable", "version": "1",
+                                  "reason": "missing-or-versioned-provider", "detail": "missing dependency"}]}
+        previous = {"arch": "x86_64", "root_closures": [closure(cached)]}
+        result, report = SELECTOR.select(inventory, previous)
+        self.assertEqual(result["verified_prior_conversion_keys"], [])
+        self.assertEqual(report["historical_only_cached_keys"], 1)
+        self.assertEqual(report["historical_only_cached_packages"][0]["current_planner_status"]["reason"],
+                         "missing-or-versioned-provider")

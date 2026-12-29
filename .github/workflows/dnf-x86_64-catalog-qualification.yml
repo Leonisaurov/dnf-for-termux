@@ -509,6 +509,8 @@ jobs:
           work,destination,signer=Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3]
           choice=json.load(open(sys.argv[4])); old=json.load(open(sys.argv[5]))
           previous=json.load(open(sys.argv[6])); rows=[]
+          inventory=json.load(open(work/'inventory-x86_64.json'))
+          scaled=json.load(open(work/'scaled-current-closures.json'))
           lane_ids=choice['all_lane_ids']
           for lane in lane_ids:
             checkpoint=work/'checkpoints-x86_64'/f'{lane}.json'
@@ -534,13 +536,25 @@ jobs:
             for r in previous['packages']}
           current_prior={(r['source'],r['name'],r['version'],r['architecture'],r['sha256'])
             for r in inventory['already_identical']}
+          active_keys=set(scaled.get('verified_prior_conversion_keys',[]))
+          current_root_keys={(r['root']['source'],r['root']['name'],r['root']['version'],
+            r['root']['architecture'],r['root']['sha256']):r['root']['conversion_key']
+            for r in inventory.get('root_closures',[])}
+          active_prior={(r['source'],r['name'],r['version'],r['architecture'],r['sha256'])
+            for r in inventory['already_identical']
+            if current_root_keys.get((r['source'],r['name'],r['version'],r['architecture'],r['sha256'])) in active_keys}
           stale_prior=prior_expected-current_prior
-          if len(prior_expected)!=327 or len(current_prior)!=325 or len(stale_prior)!=2:
-            raise SystemExit(f'prior/current/stale identity accounting mismatch: {len(prior_expected)}/{len(current_prior)}/{len(stale_prior)}')
-          if not current_prior.issubset(rebuilt):
-            raise SystemExit(f'current verified prior cache identities are not all preserved: {len(current_prior-rebuilt)}')
+          historical_only=current_prior-active_prior
+          if len(prior_expected)!=327 or len(current_prior)!=325 or len(stale_prior)!=2 or len(active_prior)!=len(active_keys):
+            raise SystemExit(f'prior/current/active/stale identity accounting mismatch: {len(prior_expected)}/{len(current_prior)}/{len(active_prior)}/{len(stale_prior)}')
+          if not active_prior.issubset(rebuilt):
+            raise SystemExit(f'current closure-bound prior cache identities are not all preserved: {len(active_prior-rebuilt)}')
           stale_report={'schema':1,'arch':'x86_64','reason':'signed source index changed since prior immutable qualification',
             'previous_qualified_count':len(prior_expected),'still_current_reused_count':len(current_prior),
+            'active_current_closure_bound_count':len(active_prior),
+            'historical_only_current_cache_count':len(historical_only),
+            'historical_only_current_cache_identities':[{'source':s,'name':n,'version':v,'architecture':a,'deb_sha256':h}
+              for s,n,v,a,h in sorted(historical_only)],
             'stale_historical_count':len(stale_prior),
             'stale_historical_identities':[{'source':s,'name':n,'version':v,'architecture':a,'deb_sha256':h}
               for s,n,v,a,h in sorted(stale_prior)]}
@@ -550,7 +564,8 @@ jobs:
             'package_count':len(rows),'packages':sorted(rows,key=lambda x:(x['source'],x['name'],x['version']))}
           destination.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
           print(json.dumps({'package_count':len(rows),'historical_identities_rebuilt':len(expected),
-            'prior_verified_signed_identities_preserved':len(current_prior),
+            'prior_verified_signed_identities_preserved':len(active_prior),
+            'current_cache_rows_retained_only_in_prior_artifact':len(historical_only),
             'stale_prior_identities_retained_only_in_prior_immutable_artifact':len(stale_prior),
             'by_source':{
             source:sum(row['source']==source for row in rows) for source in sorted({r['source'] for r in rows})}},sort_keys=True))
@@ -1048,6 +1063,7 @@ jobs:
                         legacy-108-current-coverage.json \
                         extra-root-selection.json expanded-current-closures.json \
                         scaled-root-selection.json scaled-current-closures.json \
+                        current-prior-closure-rebind.json stale-prior-identities.json \
                         active-coinstall-directory-policy.json source-directory-metadata.json \
                         source-directory-conflict-scan.json \
                         x86-catalog-public.asc x86-catalog-signer.txt; do

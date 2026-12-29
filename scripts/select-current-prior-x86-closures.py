@@ -33,13 +33,33 @@ def select(inventory: dict, previous: dict) -> tuple[dict, dict]:
     included = {package.get("conversion_key") for row in current
                 for package in row.get("package_identities", [])}
     missing = verified - included
-    if missing:
-        raise ValueError(f"{len(missing)} current verified cache keys are absent from current prior root closures")
-    result = {**inventory, "root_closures": current}
+    prior_by_key = {package.get("conversion_key"): package
+                    for row in previous.get("root_closures", [])
+                    for package in row.get("package_identities", [])}
+    planner_status = {}
+    for group in ("blocked", "deferred"):
+        for row in inventory.get(group, []):
+            planner_status[(row.get("source"), row.get("name"), row.get("version"))] = {
+                "group": group, "reason": row.get("reason"), "detail": row.get("detail", "")}
+    unbound = []
+    for key in sorted(missing):
+        package = prior_by_key.get(key)
+        if package is None:
+            raise ValueError("verified cache key is absent from the exact prior signed closures")
+        status = planner_status.get((package.get("source"), package.get("name"), package.get("version")),
+                                    {"group": "no-current-closure", "reason": "not-root-resolvable"})
+        unbound.append({**package, "current_planner_status": status})
+    # A cache hit is active only when today's signed index planner can produce
+    # a current closure for it. Keep other byte-matched rows historical.
+    active_verified = verified - missing
+    result = {**inventory, "root_closures": current,
+              "verified_prior_conversion_keys": sorted(active_verified)}
     report = {"schema": 1, "arch": "x86_64", "prior_root_closures": len(previous.get("root_closures", [])),
               "current_verified_root_closures": len(current),
               "stale_or_changed_root_closures": len(stale_roots), "stale_root_names": stale_roots,
-              "verified_cached_keys": len(verified), "current_closure_keys": len(included)}
+              "verified_cached_keys": len(verified), "active_verified_cached_keys": len(active_verified),
+              "historical_only_cached_keys": len(unbound),
+              "historical_only_cached_packages": unbound, "current_closure_keys": len(included)}
     return result, report
 
 
