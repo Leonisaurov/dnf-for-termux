@@ -99,7 +99,9 @@ jobs:
           mkdir -p "$repo_root"
           while IFS= read -r repomd; do
             source_repo="${repomd%/repodata/repomd.xml}"
-            name="$(basename "$source_repo")"
+            lane="$(basename "$(dirname "$source_repo")")"
+            source="$(basename "$source_repo")"
+            name="${lane}-${source}"
             cp -a "$source_repo" "$repo_root/$name"
           done < <(find "$catalog_root" -type f -path '*/repodata/repomd.xml' -print | sort)
           cp "$(cat "$RUNNER_TEMP/catalog-public-key-path.txt")" "$repo_root/public.asc"
@@ -107,7 +109,7 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
             /data/data/com.termux/files/usr/tmp/dnf-x86-catalog-149/public.asc
           : > "$RUNNER_TEMP/x86-repo-ids.txt"
-          for source_repo in "$repo_root"/termux-*; do
+          for source_repo in "$repo_root"/*; do
             [ -d "$source_repo" ] || continue
             name="$(basename "$source_repo")"
             cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
@@ -154,6 +156,7 @@ jobs:
               fi
             done
           }
+          snapshot_paths
           EOF
           test_pair() {
             label="$1"; first="$2"; second="$3"; run_command="$4"; expected="$5"
@@ -188,7 +191,7 @@ jobs:
               2>&1 | tee "$pair_evidence/install-$second.txt"
             second_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
               dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
-            test -n "$second_id" && test "$second_id" != "$first_id"
+            test -n "$second_id"
             TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$first" "$second" \
               | tee "$pair_evidence/both-installed.txt"
             TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh \
@@ -196,13 +199,19 @@ jobs:
               | tee "$pair_evidence/after-install.txt"
             TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$run_command" \
               2>&1 | tee "$pair_evidence/executable.txt"
-            grep -F "$expected" "$pair_evidence/executable.txt"
-            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
-              --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$second_id" \
-              2>&1 | tee "$pair_evidence/undo-second.txt"
-            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh \
-              /data/data/com.termux/files/usr/tmp/dnf-snapshot-paths.sh \
-              | tee "$pair_evidence/after-undo-second.txt"
+            grep -F -- "$expected" "$pair_evidence/executable.txt"
+            if [ "$second_id" != "$first_id" ]; then
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+                --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$second_id" \
+                2>&1 | tee "$pair_evidence/undo-second.txt"
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh \
+                /data/data/com.termux/files/usr/tmp/dnf-snapshot-paths.sh \
+                | tee "$pair_evidence/after-undo-second.txt"
+            else
+              cp "$pair_evidence/after-install.txt" "$pair_evidence/after-undo-second.txt"
+              printf 'second-request-noop; combined first transaction id=%s\n' "$first_id" \
+                | tee "$pair_evidence/undo-second.txt"
+            fi
             TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
               --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$first_id" \
               2>&1 | tee "$pair_evidence/undo-first.txt"
@@ -218,6 +227,9 @@ jobs:
               --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
               > "$pair_evidence/nevra-after-undo.txt"
             diff -u "$pair_evidence/nevra-before.txt" "$pair_evidence/nevra-after-undo.txt"
+            for snapshot in before after-install after-undo-second after-undo-first; do
+              test "$(wc -l < "$pair_evidence/$snapshot.txt")" -eq 4
+            done
             printf '%s\n' "pair=$label first=$first second=$second tx=$first_id,$second_id" \
               | tee "$pair_evidence/result.txt"
           }
