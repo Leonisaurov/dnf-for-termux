@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   termux-runtime-proot-metadata:
+    if: github.ref_name == 'qualify/dnf-repomd-signature-2026-12-28'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     env:
@@ -278,20 +279,20 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/fmt-x86"
           mkdir -p "$work"
-          printf '%s  %s\\n' 21c385d5a30107453bd60582d64e2f6e5f5ce11e340ac05e57f943f9c0235420 config/termux-autobuilds.gpg | sha256sum --check
+          printf '%s  %s\n' 21c385d5a30107453bd60582d64e2f6e5f5ce11e340ac05e57f943f9c0235420 config/termux-autobuilds.gpg | sha256sum --check
           base=https://packages.termux.dev/apt/termux-main
           curl --fail --location --silent --show-error "$base/dists/stable/InRelease" -o "$work/InRelease"
           curl --fail --location --silent --show-error "$base/dists/stable/main/binary-x86_64/Packages.gz" -o "$work/Packages.gz"
           curl --fail --location --silent --show-error "$base/pool/main/f/fmt/fmt_1:12.2.1_x86_64.deb" -o "$work/fmt_1:12.2.1_x86_64.deb"
           status="$(gpg --batch --no-default-keyring --keyring "$GITHUB_WORKSPACE/config/termux-autobuilds.gpg" --status-fd 1 --verify "$work/InRelease" 2>"$work/gpg.log")"
-          printf '%s\\n' "$status" | grep -F '[GNUPG:] VALIDSIG CC72CF8BA7DBFA0182877D045A897D96E57CF20C' >/dev/null
+          printf '%s\n' "$status" | grep -F '[GNUPG:] VALIDSIG CC72CF8BA7DBFA0182877D045A897D96E57CF20C' >/dev/null
           python3 scripts/verify-termux-apt-package.py --inrelease "$work/InRelease" --packages-gz "$work/Packages.gz" --deb "$work/fmt_1:12.2.1_x86_64.deb" --expected-sha256 "$FMT_DEB_SHA256"
           test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Package)" = fmt
           test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Version)" = 1:12.2.1
           test "$(dpkg-deb -f "$work/fmt_1:12.2.1_x86_64.deb" Architecture)" = x86_64
           dpkg-deb -x "$work/fmt_1:12.2.1_x86_64.deb" "$work/root"
-          printf '%s  %s\\n' "$FMT_HEADER_SHA256" "$work/root/data/data/com.termux/files/usr/include/fmt/base.h" | sha256sum --check
-          printf '%s  %s\\n' "$FMT_LIBRARY_SHA256" "$work/root/data/data/com.termux/files/usr/lib/libfmt.so" | sha256sum --check
+          printf '%s  %s\n' "$FMT_HEADER_SHA256" "$work/root/data/data/com.termux/files/usr/include/fmt/base.h" | sha256sum --check
+          printf '%s  %s\n' "$FMT_LIBRARY_SHA256" "$work/root/data/data/com.termux/files/usr/lib/libfmt.so" | sha256sum --check
       - name: Checkout pinned official Termux build system and project recipes
         run: |
           set -euo pipefail
@@ -324,7 +325,7 @@ jobs:
           test "$(find "$RUNNER_TEMP/x86-stack/pkg" -type f -name '*.pkg.tar.*' | wc -l)" -eq 8
           for package in "$RUNNER_TEMP"/x86-stack/pkg/*.pkg.tar.*; do
             tar -xOf "$package" .PKGINFO >> "$RUNNER_TEMP/x86-stack/roster.txt"
-            printf '\\n' >> "$RUNNER_TEMP/x86-stack/roster.txt"
+            printf '\n' >> "$RUNNER_TEMP/x86-stack/roster.txt"
           done
           for pkg in "$RUNNER_TEMP"/x86-stack/pkg/*.pkg.tar.*; do bsdtar -xf "$pkg" -C "$RUNNER_TEMP/x86-stack/abi"; done
           cp "$RUNNER_TEMP/fmt-x86/root/data/data/com.termux/files/usr/lib/libfmt.so" "$RUNNER_TEMP/x86-stack/abi/data/data/com.termux/files/usr/lib/libfmt.so"
@@ -341,13 +342,13 @@ jobs:
           test -n "$key_fpr"
           gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/x86-stack/test-public.asc"
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/x86-stack/test-public.asc"
-          printf '%%_gpg_name %s\\n%%__gpg_sign_cmd gpg --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\\n' "$key_fpr" > "$HOME/.rpmmacros"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd gpg --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" > "$HOME/.rpmmacros"
           for rpm_file in "$RUNNER_TEMP"/x86-stack/rpm/*.x86_64.rpm; do
             rpm --addsign "$rpm_file"
             rpm --checksig --define "_dbpath $HOME/rpmdb" "$rpm_file"
           done
-          printf 'key_fingerprint=%s\\n' "$key_fpr" > "$RUNNER_TEMP/x86-stack/provenance.txt"
-          printf 'termux_packages_commit=%s\\ntermux_builder_image=%s\\nfmt_deb_sha256=%s\\n' "$TERMUX_PACKAGES_COMMIT" "$TERMUX_BUILDER_IMAGE" "$FMT_DEB_SHA256" >> "$RUNNER_TEMP/x86-stack/provenance.txt"
+          printf 'key_fingerprint=%s\n' "$key_fpr" > "$RUNNER_TEMP/x86-stack/provenance.txt"
+          printf 'termux_packages_commit=%s\ntermux_builder_image=%s\nfmt_deb_sha256=%s\n' "$TERMUX_PACKAGES_COMMIT" "$TERMUX_BUILDER_IMAGE" "$FMT_DEB_SHA256" >> "$RUNNER_TEMP/x86-stack/provenance.txt"
           sha256sum "$RUNNER_TEMP"/x86-stack/rpm/*.x86_64.rpm > "$RUNNER_TEMP/x86-stack/rpm-sha256.txt"
       - uses: actions/upload-artifact@v4
         with:
