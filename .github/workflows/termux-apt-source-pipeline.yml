@@ -6,6 +6,7 @@ on:
       - feat/resumable-apt-source-pipeline
       - qualify/dnf-integration-candidate-2026-12-28
       - fix/global-schedule-context-gates
+      - integrate/catalog-bootstrap-policy-lanes-2026-12-28
     paths:
       - ".github/workflows/termux-apt-source-pipeline.yml"
       - "scripts/resume-apt-source-pipeline.py"
@@ -22,6 +23,8 @@ on:
       - "config/termux-source-pipeline.json"
       - "config/termux-source-pipeline-x86_64.json"
       - "config/termux-source-split-canary.json"
+      - "config/termux-bootstrap-target-policy.json"
+      - "config/termux-bootstrap-owned-directories.txt"
       - "config/termux-autobuilds.gpg"
       - "config/tur-autobuilds.gpg"
       - "tests/test_apt_source_pipeline.py"
@@ -29,6 +32,7 @@ on:
       - "tests/test_apt_source_global_schedule.py"
       - "tests/test_apt_source_lanes.py"
       - "tests/test_stage_apt_source_job.py"
+      - "tests/test_termux_bootstrap_directory_policy.py"
 
 permissions:
   contents: read
@@ -126,11 +130,66 @@ jobs:
           python3 scripts/run-apt-source-lane.py --plan-manifest "$RUNNER_TEMP/aarch64-lanes/lanes-aarch64.json" \
             --lane-id "$x11_lane" --batch-id "$x11_batch" "${pair_args[@]}"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["new_unique_conversions"] <= t["root_package_references_before_dedup"]; assert t["new_unique_deb_bytes"] <= t["root_deb_bytes_before_dedup"]; assert max((j["deb_download_bytes"] for j in d["jobs"]), default=0) <= d["limits"]["job_deb_bytes"]; names={}; [(names.setdefault(p["name"], set()).add((p["version"], p["architecture"], p["source"], p["sha256"]))) for b in d["batches"] for p in b["packages"]]; assert all(len(v)==1 for v in names.values()), "runnable global schedule contains conflicting install identities"; print(json.dumps({k:t[k] for k in ("scheduled_batches","scheduled_jobs","global_conflict_names","global_conflict_deferred_roots","deferred_unique_conversions")},sort_keys=True))' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json"
-          global_batch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["batches"][0]["id"])' "$RUNNER_TEMP/global-work/global-schedule-aarch64.json")"
-          global_result="$(python3 scripts/stage-apt-source-job.py --arch aarch64 \
-            --batch-id "$global_batch" --work "$RUNNER_TEMP/global-work" \
-            --out "$RUNNER_TEMP/global-out" --checkpoint "$RUNNER_TEMP/global-checkpoint.json")"
-          printf '%s\n' "$global_result"
+          python3 - "$RUNNER_TEMP/aarch64-inventory-plan.json" \
+            "$RUNNER_TEMP/global-work/global-schedule-aarch64.json" \
+            "$RUNNER_TEMP/global-catalog-selection.json" <<'PY'
+          import json, sys
+          inventory = json.load(open(sys.argv[1]))
+          schedule = json.load(open(sys.argv[2]))
+          wanted = [
+              ("termux-main", "xorg-util-macros"),
+              ("termux-root", "authbind"),
+              ("termux-tur", "hello-tur"),
+              ("termux-tur-multilib", "lib32-libandroid-support"),
+              ("termux-x11", "xcape"),
+              ("termux-glibc", "libltdl-glibc"),
+          ]
+          closures = {(row["root"]["source"], row["root"]["name"]): row
+                      for row in inventory["root_closures"]}
+          batches = {row["conversion_key"]: batch["id"]
+                     for batch in schedule["batches"] for row in batch["packages"]}
+          selected, selected_ids, identities = [], [], {}
+          for source, name in wanted:
+              closure = closures.get((source, name))
+              if not closure or closure.get("status") != "pending":
+                  raise SystemExit(f"no complete signed runnable closure: {source}/{name}")
+              for item in closure["package_identities"]:
+                  identity = (item["version"], item["architecture"], item["source"], item["sha256"])
+                  prior = identities.get(item["name"])
+                  if prior and prior != identity:
+                      raise SystemExit(f"cross-root install identity conflict: {item['name']}")
+                  identities[item["name"]] = identity
+                  batch_id = batches.get(item["conversion_key"])
+                  if not batch_id:
+                      raise SystemExit(f"complete closure package has no runnable schedule batch: {item['name']}")
+                  if batch_id not in selected_ids:
+                      selected_ids.append(batch_id)
+                  selected.append(item)
+          unique = {item["conversion_key"]: item for item in selected}
+          total_bytes = sum(int(item["deb_size"]) for item in unique.values())
+          if len(unique) != 6 or total_bytes > 1048576:
+              raise SystemExit(f"selected canary exceeds package/DEB budget: {len(unique)} / {total_bytes}")
+          if not any(item["source"] == "termux-main" and item["name"] == "xorg-util-macros"
+                     and item["architecture"] == "all" for item in unique.values()):
+              raise SystemExit("bounded catalogue canary lost its noarch package")
+          batch_position = {row["id"]: index for index, row in enumerate(schedule["batches"])}
+          selected_ids.sort(key=batch_position.__getitem__)
+          result = {"arch": "aarch64", "packages": sorted(unique.values(), key=lambda row: row["source"]),
+                    "batch_ids": selected_ids, "package_count": len(unique),
+                    "deb_download_bytes": total_bytes,
+                    "source_ids": sorted({row["source"] for row in unique.values()}),
+                    "converter_identity_sha256": schedule["converter_identity_sha256"]}
+          json.dump(result, open(sys.argv[3], "w"), indent=2, sort_keys=True)
+          print(json.dumps(result, sort_keys=True))
+          PY
+          mapfile -t catalog_batches < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["batch_ids"]))' "$RUNNER_TEMP/global-catalog-selection.json")
+          test "${#catalog_batches[@]}" -ge 1
+          for global_batch in "${catalog_batches[@]}"; do
+            global_result="$(python3 scripts/stage-apt-source-job.py --arch aarch64 \
+              --batch-id "$global_batch" --work "$RUNNER_TEMP/global-work" \
+              --out "$RUNNER_TEMP/global-out" --checkpoint "$RUNNER_TEMP/global-checkpoint.json")"
+            printf '%s\n' "$global_result"
+          done
           common=(--arch aarch64 --work "$RUNNER_TEMP/source-work" \
             --out "$RUNNER_TEMP/source-out" --checkpoint "$RUNNER_TEMP/source-checkpoint.json")
           first="$(python3 scripts/resume-apt-source-pipeline.py --batch incremental-01 "${common[@]}")"
@@ -283,6 +342,35 @@ jobs:
           mapfile -t downloads < <(find "$RUNNER_TEMP/downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
           test "${#downloads[@]}" -eq 3
           for rpm_file in "${downloads[@]}"; do rpm -K "$rpm_file"; done
+          while IFS=$'\t' read -r source package; do
+            source_dir="$RUNNER_TEMP/global-out/$source"
+            repo_id="catalog-$source"
+            repo_dir="$RUNNER_TEMP/$repo_id-repos"
+            installroot="$RUNNER_TEMP/$repo_id-root"
+            cachedir="$RUNNER_TEMP/$repo_id-cache"
+            key="$(realpath "$RUNNER_TEMP/global-out/fixture-public.gpg")"
+            mkdir -p "$repo_dir" "$installroot" "$cachedir"
+            printf '[%s]\nname=Isolated catalog %s\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' \
+              "$repo_id" "$source" "$(realpath "$source_dir")" "$key" > "$repo_dir/catalog.repo"
+            rpm --root "$installroot" --initdb
+            rpm --root "$installroot" --import "$key"
+            rpm_file="$(find "$source_dir" -maxdepth 1 -type f -name "$package-*.rpm" -print -quit)"
+            test -n "$rpm_file"
+            expected="$(rpm -qp --qf '%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}|%{EPOCHNUM}' "$rpm_file")"
+            query="$(sudo dnf --installroot="$installroot" --releasever=1 \
+              --setopt="reposdir=$repo_dir" --setopt="cachedir=$cachedir" \
+              --disablerepo='*' --enablerepo="$repo_id" --refresh -y \
+              repoquery --qf '%{name}|%{version}|%{release}|%{arch}|%{epoch}' "$package")"
+            test "$query" = "$expected"
+            rpm -K "$rpm_file"
+            printf 'verified isolated catalogue identity: %s %s\n' "$source" "$query"
+          done < <(python3 - "$RUNNER_TEMP/global-catalog-selection.json" <<'PY'
+          import json, sys
+          plan = json.load(open(sys.argv[1]))
+          for row in plan["packages"]:
+              print(f"{row['source']}\t{row['name']}")
+          PY
+          )
           python3 - "$RUNNER_TEMP/lane-pair-selection.json" "$RUNNER_TEMP/lane-out" <<'PY'
           import json, sys
           from pathlib import Path
@@ -370,7 +458,7 @@ jobs:
           expected_tiered="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["closure_count"])' "$RUNNER_TEMP/tiered-candidate.json")"
           test "${#tiered_downloads[@]}" -eq "$expected_tiered"
           for rpm_file in "${tiered_downloads[@]}"; do rpm -K "$rpm_file"; done
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json global-work/global-schedule-aarch64.json aarch64-lanes lane-pair-selection.json lane-out lane-checkpoints lane-work/rpm-cache cross-lane-checkpoint-rejected.log global-out global-checkpoint.json global-work/rpm-cache split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline.zip source-out source-checkpoint.json source-work/rpm-cache aarch64-inventory-plan.json global-work/global-schedule-aarch64.json global-catalog-selection.json aarch64-lanes lane-pair-selection.json lane-out lane-checkpoints lane-work/rpm-cache cross-lane-checkpoint-rejected.log global-out global-checkpoint.json global-work/rpm-cache split-out split-checkpoint.json split-work/rpm-cache tiered-out tiered-checkpoint.json tiered-work/rpm-cache tiered-candidate.json)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -383,12 +471,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install x86_64 conversion and DNF tools
+      - name: Install x86_64 inventory tools
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y rpm gpg dpkg file gzip zip dnf dnf-plugins-core
-      - name: Convert a signed x86_64 main package
+          sudo apt-get install -y gpg dpkg file gzip zip
+      - name: Verify signed x86_64 inventory and enforce bootstrap provenance boundary
         run: |
           set -euo pipefail
           python3 scripts/plan-apt-source-inventory.py --arch x86_64 \
@@ -402,43 +490,22 @@ jobs:
             --inventory-plan "$RUNNER_TEMP/x86-inventory-plan.json" \
             --out-dir "$RUNNER_TEMP/x86-lanes"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; assert t["lane_count"] >= 1; assert t["rejected_roots"] == 0; assert t["recovered_single_lane_deferred_roots"] == t["baseline_single_lane_deferred_roots"]; assert t["residual_lane_deferred_roots"] == 0; assert len(d["root_assignments"]) == t["scheduled_roots"]; print(json.dumps(t,sort_keys=True))' "$RUNNER_TEMP/x86-lanes/lanes-x86_64.json"
-          result="$(python3 scripts/resume-apt-source-pipeline.py \
+          set +e
+          python3 scripts/resume-apt-source-pipeline.py \
             --plan config/termux-source-pipeline-x86_64.json --arch x86_64 \
             --batch x86-optional-smoke --work "$RUNNER_TEMP/x86-work" \
-            --out "$RUNNER_TEMP/x86-out" --checkpoint "$RUNNER_TEMP/x86-checkpoint.json")"
-          printf '%s\n' "$result"
-          python3 -c 'import json,sys; x=json.loads(sys.argv[1]); assert (x["converted"],x["package_count"],x["verified_sources"]) == (1,1,10), x' "$result"
-      - name: Sign x86_64 canary and perform DNF download-only transaction
-        run: |
-          set -euo pipefail
-          export GNUPGHOME="$RUNNER_TEMP/x86-gpg"
-          install -d -m 700 "$GNUPGHOME"
-          gpg --batch --passphrase '' --quick-generate-key 'DNF Termux x86 fixture <fixture@invalid>' rsa2048 sign 1d
-          fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
-          gpg --batch --armor --export "$fpr" > "$RUNNER_TEMP/x86-public.gpg"
-          rpm --import "$RUNNER_TEMP/x86-public.gpg"
-          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
-          find "$RUNNER_TEMP/x86-out" -type f -name '*.rpm' -print0 | xargs -0 rpm --addsign
-          python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$RUNNER_TEMP/x86-out"
-          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/source-manifest.json.asc" "$RUNNER_TEMP/x86-out/source-manifest.json"
-          cp "$RUNNER_TEMP/x86-public.gpg" "$RUNNER_TEMP/x86-out/fixture-public.gpg"
-          bash scripts/mkrepo.sh "$RUNNER_TEMP/x86-out/termux-x11"
-          gpg --batch --yes --armor --detach-sign --local-user "$fpr" --output "$RUNNER_TEMP/x86-out/termux-x11/repodata/repomd.xml.asc" "$RUNNER_TEMP/x86-out/termux-x11/repodata/repomd.xml"
-          mkdir -p "$RUNNER_TEMP/x86-repos" "$RUNNER_TEMP/x86-root" "$RUNNER_TEMP/x86-cache" "$RUNNER_TEMP/x86-downloads"
-          path="$(realpath "$RUNNER_TEMP/x86-out/termux-x11")"
-          key="$(realpath "$RUNNER_TEMP/x86-out/fixture-public.gpg")"
-          printf '[termux-x11]\nname=Signed x86_64 X11 canary\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n' "$path" "$key" > "$RUNNER_TEMP/x86-repos/pipeline.repo"
-          rpm --root "$RUNNER_TEMP/x86-root" --initdb
-          rpm --root "$RUNNER_TEMP/x86-root" --import "$key"
-          sudo dnf --installroot="$RUNNER_TEMP/x86-root" --releasever=1 --setopt="reposdir=$RUNNER_TEMP/x86-repos" \
-            --setopt="cachedir=$RUNNER_TEMP/x86-cache" --disablerepo='*' --enablerepo=termux-x11 \
-            install --downloadonly --downloaddir="$RUNNER_TEMP/x86-downloads" -y xcape
-          find "$RUNNER_TEMP/x86-downloads" -type f -name '*.rpm' -print -exec rpm -K {} \;
-          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-out x86-checkpoint.json x86-work/rpm-cache x86-inventory-plan.json x86-global-schedule.json x86-lanes)
+            --out "$RUNNER_TEMP/x86-out" --checkpoint "$RUNNER_TEMP/x86-checkpoint.json" \
+            > "$RUNNER_TEMP/x86-policy-boundary.log" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then cat "$RUNNER_TEMP/x86-policy-boundary.log"; exit 1; fi
+          grep -F 'target x86_64 is unsupported' "$RUNNER_TEMP/x86-policy-boundary.log"
+          test ! -e "$RUNNER_TEMP/x86-out"
+          (cd "$RUNNER_TEMP" && zip -qr termux-apt-source-pipeline-x86_64.zip x86-inventory-plan.json x86-global-schedule.json x86-lanes x86-policy-boundary.log)
           sha256sum "$RUNNER_TEMP/termux-apt-source-pipeline-x86_64.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: termux-apt-source-pipeline-x86_64
+          name: termux-apt-source-pipeline-x86_64-policy-boundary
           path: ${{ runner.temp }}/termux-apt-source-pipeline-x86_64.zip
           if-no-files-found: error
           retention-days: 7

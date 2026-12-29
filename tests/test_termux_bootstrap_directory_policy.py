@@ -25,7 +25,7 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
     def test_omits_only_bootstrap_owned_directories_and_keeps_payload_paths(self):
         with tempfile.TemporaryDirectory() as temporary:
             payload = self.make_payload(Path(temporary))
-            result = APT.package_paths(payload, set(), "hello-tur")
+            result = APT.package_paths(payload, set(), "hello-tur", "aarch64")
 
         self.assertNotIn('"/data/data/com.termux/files/usr"', result)
         self.assertNotIn('"/data/data/com.termux/files/usr/bin"', result)
@@ -36,7 +36,7 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
         self.assertIn('"/data/data/com.termux/files/usr/share/doc/hello-tur/copyright"', result)
 
     def test_policy_is_tied_to_the_qualified_bootstrap_database(self):
-        paths = APT.bootstrap_owned_directories()
+        paths = APT.bootstrap_owned_directories("aarch64")
         self.assertEqual(len(paths), 531)
         self.assertIn("/data/data/com.termux/files/usr/bin", paths)
         self.assertIn("/data/data/com.termux/files/usr/share/doc", paths)
@@ -45,7 +45,25 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
     def test_policy_checksum_drift_fails_closed(self):
         with mock.patch.object(APT, "BOOTSTRAP_OWNED_DIRECTORIES_SHA256", "0" * 64):
             with self.assertRaisesRegex(APT.ConversionError, "policy changed"):
-                APT.bootstrap_owned_directories()
+                APT.bootstrap_owned_directories("aarch64")
+
+    def test_unqualified_x86_target_is_rejected_without_using_arm_roster(self):
+        with self.assertRaisesRegex(APT.ConversionError, "target x86_64 is unsupported"):
+            APT.bootstrap_owned_directories("x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            payload = self.make_payload(Path(temporary))
+            with self.assertRaisesRegex(APT.ConversionError, "target x86_64 is unsupported"):
+                APT.package_paths(payload, set(), "hello-tur", "x86_64")
+
+    def test_conversion_revision_is_target_specific(self):
+        self.assertEqual(len(APT.bootstrap_owned_directories("aarch64")), 531)
+        with self.assertRaisesRegex(APT.ConversionError, "target x86_64 is unsupported"):
+            APT.conversion_revision("x86_64")
+
+    def test_policy_manifest_checksum_drift_fails_closed(self):
+        with mock.patch.object(APT, "BOOTSTRAP_TARGET_POLICY_SHA256", "0" * 64):
+            with self.assertRaisesRegex(APT.ConversionError, "target policy changed"):
+                APT.bootstrap_owned_directories("aarch64")
 
     def test_old_conversion_marker_is_not_reused(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -66,13 +84,13 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
             marker_path.parent.mkdir(parents=True)
             marker_path.write_text(json.dumps(marker))
 
-            cached, _ = APT.cached_rpm(package, output, work)
+            cached, _ = APT.cached_rpm(package, output, work, "aarch64")
             self.assertIsNone(cached)
 
-            APT.write_marker(work, package, rpm)
-            cached, saved = APT.cached_rpm(package, output, work)
+            APT.write_marker(work, package, rpm, "aarch64")
+            cached, saved = APT.cached_rpm(package, output, work, "aarch64")
             self.assertEqual(cached, rpm)
-            self.assertEqual(saved["converter_revision"], APT.conversion_revision())
+            self.assertEqual(saved["converter_revision"], APT.conversion_revision("aarch64"))
 
 
 if __name__ == "__main__":

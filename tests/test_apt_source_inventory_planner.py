@@ -72,6 +72,15 @@ class InventoryPlannerTests(unittest.TestCase):
             reasons = {item["reason"] for item in result["blocked"]}
             self.assertEqual(reasons, {"superseded-version", "missing-or-versioned-provider"})
             self.assertEqual(result["totals"]["planned_batches"], 2)
+            self.assertEqual(result["converter_identity"]["target_arch"], "aarch64")
+            self.assertEqual(
+                result["converter_identity"]["bootstrap_target_policy"],
+                PLANNER.PIPELINE.sha256(PLANNER.PIPELINE.APT.BOOTSTRAP_TARGET_POLICY),
+            )
+            self.assertEqual(
+                result["converter_identity"]["bootstrap_directory_roster"],
+                PLANNER.PIPELINE.sha256(PLANNER.PIPELINE.APT.BOOTSTRAP_OWNED_DIRECTORIES),
+            )
             shared = next(row for row in result["source_name_collisions"] if row["name"] == "shared")
             self.assertTrue(shared["cross_source"])
             self.assertEqual(shared["preferred_within_abi"]["bionic"], "main")

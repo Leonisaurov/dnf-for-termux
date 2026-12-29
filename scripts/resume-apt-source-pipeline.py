@@ -70,6 +70,8 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         raise PipelineError(f"unknown batch id: {batch_id}")
     if arch != plan.get("arch"):
         raise PipelineError(f"pipeline plan architecture {plan.get('arch')} != requested {arch}")
+    # Do this before fetching or trusting any checkpoint/cache for the target.
+    APT.bootstrap_owned_directories(arch)
     if set(sources) != set(plan.get("source_ids", [])):
         raise PipelineError("plan source IDs do not exactly match configured source registry")
 
@@ -77,6 +79,9 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         "apt_converter": sha256(ROOT / "scripts/termux-apt-to-rpm.py"),
         "source_verifier": sha256(ROOT / "scripts/termux-apt-source-canary.py"),
         "pipeline": sha256(Path(__file__)),
+        "bootstrap_target_policy": sha256(APT.BOOTSTRAP_TARGET_POLICY),
+        "bootstrap_directory_roster": sha256(APT.BOOTSTRAP_OWNED_DIRECTORIES),
+        "target_arch": arch,
     }
     plan_hash = canonical_hash(plan)
     indexes, verifications, snapshots = {}, {}, {}

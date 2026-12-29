@@ -242,6 +242,9 @@ class ResumablePipelineTests(unittest.TestCase):
             "apt_converter": PIPELINE.sha256(ROOT / "scripts/termux-apt-to-rpm.py"),
             "source_verifier": PIPELINE.sha256(ROOT / "scripts/termux-apt-source-canary.py"),
             "pipeline": PIPELINE.sha256(ROOT / "scripts/resume-apt-source-pipeline.py"),
+            "bootstrap_target_policy": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_TARGET_POLICY),
+            "bootstrap_directory_roster": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_OWNED_DIRECTORIES),
+            "target_arch": "aarch64",
         }
         identity = {"source": "main", "name": package["Package"],
                     "version": package["Version"], "architecture": package["Architecture"],

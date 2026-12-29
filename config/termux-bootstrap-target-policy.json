@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "targets": {
+    "aarch64": {
+      "status": "verified",
+      "bootstrap_asset": "bootstrap-aarch64.zip",
+      "bootstrap_inner_sha256": "7de029de6f9164725fcf07dcf98f651e9ef584f0753e9053d103e29da059b8ab",
+      "rpmdb_filename": "rpmdb.sqlite",
+      "rpmdb_sha256": "f8498ab952b9b4d217368cde70e3c252c762bee0f3be4cdd7ea27cc21c759dcf",
+      "owned_directories_file": "termux-bootstrap-owned-directories.txt",
+      "owned_directories_sha256": "df2bd6fbe890c9aaaef8f321d5575262939f88d5410196ceb19835034c6686d5",
+      "owned_directory_count": 531,
+      "evidence": "bootstrap workflow emits aarch64 only; pinned revision-2 archive and extracted RPM database were independently qualified in docs/qualifications/dnf-integration-candidate-audit-2026-12-28.md"
+    },
+    "x86_64": {
+      "status": "unsupported",
+      "reason": "No x86_64 bootstrap asset or exact extracted RPM database is published or qualified; the bootstrap workflow builds and publishes aarch64 only. Do not apply the aarch64 directory roster to x86_64."
+    }
+  }
+}

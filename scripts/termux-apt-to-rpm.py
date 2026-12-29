@@ -30,6 +30,10 @@ BOOTSTRAP_OWNED_DIRECTORIES = (
     Path(__file__).resolve().parents[1] / "config/termux-bootstrap-owned-directories.txt"
 )
 BOOTSTRAP_OWNED_DIRECTORIES_SHA256 = "df2bd6fbe890c9aaaef8f321d5575262939f88d5410196ceb19835034c6686d5"
+BOOTSTRAP_TARGET_POLICY = (
+    Path(__file__).resolve().parents[1] / "config/termux-bootstrap-target-policy.json"
+)
+BOOTSTRAP_TARGET_POLICY_SHA256 = "40b3769231cc6fd85724e166d7ded77ed0c6a9196dd39d8eaf10ae4f88173721"
 PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 RELATION_NAME = re.compile(r"^[a-z0-9][a-z0-9+_.-]*$")
 SPEC_VERSION = re.compile(r"^[A-Za-z0-9._+~^]+$")
@@ -670,7 +674,8 @@ def has_elf_payload(payload: Path) -> bool:
     return False
 
 
-def package_paths(payload: Path, conffiles: set[str], package_name: str) -> list[str]:
+def package_paths(payload: Path, conffiles: set[str], package_name: str, arch: str) -> list[str]:
+    bootstrap_owned = bootstrap_owned_directories(arch)
     if not (payload / "data").exists():
         marker = f"{TERMUX_PREFIX}/lib/.termux-rpm-meta-{package_name}"
         return ["%ghost " + rpm_file_token(marker)]
@@ -699,7 +704,6 @@ def package_paths(payload: Path, conffiles: set[str], package_name: str) -> list
     termux_prefix = "data/data/com.termux/files/usr"
     prefix_ancestors = set(Path(termux_prefix).parents)
     known_paths = {"/" + relative for relative, _ in paths}
-    bootstrap_owned = bootstrap_owned_directories()
     for relative, kind in sorted(paths):
         if kind == "directory" and Path(relative) in prefix_ancestors:
             continue
@@ -871,24 +875,54 @@ def read_marker(work: Path, package_name: str) -> dict[str, str] | None:
         return None
     return marker if isinstance(marker, dict) else None
 
-def conversion_revision() -> str:
-    """Bind conversion cache entries to code and the bootstrap directory policy."""
+def conversion_revision(arch: str) -> str:
+    """Bind conversion cache entries to code and exact target bootstrap provenance."""
     code = Path(__file__).resolve().read_bytes()
+    target_policy = BOOTSTRAP_TARGET_POLICY.read_bytes()
+    if hashlib.sha256(target_policy).hexdigest() != BOOTSTRAP_TARGET_POLICY_SHA256:
+        raise ConversionError(
+            "bootstrap target policy changed without a converter revision update"
+        )
+    bootstrap_owned_directories(arch)
     policy = BOOTSTRAP_OWNED_DIRECTORIES.read_bytes()
     if hashlib.sha256(policy).hexdigest() != BOOTSTRAP_OWNED_DIRECTORIES_SHA256:
         raise ConversionError(
             "bootstrap-owned directory policy changed without a converter revision update"
         )
-    return hashlib.sha256(code + b"\0bootstrap-owned-directories\0" + policy).hexdigest()
+    return hashlib.sha256(
+        code + b"\0target-arch\0" + arch.encode() + b"\0bootstrap-target-policy\0"
+        + target_policy + b"\0bootstrap-owned-directories\0" + policy
+    ).hexdigest()
 
 
-def bootstrap_owned_directories() -> frozenset[str]:
-    """Return directory paths already owned by the qualified bootstrap RPM DB."""
+def bootstrap_owned_directories(arch: str) -> frozenset[str]:
+    """Return paths proven owned by this target's exact bootstrap RPM database."""
+    try:
+        policy_bytes = BOOTSTRAP_TARGET_POLICY.read_bytes()
+    except OSError as error:
+        raise ConversionError(f"cannot read bootstrap target policy: {error}") from error
+    if hashlib.sha256(policy_bytes).hexdigest() != BOOTSTRAP_TARGET_POLICY_SHA256:
+        raise ConversionError(
+            "bootstrap target policy changed without a converter revision update"
+        )
+    try:
+        target = json.loads(policy_bytes)["targets"][arch]
+    except (KeyError, json.JSONDecodeError, TypeError) as error:
+        raise ConversionError(f"no verified bootstrap directory policy for target {arch}") from error
+    if not isinstance(target, dict):
+        raise ConversionError(f"no verified bootstrap directory policy for target {arch}")
+    if target.get("status") != "verified":
+        reason = target.get("reason", "bootstrap RPM database provenance is unavailable")
+        raise ConversionError(f"target {arch} is unsupported: {reason}")
+    if target.get("owned_directories_file") != BOOTSTRAP_OWNED_DIRECTORIES.name:
+        raise ConversionError(f"target {arch} names an unexpected directory roster")
     try:
         raw = BOOTSTRAP_OWNED_DIRECTORIES.read_bytes()
     except OSError as error:
         raise ConversionError(f"cannot read bootstrap directory policy: {error}") from error
-    if hashlib.sha256(raw).hexdigest() != BOOTSTRAP_OWNED_DIRECTORIES_SHA256:
+    expected_roster = target.get("owned_directories_sha256")
+    if (hashlib.sha256(raw).hexdigest() != BOOTSTRAP_OWNED_DIRECTORIES_SHA256
+            or expected_roster != BOOTSTRAP_OWNED_DIRECTORIES_SHA256):
         raise ConversionError(
             "bootstrap-owned directory policy changed without a converter revision update"
         )
@@ -903,18 +937,20 @@ def bootstrap_owned_directories() -> frozenset[str]:
         for path in paths
     ):
         raise ConversionError("bootstrap directory policy contains an unsafe path")
+    if target.get("owned_directory_count") != len(paths):
+        raise ConversionError(f"target {arch} bootstrap directory count does not match pinned roster")
     return paths
 
 
 def cached_rpm(
-    package: dict[str, str], output: Path, work: Path
+    package: dict[str, str], output: Path, work: Path, arch: str
 ) -> tuple[Path | None, dict[str, str] | None]:
     name = package["Package"]
     marker = read_marker(work, name)
     if (
         not marker
         or marker.get("source_sha256") != package["SHA256"]
-        or marker.get("converter_revision") != conversion_revision()
+        or marker.get("converter_revision") != conversion_revision(arch)
     ):
         return None, marker
     filename = marker.get("rpm_filename", "")
@@ -927,7 +963,7 @@ def cached_rpm(
 
 
 def write_marker(
-    work: Path, package: dict[str, str], rpm: Path
+    work: Path, package: dict[str, str], rpm: Path, arch: str
 ) -> None:
     directory = work / "converted"
     directory.mkdir(parents=True, exist_ok=True)
@@ -937,7 +973,7 @@ def write_marker(
         json.dumps(
             {
                 "source_sha256": package["SHA256"],
-                "converter_revision": conversion_revision(),
+                "converter_revision": conversion_revision(arch),
                 "rpm_filename": rpm.name,
                 "rpm_sha256": sha256(rpm),
             },
@@ -949,6 +985,7 @@ def write_marker(
 
 
 def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch: str) -> Path:
+    bootstrap_owned_directories(arch)
     name = package["Package"]
     if not PACKAGE_NAME.fullmatch(name):
         raise ConversionError(f"APT package name cannot be represented as RPM: {name}")
@@ -987,7 +1024,9 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
     rpm_arch = "noarch" if package["Architecture"] == "all" and not contains_elf else arch
     filelist_path = package_work / "files.list"
     conffiles = parse_conffiles(control_dir)
-    filelist_path.write_text("\n".join(package_paths(payload, conffiles, name)) + "\n")
+    filelist_path.write_text(
+        "\n".join(package_paths(payload, conffiles, name, arch)) + "\n"
+    )
 
     spec = [
         f"Name: {name}",
@@ -1075,11 +1114,11 @@ def convert_one(
     deb = deb_dir / safe_relative_path(package["Filename"])
     if not deb.is_file() or sha256(deb) != package["SHA256"]:
         raise ConversionError(f"official DEB missing or changed after download: {name}")
-    cached, previous_marker = cached_rpm(package, output, work)
+    cached, previous_marker = cached_rpm(package, output, work, arch)
     if cached:
         return cached, True, previous_marker
     rpm = write_rpm(package, deb, output, work, arch)
-    write_marker(work, package, rpm)
+    write_marker(work, package, rpm, arch)
     return rpm, False, previous_marker
 
 

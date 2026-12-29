@@ -232,6 +232,9 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         "apt_converter": PIPELINE.sha256(ROOT / "scripts/termux-apt-to-rpm.py"),
         "source_verifier": PIPELINE.sha256(ROOT / "scripts/termux-apt-source-canary.py"),
         "pipeline": PIPELINE.sha256(ROOT / "scripts/resume-apt-source-pipeline.py"),
+        "bootstrap_target_policy": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_TARGET_POLICY),
+        "bootstrap_directory_roster": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_OWNED_DIRECTORIES),
+        "target_arch": arch,
     }
     prior = json.loads(checkpoint_path.read_text()) if checkpoint_path and checkpoint_path.is_file() else {}
     previous_rows = prior.get("packages", {})
@@ -295,9 +298,9 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
             prev = previous_rows.get(key)
             cached = cache_root / source_id / (prev.get("rpm_filename", "") if prev else "") if cache_root else None
             same_snapshot = bool(prev and prev.get("snapshot_id") == snapshots[source_id])
-            same_converter = bool(prev and prior.get("converter_sha256", {}).get("apt_converter") == converter["apt_converter"]
-                                  and prior.get("converter_sha256", {}).get("source_verifier") == converter["source_verifier"]
-                                  and prior.get("converter_sha256", {}).get("pipeline") == converter["pipeline"])
+            same_converter = bool(
+                prev and prior.get("converter_sha256") == converter
+            )
             valid_cache = bool(cached and cached.is_file() and not cached.is_symlink()
                                and PIPELINE.sha256(cached) == prev.get("rpm_sha256_unsigned"))
             try:

@@ -424,6 +424,8 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
     requested = plan["packages"]
     if plan.get("arch") and plan["arch"] != arch:
         raise CanaryError(f"plan architecture {plan['arch']} does not match requested {arch}")
+    # Refuse unsupported bootstrap targets before fetching or converting packages.
+    APT.bootstrap_owned_directories(arch)
     source_ids = list(dict.fromkeys([*plan.get("inventory_sources", []), *requested.keys()]))
     if not source_ids:
         raise CanaryError("canary plan has no sources")
