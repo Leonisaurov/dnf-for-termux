@@ -5,6 +5,27 @@
       "claims": [
         {
           "architecture": "x86_64",
+          "deb_sha256": "4720f36e62a38accc3b6851215d876830f677a26a864f25e55eb4ca67ef9bee8",
+          "name": "which-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0700",
+          "version": "2.25"
+        },
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "bdfb7ecee961e49b18d9eca138235335904a8ecc79717861fb5295d1930a95c8",
+          "name": "libblkid-glibc",
+          "source": "termux-glibc",
+          "source_tar_mode": "0755",
+          "version": "2.42.1"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/glibc/share/man"
+    },
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
           "deb_sha256": "b8a7d37df61dff6c49cc8ef3fac79b67fc3c95ad9f504385506771e5e2a015c7",
           "name": "libxshmfence-glibc",
           "source": "termux-glibc",

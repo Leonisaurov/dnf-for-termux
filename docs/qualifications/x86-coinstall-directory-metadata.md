@@ -262,3 +262,16 @@ also shows a second mode disagreement at `/usr/glibc/lib/pkgconfig`; the
 policy now records both paths for this exact pair. These policy additions
 change converter identity. A fresh conversion/signing/runtime gate is
 pending.
+
+Run `52497050443`, job `162409221303`, used the expanded policy through the
+`include` and `lib/pkgconfig` paths, then found another exact shared directory
+at `/data/data/com.termux/files/usr/glibc/share/man`:
+`which-glibc 2.25` (`0700`) versus `libblkid-glibc 2.42.1` (`0755`). Both
+signed DEBs have no shared file paths. Their current signed-index DEB hashes
+are `4720f36e62a38accc3b6851215d876830f677a26a864f25e55eb4ca67ef9bee8` and
+`bdfb7ecee961e49b18d9eca138235335904a8ecc79717861fb5295d1930a95c8`.
+`libblkid-glibc` depends on `glibc`; its `Breaks` and `Replaces` metadata name
+only old `util-linux-glibc` versions, not `which-glibc`. This exact path/pair
+is now in the policy, still subject to selected-closure verification and the
+unchanged file collision gate. The 327 batches completed, but signing and
+runtime did not run in this attempt.
