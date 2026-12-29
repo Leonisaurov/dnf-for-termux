@@ -17,6 +17,28 @@ GLOBAL = importlib.machinery.SourceFileLoader(
 PIPELINE = PLANNER.PIPELINE
 
 
+def memoize_verified_source_packages(canary) -> dict:
+    """Pin each signed APT index once for one multi-batch staging invocation.
+
+    The first call performs the existing key, InRelease and Packages digest
+    checks. Later batches reuse those exact parsed bytes and verification
+    records, so an immutable job does not fetch the same ten indexes 118 times.
+    Package DEBs are still fetched and checked against the signed index by
+    run_batch for each conversion.
+    """
+    original = canary.source_packages
+    cache = {}
+
+    def verified_once(source_id, source, arch, config_dir):
+        key = (source_id, arch, str(Path(config_dir).resolve()))
+        if key not in cache:
+            cache[key] = original(source_id, source, arch, config_dir)
+        return cache[key]
+
+    canary.source_packages = verified_once
+    return cache
+
+
 def validate_saved_schedule(schedule: dict, arch: str, requested_limits: dict) -> None:
     if schedule.get("arch") != arch:
         raise SystemExit("saved schedule architecture differs; use a separate work directory")
@@ -87,12 +109,17 @@ def main() -> int:
     PIPELINE_MODULE = importlib.machinery.SourceFileLoader(
         "resume_apt_source_pipeline", str(ROOT / "scripts/resume-apt-source-pipeline.py")
     ).load_module()
+    verified_indexes = memoize_verified_source_packages(PIPELINE_MODULE.CANARY)
     for batch_id in selected:
         result = PIPELINE_MODULE.run_batch(
             args.config, schedule_path, batch_id, args.arch,
             args.work, args.out, args.checkpoint,
         )
         print(json.dumps(result, sort_keys=True))
+    if args.job_id:
+        print(json.dumps({"job_id": args.job_id,
+                          "signed_indexes_verified_once": len(verified_indexes),
+                          "batch_count": len(selected)}, sort_keys=True))
     return 0
 
 

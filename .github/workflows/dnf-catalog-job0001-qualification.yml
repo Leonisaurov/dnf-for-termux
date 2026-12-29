@@ -1,0 +1,193 @@
+name: dnf-catalog-job0001-qualification
+
+on:
+  push:
+    branches:
+      - feat/catalog-job0001-advance-2026-12-29
+    paths:
+      - ".github/workflows/dnf-catalog-job0001-qualification.yml"
+      - "scripts/stage-apt-source-job.py"
+      - "tests/test_stage_apt_source_job.py"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  stage-immutable-aarch64-job:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install non-publishing conversion and verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip unzip curl dnf dnf-plugins-core python3-rpm
+          command -v rpmbuild
+          df -h "$RUNNER_TEMP"
+      - name: Check job runner regressions
+        run: python3 -m unittest tests.test_stage_apt_source_job tests.test_apt_source_pipeline -v
+      - name: Fetch and pin the prior verified schedule and unsigned cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/source-artifact.zip"
+          curl --fail --location --silent --show-error \
+            -H 'Accept: application/vnd.github+json' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/Leonisaurov/dnf-for-termux/actions/artifacts/18105388395/zip" \
+            -o "$artifact"
+          echo 'f6e5cad93c1c1ab20ab3c617b34c8008da6e01c7c745abd7a7cbb886006f503e  '"$artifact" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/artifact-outer" "$RUNNER_TEMP/artifact-inner"
+          unzip -q "$artifact" -d "$RUNNER_TEMP/artifact-outer"
+          test -s "$RUNNER_TEMP/artifact-outer/termux-apt-source-pipeline.zip"
+          unzip -q "$RUNNER_TEMP/artifact-outer/termux-apt-source-pipeline.zip" -d "$RUNNER_TEMP/artifact-inner"
+          schedule="$RUNNER_TEMP/artifact-inner/global-work/global-schedule-aarch64.json"
+          echo 'e0c13400f778397e5abc58d7faea992d99994bbee10e364b8324b8b5330b4423  '"$schedule" | sha256sum --check
+          python3 - "$schedule" <<'PY'
+          import json, sys
+          plan = json.load(open(sys.argv[1]))
+          jobs = [row for row in plan["jobs"] if row["id"] == "job-0001"]
+          assert plan["arch"] == "aarch64"
+          assert plan["converter_identity_sha256"] == "5d5458fd9d6029d0a99228ed3fddb6b205952ed158bcd9067d4dd871c9dbb3f7"
+          assert len(jobs) == 1
+          job = jobs[0]
+          assert len(job["batch_ids"]) == 118
+          assert job["deb_download_bytes"] == 66905844
+          selected_batches = [batch for batch in plan["batches"] if batch["id"] in set(job["batch_ids"])]
+          assert all(batch["job_id"] == "job-0001" for batch in selected_batches)
+          assert sum(len(batch["packages"]) for batch in selected_batches) == 118
+          assert len({package["conversion_key"] for batch in selected_batches
+                      for package in batch["packages"]}) == 118
+          ids = {batch["id"] for batch in plan["batches"]}
+          assert len(set(job["batch_ids"])) == 118 and set(job["batch_ids"]) <= ids
+          print(json.dumps({"schedule_sha256": "e0c13400f778397e5abc58d7faea992d99994bbee10e364b8324b8b5330b4423",
+                            "arch": plan["arch"], "job_id": job["id"],
+                            "batch_count": len(job["batch_ids"]),
+                            "deb_download_bytes": job["deb_download_bytes"],
+                            "source_snapshots": plan["source_snapshots"]}, sort_keys=True))
+          PY
+          work="$RUNNER_TEMP/global-work"
+          mkdir -p "$work"
+          cp "$schedule" "$work/global-schedule-aarch64.json"
+          cp "$RUNNER_TEMP/artifact-inner/global-checkpoint.json" "$RUNNER_TEMP/global-checkpoint.json"
+          cp -a "$RUNNER_TEMP/artifact-inner/global-work/rpm-cache" "$work/rpm-cache"
+          df -h "$RUNNER_TEMP"
+      - name: Stage exact job-0001 with signed-index checks and resumable checkpoints
+        run: |
+          set -euo pipefail
+          python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id job-0001 \
+            --work "$RUNNER_TEMP/global-work" --out "$RUNNER_TEMP/global-out" \
+            --checkpoint "$RUNNER_TEMP/global-checkpoint.json" \
+            | tee "$RUNNER_TEMP/staging.log"
+          df -h "$RUNNER_TEMP"
+      - name: Sign only the staged qualification output with an ephemeral key
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/ephemeral-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF Termux catalogue job fixture <fixture@invalid>' rsa2048 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$RUNNER_TEMP/fixture-public.gpg"
+          rpm --import "$RUNNER_TEMP/fixture-public.gpg"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          mapfile -d '' rpms < <(find "$RUNNER_TEMP/global-out" -type f -name '*.rpm' -print0)
+          test "${#rpms[@]}" -ge 118
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+          printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --addsign
+          for rpm_file in "${rpms[@]}"; do rpm -K "$rpm_file"; done
+          python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$RUNNER_TEMP/global-out"
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$RUNNER_TEMP/global-out/source-manifest.json.asc" "$RUNNER_TEMP/global-out/source-manifest.json"
+          gpg --batch --verify "$RUNNER_TEMP/global-out/source-manifest.json.asc" "$RUNNER_TEMP/global-out/source-manifest.json"
+          for source_dir in "$RUNNER_TEMP/global-out"/termux-*; do
+            [ -d "$source_dir" ] || continue
+            bash scripts/mkrepo.sh "$source_dir"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+            gpg --batch --verify "$source_dir/repodata/repomd.xml.asc" "$source_dir/repodata/repomd.xml"
+          done
+          cp "$RUNNER_TEMP/fixture-public.gpg" "$RUNNER_TEMP/global-out/fixture-public.gpg"
+          python3 - "$RUNNER_TEMP/global-checkpoint.json" "$RUNNER_TEMP/global-out/source-manifest.json" <<'PY'
+          import hashlib, json, sys
+          checkpoint = json.load(open(sys.argv[1]))
+          manifest = json.load(open(sys.argv[2]))
+          rows = manifest["packages"]
+          for row in rows:
+              key = "/".join((row["source"], row["name"], row["version"], row["architecture"]))
+              staged = checkpoint["packages"][key]
+              assert row["deb_sha256"] == staged["deb_sha256"]
+              assert row["rpm_sha256_signed"] and row["rpm_sha256_signed"] != staged["rpm_sha256_unsigned"]
+          print(json.dumps({"staged_packages": len(rows),
+                            "sources": sorted({row["source"] for row in rows}),
+                            "signed_manifest": True}, sort_keys=True))
+          PY
+      - name: Verify exact DNF query and one download-only transaction
+        run: |
+          set -euo pipefail
+          repo_dir="$RUNNER_TEMP/job-repos"
+          root="$RUNNER_TEMP/job-installroot"
+          cache="$RUNNER_TEMP/job-cache"
+          downloads="$RUNNER_TEMP/job-downloads"
+          mkdir -p "$repo_dir" "$root" "$cache" "$downloads"
+          key="$(realpath "$RUNNER_TEMP/global-out/fixture-public.gpg")"
+          for source_dir in "$RUNNER_TEMP/global-out"/termux-*; do
+            [ -d "$source_dir" ] || continue
+            source="$(basename "$source_dir")"
+            printf '[%s]\nname=Staged %s\nbaseurl=file://%s\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\ngpgkey=file://%s\nmetadata_expire=0\n\n' \
+              "$source" "$source" "$(realpath "$source_dir")" "$key" >> "$repo_dir/job.repo"
+          done
+          rpm --root "$root" --initdb
+          rpm --root "$root" --import "$key"
+          python3 - "$RUNNER_TEMP/global-checkpoint.json" "$RUNNER_TEMP/job-canary.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          candidates = sorted((row for row in data["packages"].values()
+                               if row["source"] in ("termux-main", "termux-tur", "termux-x11")
+                               and not row.get("dependencies")),
+                              key=lambda row: (row["source"], row["name"]))
+          if not candidates:
+              raise SystemExit("no dependency-free staged package for DNF smoke transaction")
+          json.dump(candidates[0], open(sys.argv[2], "w"), sort_keys=True)
+          print(json.dumps({"source": candidates[0]["source"], "name": candidates[0]["name"],
+                            "version": candidates[0]["version"], "architecture": candidates[0]["architecture"]}, sort_keys=True))
+          PY
+          source="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source"])' "$RUNNER_TEMP/job-canary.json")"
+          name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$RUNNER_TEMP/job-canary.json")"
+          version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$RUNNER_TEMP/job-canary.json")"
+          arch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["architecture"])' "$RUNNER_TEMP/job-canary.json")"
+          query="$(sudo dnf --installroot="$root" --releasever=1 --setopt="reposdir=$repo_dir" \
+            --setopt="cachedir=$cache" --disablerepo='*' --enablerepo="$source" --refresh -y \
+            repoquery --qf '%{name}|%{version}|%{arch}' "$name")"
+          test "$query" = "$name|$version|$arch"
+          sudo dnf --installroot="$root" --releasever=1 --setopt="reposdir=$repo_dir" \
+            --setopt="cachedir=$cache" --setopt=install_weak_deps=False \
+            --disablerepo='*' --enablerepo="$source" install --downloadonly \
+            --downloaddir="$downloads" -y "$name"
+          mapfile -t downloaded < <(find "$downloads" -maxdepth 1 -type f -name '*.rpm' | sort)
+          test "${#downloaded[@]}" -ge 1
+          for rpm_file in "${downloaded[@]}"; do rpm -K "$rpm_file"; done
+          printf 'DNF repoquery: %s\nDownload-only RPM count: %s\n' "$query" "${#downloaded[@]}"
+      - name: Preserve the resumable checkpoint, signed outputs, and evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/qualification"
+          cp "$RUNNER_TEMP/global-checkpoint.json" "$RUNNER_TEMP/qualification/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/staging.log" "$RUNNER_TEMP/qualification/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/global-work/global-schedule-aarch64.json" "$RUNNER_TEMP/qualification/" 2>/dev/null || true
+          if [ -d "$RUNNER_TEMP/global-work/rpm-cache" ]; then cp -a "$RUNNER_TEMP/global-work/rpm-cache" "$RUNNER_TEMP/qualification/"; fi
+          if [ -d "$RUNNER_TEMP/global-out" ]; then cp -a "$RUNNER_TEMP/global-out" "$RUNNER_TEMP/qualification/"; fi
+          (cd "$RUNNER_TEMP" && zip -qr dnf-catalog-job0001-aarch64.zip qualification)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf-catalog-job0001-aarch64
+          path: ${{ runner.temp }}/dnf-catalog-job0001-aarch64.zip
+          if-no-files-found: error
+          retention-days: 7
