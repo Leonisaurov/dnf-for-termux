@@ -3,6 +3,8 @@ from __future__ import annotations
 import unittest
 import importlib.machinery
 from pathlib import Path
+import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPANSION = importlib.machinery.SourceFileLoader(
@@ -45,8 +47,35 @@ class RootExpansionTests(unittest.TestCase):
         candidates = {"arch": "x86_64", "root_closures": [
             closure(package("termux-main", "too-large", 1000)),
         ]}
-        with self.assertRaisesRegex(ValueError, "bounded root selection reached only 0/1"):
+        with self.assertRaisesRegex(ValueError, "bounded root selection reached only 0/1") as caught:
             expand(base, candidates, 1, 500, 256, 10)
+        self.assertFalse(caught.exception.report["target_met"])
+        self.assertEqual(caught.exception.report["new_unique_conversion_count"], 0)
+
+    def test_cli_persists_strict_shortfall_report_before_nonzero_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base_root = package("termux-main", "already")
+            candidates = closure(package("termux-main", "too-large", 1000))
+            base_path, inventory_path = root / "base.json", root / "inventory.json"
+            out_path, report_path = root / "partial.json", root / "shortfall.json"
+            import json
+            base_path.write_text(json.dumps({"arch": "x86_64", "root_closures": [closure(base_root)]}))
+            inventory_path.write_text(json.dumps({"arch": "x86_64", "root_closures": [candidates]}))
+            previous = sys.argv
+            try:
+                sys.argv = ["selector", "--base", str(base_path), "--inventory", str(inventory_path),
+                            "--target-new-conversions", "1", "--max-new-deb-bytes", "500",
+                            "--max-single-deb-bytes", "256", "--max-root-additions", "10",
+                            "--out", str(out_path), "--report", str(report_path)]
+                with self.assertRaises(SystemExit):
+                    EXPANSION.main()
+            finally:
+                sys.argv = previous
+            report = json.loads(report_path.read_text())
+            self.assertFalse(report["target_met"])
+            self.assertEqual(report["new_unique_conversion_count"], 0)
+            self.assertTrue(out_path.is_file())
 
     def test_required_root_is_retained_even_when_its_bytes_are_already_in_base(self) -> None:
         shared = package("termux-main", "dbus")
@@ -60,6 +89,34 @@ class RootExpansionTests(unittest.TestCase):
         self.assertEqual([row["root"]["name"] for row in expanded["root_closures"]],
                          ["base", "dbus", "other"])
         self.assertEqual(report["required_roots"], ["termux-main/dbus"])
+        self.assertEqual(report["new_unique_conversion_count"], 1)
+
+    def test_marginal_byte_selection_prioritizes_more_new_keys_per_budget(self) -> None:
+        base = {"arch": "x86_64", "root_closures": [closure(package("termux-main", "base"))]}
+        expensive = closure(package("termux-main", "large", 350),
+                            package("termux-main", "large-dep", 50))
+        small_a = closure(package("termux-main", "a", 100))
+        small_b = closure(package("termux-main", "b", 100))
+        inventory = {"arch": "x86_64", "root_closures": [expensive, small_a, small_b]}
+        expanded, report = expand(base, inventory, 2, 250, 400, 10)
+        names = [row["root"]["name"] for row in expanded["root_closures"]]
+        self.assertEqual(names, ["base", "a", "b"])
+        self.assertEqual(report["new_unique_conversion_count"], 2)
+        self.assertEqual(report["new_deb_bytes"], 200)
+
+    def test_expansion_uses_current_snapshot_limits_and_verified_cache_keys(self) -> None:
+        base_root = package("termux-main", "prior")
+        base = {"arch": "x86_64", "limits": {"single_package_bytes": 32},
+                "root_closures": [closure(base_root)]}
+        new_root = package("termux-main", "new")
+        inventory = {"arch": "x86_64", "limits": {"single_package_bytes": 512},
+                     "verified_prior_conversion_keys": [base_root["conversion_key"]],
+                     "source_snapshots": {"termux-main": {"index_sha256": "b" * 64}},
+                     "root_closures": [closure(base_root), closure(new_root)]}
+        expanded, report = expand(base, inventory, 1, 1000, 512, 10)
+        self.assertEqual(expanded["limits"], inventory["limits"])
+        self.assertEqual(expanded["verified_prior_conversion_keys"], [base_root["conversion_key"]])
+        self.assertEqual(expanded["source_snapshots"], inventory["source_snapshots"])
         self.assertEqual(report["new_unique_conversion_count"], 1)
 
 

@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import argparse
+from fractions import Fraction
 import json
 from pathlib import Path
+
+
+class RootExpansionShortfall(ValueError):
+    def __init__(self, message: str, result: dict, report: dict):
+        super().__init__(message)
+        self.result = result
+        self.report = report
 
 
 def expand(base: dict, inventory: dict, target_new_conversions: int,
@@ -90,6 +98,8 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         })
         required_report.append(selector)
 
+    eligible: list[dict] = []
+    budget_skipped_root_keys: set[str] = set()
     for closure in candidates:
         root = closure.get("root", {})
         root_key = root.get("conversion_key")
@@ -104,35 +114,51 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         if any(package.get("architecture") not in {"x86_64", "all"}
                for package in packages):
             continue
-        new_packages: dict[str, dict] = {}
         for package in packages:
             key = package.get("conversion_key")
             size = package.get("deb_size")
             if not isinstance(key, str) or not isinstance(size, int) or size < 0:
                 raise ValueError("inventory package identity has invalid key or size")
             if size > max_single_deb_bytes:
-                new_packages[key] = package
-        if new_packages:
-            too_large_roots += 1
-            continue
+                too_large_roots += 1
+                break
+        else:
+            eligible.append(closure)
 
-        delta = {
-            package["conversion_key"]: package
-            for package in packages if package["conversion_key"] not in selected_keys
-        }
-        if not delta:
-            continue
-        delta_bytes = sum(package["deb_size"] for package in delta.values())
-        if total_new_bytes + delta_bytes > max_new_deb_bytes:
-            byte_budget_skips += 1
-            continue
-        if len(added) >= max_root_additions:
+    base_keys = {
+        package.get("conversion_key")
+        for row in rows for package in row.get("package_identities", [])
+    }
+    while eligible and len(added) < max_root_additions and len(selected_keys - base_keys) < target_new_conversions:
+        ranked = []
+        for closure in eligible:
+            root = closure["root"]
+            root_key = root["conversion_key"]
+            if root_key in root_keys:
+                continue
+            delta = {package["conversion_key"]: package for package in closure["package_identities"]
+                     if package["conversion_key"] not in selected_keys}
+            if not delta:
+                continue
+            delta_bytes = sum(package["deb_size"] for package in delta.values())
+            if total_new_bytes + delta_bytes > max_new_deb_bytes:
+                budget_skipped_root_keys.add(root_key)
+                continue
+            # Prefer the most new conversion identities per marginal signed-DEB byte;
+            # tie-break by byte cost, then the exact signed root identity.
+            ratio = Fraction(len(delta), max(delta_bytes, 1))
+            tie = (root["source"], root["name"], root["version"], root_key)
+            ranked.append((-ratio, delta_bytes, tie, closure, delta))
+        if not ranked:
             break
-
+        _, delta_bytes, _, closure, delta = min(ranked, key=lambda item: item[:3])
+        root = closure["root"]
+        root_key = root["conversion_key"]
         added.append(closure)
         root_keys.add(root_key)
         selected_keys.update(delta)
         total_new_bytes += delta_bytes
+        eligible = [row for row in eligible if row["root"]["conversion_key"] != root_key]
         selected_names.append({
             "source": root["source"], "name": root["name"],
             "version": root["version"], "architecture": root["architecture"],
@@ -141,28 +167,18 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
             "new_deb_bytes": delta_bytes,
             "required": False,
         })
-        if len(selected_keys) - len({
-            package.get("conversion_key")
-            for row in rows for package in row.get("package_identities", [])
-        }) >= target_new_conversions:
-            break
+    byte_budget_skips = len(budget_skipped_root_keys)
 
-    base_keys = {
-        package.get("conversion_key")
-        for row in rows for package in row.get("package_identities", [])
-    }
     new_unique = len(selected_keys - base_keys)
-    if new_unique < target_new_conversions:
-        raise ValueError(
-            f"bounded root selection reached only {new_unique}/{target_new_conversions} "
-            f"new identities ({total_new_bytes} bytes, {len(added)} roots; "
-            f"skipped oversized roots={too_large_roots}, byte-budget roots={byte_budget_skips})"
-        )
-
-    result = dict(base)
+    # Carry current source snapshots, caps, deferred/blocked records, and verified
+    # cache keys forward from the authenticated inventory. The prior closure file
+    # is used only as the exact selected-root/key baseline.
+    result = dict(inventory)
     result["root_closures"] = rows + added
     report = {
         "schema": 1, "architecture": "x86_64",
+        "target_new_conversion_count": target_new_conversions,
+        "target_met": new_unique >= target_new_conversions,
         "base_root_count": len(rows), "added_root_count": len(added),
         "selected_root_count": len(rows) + len(added),
         "base_unique_conversion_count": len(base_keys),
@@ -178,6 +194,12 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         "required_roots": required_report,
         "selected_roots": selected_names,
     }
+    if new_unique < target_new_conversions:
+        raise RootExpansionShortfall(
+            f"bounded root selection reached only {new_unique}/{target_new_conversions} "
+            f"new identities ({total_new_bytes} bytes, {len(added)} roots; "
+            f"skipped oversized roots={too_large_roots}, byte-budget roots={byte_budget_skips})",
+            result, report)
     return result, report
 
 
@@ -193,11 +215,20 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    result, report = expand(
-        json.loads(args.base.read_text()), json.loads(args.inventory.read_text()),
-        args.target_new_conversions, args.max_new_deb_bytes,
-        args.max_single_deb_bytes, args.max_root_additions, args.required_root,
-    )
+    try:
+        result, report = expand(
+            json.loads(args.base.read_text()), json.loads(args.inventory.read_text()),
+            args.target_new_conversions, args.max_new_deb_bytes,
+            args.max_single_deb_bytes, args.max_root_additions, args.required_root,
+        )
+    except RootExpansionShortfall as error:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(error.result, indent=2, sort_keys=True) + "\n")
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(error.report, indent=2, sort_keys=True) + "\n")
+        print(json.dumps({key: value for key, value in error.report.items()
+                          if key != "selected_roots"}, sort_keys=True))
+        raise SystemExit(str(error))
     args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(json.dumps({key: value for key, value in report.items() if key != "selected_roots"},
