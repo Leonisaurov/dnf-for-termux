@@ -1,0 +1,238 @@
+name: DNF x86 unseeded directory coinstall runtime
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-directory-policy-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-unseeded-coinstall-runtime.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  unseeded-pairs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      CATALOG_ARTIFACT_ID: "18126449566"
+      CATALOG_ARTIFACT_SHA256: 50f7af6c2ed12590d83b11724cf5e1381280774c0981d2dd01a5eb6552aec347
+      CATALOG_SIGNER_FINGERPRINT: E66AB0F6456BF1512A20540D503D0B2F95575F21
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native runtime and verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential libtalloc-dev pkg-config libarchive-tools \
+            rpm gpg unzip zip curl ca-certificates xz-utils file sqlite3
+      - name: Download and verify immutable signed inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          catalog_zip="$RUNNER_TEMP/x86-catalog-149.zip"
+          bootstrap_zip="$RUNNER_TEMP/x86-bootstrap-artifact.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${CATALOG_ARTIFACT_ID}/zip" > "$catalog_zip"
+          echo "$CATALOG_ARTIFACT_SHA256  $catalog_zip" | sha256sum --check
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap_zip"
+          echo "$BOOTSTRAP_ARTIFACT_SHA256  $bootstrap_zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/catalog" "$RUNNER_TEMP/bootstrap"
+          unzip -q "$catalog_zip" -d "$RUNNER_TEMP/catalog"
+          unzip -q "$bootstrap_zip" -d "$RUNNER_TEMP/bootstrap"
+          archive="$(find "$RUNNER_TEMP/bootstrap" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          cp "$archive" "$RUNNER_TEMP/bootstrap-x86_64.zip"
+          key="$(find "$RUNNER_TEMP/catalog" -type f -name x86-catalog-public.asc -print -quit)"
+          manifest="$RUNNER_TEMP/catalog/source-manifest-signed.json"
+          signature="$manifest.asc"
+          test -s "$key" && test -s "$manifest" && test -s "$signature"
+          gpg_home="$RUNNER_TEMP/catalog-gpg"
+          install -d -m 700 "$gpg_home"
+          GNUPGHOME="$gpg_home" gpg --batch --import "$key"
+          GNUPGHOME="$gpg_home" gpg --batch --verify "$signature" "$manifest"
+          actual_fpr="$(GNUPGHOME="$gpg_home" gpg --batch --with-colons --show-keys "$key" | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$actual_fpr" = "$CATALOG_SIGNER_FINGERPRINT"
+          printf '%s\n' "$key" > "$RUNNER_TEMP/catalog-public-key-path.txt"
+          printf '%s\n' "$manifest" > "$RUNNER_TEMP/catalog-manifest-path.txt"
+          printf 'verified catalog artifact=%s signer=%s bootstrap=%s\n' \
+            "$CATALOG_ARTIFACT_ID" "$actual_fpr" "$BOOTSTRAP_INNER_SHA256"
+      - name: Check out pinned Termux Runtime PRoot
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Provision Bionic and prepare exact local signed repositories
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/x86-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          test -e "$rootfs/system/bin/linker64"
+          unzip -oq "$RUNNER_TEMP/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$RUNNER_TEMP/x86-bootstrap-symlinks.txt"
+          rm -f "$prefix/SYMLINKS.txt"
+          echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+          test -x "$prefix/bin/bash"
+          readelf -h "$prefix/bin/bash" | grep -E 'Machine:.*X86-64'
+          readelf -l "$prefix/bin/bash" | grep -F '/system/bin/linker64'
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$RUNNER_TEMP/x86-dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/x86-dnf5-version.txt"
+          catalog_root="$RUNNER_TEMP/catalog"
+          repo_root="$prefix/tmp/dnf-x86-catalog-149"
+          mkdir -p "$repo_root"
+          while IFS= read -r repomd; do
+            source_repo="${repomd%/repodata/repomd.xml}"
+            name="$(basename "$source_repo")"
+            cp -a "$source_repo" "$repo_root/$name"
+          done < <(find "$catalog_root" -type f -path '*/repodata/repomd.xml' -print | sort)
+          cp "$(cat "$RUNNER_TEMP/catalog-public-key-path.txt")" "$repo_root/public.asc"
+          test "$(find "$repo_root" -mindepth 1 -maxdepth 1 -type d | wc -l)" -gt 0
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-x86-catalog-149/public.asc
+          : > "$RUNNER_TEMP/x86-repo-ids.txt"
+          for source_repo in "$repo_root"/termux-*; do
+            [ -d "$source_repo" ] || continue
+            name="$(basename "$source_repo")"
+            cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
+          [$name]
+          name=$name immutable x86 source catalog
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-catalog-149/$name
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-catalog-149/public.asc
+          EOF
+            printf '%s\n' "$name" >> "$RUNNER_TEMP/x86-repo-ids.txt"
+          done
+          test -s "$RUNNER_TEMP/x86-repo-ids.txt"
+          find "$repo_root" -type f -name '*.rpm' -print0 | while IFS= read -r -d '' rpm_file; do
+            rpm --dbpath "$RUNNER_TEMP/x86-host-rpmdb" --initdb >/dev/null 2>&1 || true
+            rpm --dbpath "$RUNNER_TEMP/x86-host-rpmdb" --import "$(cat "$RUNNER_TEMP/catalog-public-key-path.txt")"
+            rpm --dbpath "$RUNNER_TEMP/x86-host-rpmdb" -K "$rpm_file"
+          done
+      - name: Run all three pairs from clean unseeded Bionic prefixes
+        run: |
+          set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          base_store="$RUNNER_TEMP/x86-runtime-store"
+          base_rootfs="$base_store/rootfs"
+          base_prefix="$base_rootfs/data/data/com.termux/files/usr"
+          repo_ids="$(paste -sd, "$RUNNER_TEMP/x86-repo-ids.txt")"
+          evidence="$RUNNER_TEMP/x86-unseeded-coinstall-evidence"
+          mkdir -p "$evidence"
+          cat > "$evidence/snapshot-paths.sh" <<'EOF'
+          snapshot_paths() {
+            for path in \
+              /data/data/com.termux/files/usr/glibc \
+              /data/data/com.termux/files/usr/glibc/lib \
+              /data/data/com.termux/files/usr/include/elfutils \
+              /data/data/com.termux/files/usr/var/run; do
+              if [ -L "$path" ]; then
+                stat -c 'PRESENT symlink mode=%a uid=%u gid=%g path=%n target=%N' "$path"
+              elif [ -e "$path" ]; then
+                stat -c 'PRESENT mode=%a uid=%u gid=%g path=%n type=%F' "$path"
+              else
+                printf 'ABSENT path=%s\n' "$path"
+              fi
+            done
+          }
+          EOF
+          test_pair() {
+            label="$1"; first="$2"; second="$3"; run_command="$4"; expected="$5"
+            store="$RUNNER_TEMP/x86-runtime-$label"
+            mkdir -p "$store"
+            cp -a "$base_rootfs" "$store/rootfs"
+            prefix="$store/rootfs/data/data/com.termux/files/usr"
+            pair_evidence="$evidence/$label"
+            mkdir -p "$pair_evidence"
+            cp "$evidence/snapshot-paths.sh" "$prefix/tmp/dnf-snapshot-paths.sh"
+            for pkg in "$first" "$second"; do
+              if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$pkg" \
+                   > "$pair_evidence/$pkg-preinstalled.txt" 2>&1; then
+                echo "unexpected preinstalled package: $pkg" >&2; return 1
+              fi
+            done
+            test -f "$prefix/tmp/dnf-x86-catalog-149/public.asc"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh \
+              /data/data/com.termux/files/usr/tmp/dnf-snapshot-paths.sh \
+              | tee "$pair_evidence/before.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+              > "$pair_evidence/nevra-before.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "$first" \
+              2>&1 | tee "$pair_evidence/install-$first.txt"
+            first_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+            test -n "$first_id"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "$second" \
+              2>&1 | tee "$pair_evidence/install-$second.txt"
+            second_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+            test -n "$second_id" && test "$second_id" != "$first_id"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$first" "$second" \
+              | tee "$pair_evidence/both-installed.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh \
+              /data/data/com.termux/files/usr/tmp/dnf-snapshot-paths.sh \
+              | tee "$pair_evidence/after-install.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c "$run_command" \
+              2>&1 | tee "$pair_evidence/executable.txt"
+            grep -F "$expected" "$pair_evidence/executable.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$second_id" \
+              2>&1 | tee "$pair_evidence/undo-second.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh \
+              /data/data/com.termux/files/usr/tmp/dnf-snapshot-paths.sh \
+              | tee "$pair_evidence/after-undo-second.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$first_id" \
+              2>&1 | tee "$pair_evidence/undo-first.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh \
+              /data/data/com.termux/files/usr/tmp/dnf-snapshot-paths.sh \
+              | tee "$pair_evidence/after-undo-first.txt"
+            for pkg in "$first" "$second"; do
+              if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$pkg"; then
+                echo "$pkg remains installed after history undo" >&2; return 1
+              fi
+            done
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+              > "$pair_evidence/nevra-after-undo.txt"
+            diff -u "$pair_evidence/nevra-before.txt" "$pair_evidence/nevra-after-undo.txt"
+            printf '%s\n' "pair=$label first=$first second=$second tx=$first_id,$second_id" \
+              | tee "$pair_evidence/result.txt"
+          }
+          # Each pair receives a separate clone of the unmodified bootstrap root.
+          test_pair glibc libx11-glibc libx11-glibc-static \
+            '/data/data/com.termux/files/usr/bin/ldconfig --help' '--help'
+          test_pair elfutils libelf libdw \
+            '/data/data/com.termux/files/usr/bin/eu-readelf --version' 'eu-readelf'
+          test_pair resolver dbus libunbound \
+            '/data/data/com.termux/files/usr/bin/unbound-host -V' 'unbound'
+      - name: Upload clean-prefix runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-unseeded-coinstall-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-unseeded-coinstall-evidence/
+          if-no-files-found: error
+          retention-days: 14
