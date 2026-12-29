@@ -21,6 +21,9 @@ jobs:
       PROOT_TERMUX_COMMIT: "0317fa618432d7350f2f2d7a4bc941144cde5643"
       SOURCE_RUN_ID: "52405476074"
       SOURCE_ARTIFACT_NAME: "dnf-bootstrap-dir-ownership-transaction"
+      BOOTSTRAP_RUN_ID: "52390090698"
+      BOOTSTRAP_ARTIFACT_NAME: "dnf-rev2-key-retention-microvm-evidence"
+      BOOTSTRAP_SHA256: "7de029de6f9164725fcf07dcf98f651e9ef584f0753e9053d103e29da059b8ab"
       RPM_SHA256: "b03cd62875e469ec71a7c1450c7a1287e08f8b6ece373272d74ba08e38923a29"
       TEST_KEY_FINGERPRINT: "5939A7A4F01558FFCCCEA6F572453968093DC250"
     steps:
@@ -38,12 +41,21 @@ jobs:
           path: ${{ runner.temp }}/fixture
           run-id: ${{ env.SOURCE_RUN_ID }}
           github-token: ${{ github.token }}
+      - name: Download exact qualified bootstrap archive
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.BOOTSTRAP_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/bootstrap
+          run-id: ${{ env.BOOTSTRAP_RUN_ID }}
+          github-token: ${{ github.token }}
       - name: Verify exact package, signer, and detached metadata
         env:
           GNUPGHOME: ${{ runner.temp }}/fixture-gnupg
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/fixture"
+          bootstrap="$RUNNER_TEMP/bootstrap/bootstrap-aarch64.zip"
+          echo "$BOOTSTRAP_SHA256  $bootstrap" | sha256sum -c -
           mkdir -m 700 "$GNUPGHOME"
           rpm_file="$fixture/repo/hello-tur-0.3-0.aarch64.rpm"
           public_key="$fixture/repo/test-public.asc"
@@ -76,7 +88,8 @@ jobs:
           printf 'proot_termux_commit=%s\n' "$PROOT_TERMUX_COMMIT" > "$RUNNER_TEMP/runtime-evidence/runtime.txt"
           bash "$runtime/proot/scripts/build-native.sh" --skip-package
           bash "$runtime/termux-runtime/build.sh"
-          unzip -q "$RUNNER_TEMP/fixture/bootstrap-aarch64.zip" -d "$prefix"
+          bootstrap="$RUNNER_TEMP/bootstrap/bootstrap-aarch64.zip"
+          unzip -q "$bootstrap" -d "$prefix"
           test -x "$prefix/opt/aosp/bin/linker64"
           ln -s data/data/com.termux/files/usr/opt/aosp "$rootfs/system"
           python3 - "$prefix" <<'PY'
