@@ -15,6 +15,53 @@ SPEC.loader.exec_module(PLANNER)
 
 
 class InventoryPlannerTests(unittest.TestCase):
+    def test_identical_verified_package_cache_survives_unrelated_signed_index_roll_forward(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / "sources.json"
+            config.write_text(json.dumps({"source_registry": "fixture@1", "sources": {
+                "main": {"abi": "bionic", "priority": 100, "trust": "official",
+                         "distribution": "stable", "component": "main",
+                         "architectures": ["x86_64"], "allowed_dependencies": ["main"],
+                         "cross_abi_policy": "deny", "cross_abi_allowlist": []}
+            }}))
+            package = {"Package": "cached", "Version": "1.0-1", "Architecture": "x86_64",
+                       "Filename": "pool/cached.deb", "Size": 11, "SHA256": "a" * 64}
+            old_proof = {"key_fingerprint": "F" * 40, "inrelease_sha256": "b" * 64,
+                         "index_sha256": "c" * 64}
+            with patch.object(PLANNER.CANARY, "source_packages",
+                              return_value=([dict(package)], old_proof)):
+                old_plan = PLANNER.plan_inventory(config, "x86_64", 4, 1024)
+            key = PLANNER.PIPELINE.package_key("main", package)
+            cache = root / "cache" / "main" / "cached-1.0-1.x86_64.rpm"
+            cache.parent.mkdir(parents=True)
+            cache.write_bytes(b"verified unsigned rpm bytes")
+            checkpoint = root / "checkpoint.json"
+            row = {"source": "main", "name": "cached", "version": "1.0-1",
+                   "architecture": "x86_64", "deb_sha256": package["SHA256"],
+                   "snapshot_id": old_plan["source_snapshots"]["main"],
+                   "converter_sha256": old_plan["converter_identity"],
+                   "rpm_filename": cache.name,
+                   "rpm_sha256_unsigned": hashlib.sha256(cache.read_bytes()).hexdigest()}
+            checkpoint.write_text(json.dumps({"packages": {key: row},
+                                               "converter_sha256": old_plan["converter_identity"]}))
+            new_proof = {**old_proof, "index_sha256": "d" * 64}
+            with patch.object(PLANNER.CANARY, "source_packages",
+                              return_value=([dict(package)], new_proof)):
+                rolled = PLANNER.plan_inventory(config, "x86_64", 4, 1024,
+                                                checkpoint, root / "cache")
+            self.assertEqual(len(rolled["verified_prior_conversion_keys"]), 1)
+            self.assertEqual(rolled["totals"]["already_identical"], 1)
+            self.assertNotEqual(old_plan["source_snapshots"], rolled["source_snapshots"])
+
+            changed = {**package, "SHA256": "e" * 64}
+            with patch.object(PLANNER.CANARY, "source_packages",
+                              return_value=([changed], new_proof)):
+                missed = PLANNER.plan_inventory(config, "x86_64", 4, 1024,
+                                                checkpoint, root / "cache")
+            self.assertEqual(missed["verified_prior_conversion_keys"], [])
+            self.assertEqual(missed["totals"]["eligible_pending"], 1)
+
     def test_indexed_closure_matches_source_canary_resolution(self):
         sources = {"main": {"abi": "bionic", "priority": 100,
                             "allowed_dependencies": ["main"], "cross_abi_policy": "deny",

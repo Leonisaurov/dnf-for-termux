@@ -150,13 +150,13 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
     prior = json.loads(prior_checkpoint_path.read_text())
     if (inventory.get("arch") != "x86_64" or prior.get("arch") != "x86_64"
             or inventory.get("source_registry") != prior.get("source_registry")
-            or inventory.get("source_snapshots") != prior.get("source_snapshots")
             or inventory.get("converter_identity") != prior.get("converter_sha256")):
         raise ValueError("prior checkpoint does not match current signed source/converter identity")
     prior_packages = prior["packages"]
     converter = inventory["converter_identity"]
     prior_keys = {conversion_key(row, converter): (key, row) for key, row in prior_packages.items()}
     reused_global = set()
+    snapshot_rebound = set()
     lane_reports = []
     for lane in manifest.get("lanes", []):
         lane_id = lane["id"]
@@ -165,7 +165,12 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
         wanted = set(lane.get("conversion_keys", []))
         packages = {}
         for conversion in sorted(wanted & prior_keys.keys()):
-            key, row = prior_keys[conversion]
+            key, old_row = prior_keys[conversion]
+            if old_row.get("source") not in inventory["source_snapshots"]:
+                raise ValueError(f"prior package source is absent from current signed index: {key}")
+            row = {**old_row, "snapshot_id": inventory["source_snapshots"][old_row["source"]]}
+            if old_row.get("snapshot_id") != row["snapshot_id"]:
+                snapshot_rebound.add(key)
             cached = prior_cache / row["source"] / row["rpm_filename"]
             if not cached.is_file() or cached.is_symlink() or sha256(cached) != row["rpm_sha256_unsigned"]:
                 raise ValueError(f"verified lane cache is absent or changed: {key}")
@@ -189,6 +194,7 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
         raise ValueError(f"current plan/cache prior reuse mismatch: {len(expected_current-reused_global)} missing")
     report = {"prior_verified_conversion_keys": len(expected_current),
               "lane_package_references_reused": sum(x["reused_package_count"] for x in lane_reports),
+              "source_snapshot_rebound_rows": len(snapshot_rebound),
               "lanes_seeded": len(lane_reports), "lanes": lane_reports}
     print(json.dumps(report, sort_keys=True))
     return report

@@ -261,8 +261,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         if not source_id or source_id not in snapshots or not package:
             continue
         cached = (cache_root / source_id / row.get("rpm_filename", "")) if cache_root else None
-        if (row.get("snapshot_id") == snapshots[source_id]
-                and row.get("deb_sha256") == package.get("SHA256")
+        if (row.get("deb_sha256") == package.get("SHA256")
                 and row.get("converter_sha256") == converter
                 and cached and cached.is_file() and not cached.is_symlink()
                 and PIPELINE.sha256(cached) == row.get("rpm_sha256_unsigned")):
@@ -300,7 +299,7 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
             key = PIPELINE.package_key(source_id, record)
             prev = previous_rows.get(key)
             cached = cache_root / source_id / (prev.get("rpm_filename", "") if prev else "") if cache_root else None
-            same_snapshot = bool(prev and prev.get("snapshot_id") == snapshots[source_id])
+            same_input = bool(prev and prev.get("deb_sha256") == record["SHA256"])
             same_converter = bool(
                 prev and prior.get("converter_sha256") == converter
             )
@@ -351,10 +350,9 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                     for parent, dependency in edges
                 ], key=lambda edge: (edge["parent"], edge["dependency"])),
                 "status": "verified-prior" if (prev and prev.get("deb_sha256") == record["SHA256"]
-                        and same_snapshot and same_converter and valid_cache) else "pending",
+                        and same_input and same_converter and valid_cache) else "pending",
             })
-            if (prev and prev.get("deb_sha256") == record["SHA256"] and same_snapshot
-                    and same_converter and valid_cache):
+            if (same_input and same_converter and valid_cache):
                 already.append(item)
                 count["already_identical"] += 1
                 continue
