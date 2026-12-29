@@ -1,0 +1,227 @@
+name: DNF repomd signature qualification
+
+on:
+  push:
+    branches:
+      - qualify/dnf-repomd-signature-2026-12-28
+    paths:
+      - ".github/workflows/dnf-repomd-signature-qualification.yml"
+      - "docs/qualifications/dnf-release-acceptance-checklist.md"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  termux-runtime-proot-metadata:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      PROOT_TERMUX_COMMIT: "0317fa618432d7350f2f2d7a4bc941144cde5643"
+      SOURCE_RUN_ID: "52405476074"
+      SOURCE_ARTIFACT_NAME: "dnf-bootstrap-dir-ownership-transaction"
+      RPM_SHA256: "b03cd62875e469ec71a7c1450c7a1287e08f8b6ece373272d74ba08e38923a29"
+      TEST_KEY_FINGERPRINT: "5939A7A4F01558FFCCCEA6F572453968093DC250"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install lightweight Bionic runtime prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes build-essential gpg libtalloc-dev rpm unzip
+          pkg-config --modversion talloc
+      - name: Download exact signed fixture
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.SOURCE_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/fixture
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Verify exact package, signer, and detached metadata
+        env:
+          GNUPGHOME: ${{ runner.temp }}/fixture-gnupg
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/fixture"
+          mkdir -m 700 "$GNUPGHOME"
+          rpm_file="$fixture/repo/hello-tur-0.3-0.aarch64.rpm"
+          public_key="$fixture/repo/test-public.asc"
+          metadata="$fixture/repo/repodata/repomd.xml"
+          signature="$fixture/repo/repodata/repomd.xml.asc"
+          test -s "$rpm_file" && test -s "$public_key" && test -s "$metadata" && test -s "$signature"
+          echo "$RPM_SHA256  $rpm_file" | sha256sum -c -
+          gpg --batch --import "$public_key"
+          actual_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test "$actual_fpr" = "$TEST_KEY_FINGERPRINT"
+          gpg --batch --verify "$signature" "$metadata"
+          rpm --import "$public_key"
+          rpm --checksig "$rpm_file"
+          {
+            printf 'rpm_sha256=%s\n' "$RPM_SHA256"
+            printf 'metadata_signer_fingerprint=%s\n' "$actual_fpr"
+            printf 'repo_gpgcheck=1\ngpgcheck=1\nskip_if_unavailable=0\n'
+          } > "$RUNNER_TEMP/fixture/verification-inputs.txt"
+      - name: Build pinned Termux Runtime PRoot backend and provision exact bootstrap
+        run: |
+          set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux"
+          store="$RUNNER_TEMP/termux-runtime-store"
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          mkdir -p "$RUNNER_TEMP/runtime-evidence" "$rootfs/data/data/com.termux/files/home" "$prefix"
+          git clone --quiet https://github.com/Leonisaurov/proot-termux.git "$runtime"
+          git -C "$runtime" checkout --detach "$PROOT_TERMUX_COMMIT"
+          test "$(git -C "$runtime" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
+          printf 'proot_termux_commit=%s\n' "$PROOT_TERMUX_COMMIT" > "$RUNNER_TEMP/runtime-evidence/runtime.txt"
+          bash "$runtime/proot/scripts/build-native.sh" --skip-package
+          bash "$runtime/termux-runtime/build.sh"
+          unzip -q "$RUNNER_TEMP/fixture/bootstrap-aarch64.zip" -d "$prefix"
+          test -x "$prefix/opt/aosp/bin/linker64"
+          ln -s data/data/com.termux/files/usr/opt/aosp "$rootfs/system"
+          python3 - "$prefix" <<'PY'
+          import os, pathlib, sys
+          prefix = pathlib.Path(sys.argv[1]).resolve()
+          rows = prefix.joinpath("SYMLINKS.txt").read_text(encoding="utf-8").splitlines()
+          made = 0
+          for row in rows:
+              target, sep, rel = row.partition("←")
+              if not sep or not rel or os.path.isabs(rel):
+                  raise SystemExit(f"invalid bootstrap symlink row: {row!r}")
+              link = prefix / rel
+              if os.path.commonpath([str(prefix), str(link.parent.resolve())]) != str(prefix):
+                  raise SystemExit(f"bootstrap symlink path escapes prefix: {rel!r}")
+              link.parent.mkdir(parents=True, exist_ok=True)
+              if os.path.lexists(link):
+                  if link.is_dir() and not link.is_symlink():
+                      import shutil
+                      shutil.rmtree(link)
+                  else:
+                      link.unlink()
+              link.symlink_to(target)
+              made += 1
+          print(f"recreated {made} bootstrap symlinks")
+          PY
+          test -x "$rootfs/system/bin/linker64"
+          termux="$runtime/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" "$termux" doctor --arch aarch64 > "$RUNNER_TEMP/runtime-evidence/doctor.txt" 2>&1
+          TERMUX_RUNTIME_STORE="$store" "$termux" run --backend proot --isolated=net -- dnf5 --version             > "$RUNNER_TEMP/runtime-evidence/dnf5-version.txt" 2>&1
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/runtime-evidence/dnf5-version.txt"
+          {
+            printf 'backend=Termux Runtime PRoot; native ARM64 Bionic; no MicroVM\n'
+            printf 'network=PRoot net-policy deny; repo URLs limited to local file:// fixtures\n'
+          } >> "$RUNNER_TEMP/runtime-evidence/runtime.txt"
+      - name: Run cold and warm trusted queries plus metadata signature negatives
+        run: |
+          set -euo pipefail
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          store="$RUNNER_TEMP/termux-runtime-store"
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          fixture="$RUNNER_TEMP/fixture/repo"
+          evidence="$RUNNER_TEMP/runtime-evidence"
+          repo_dir="$prefix/var/tmp/dnf-repomd-signature"
+          mkdir -p "$repo_dir"
+          cp -a "$fixture/." "$repo_dir/"
+          cat > "$prefix/etc/yum.repos.d/dnf-repomd-qualification.repo" <<'EOF'
+          [fixture]
+          name=Verified signed TUR hello-tur fixture
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-repomd-signature
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-repomd-signature/test-public.asc
+          metadata_expire=0
+
+          [tampered]
+          name=Tampered repomd signature fixture
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-repomd-signature/tampered
+          enabled=0
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-repomd-signature/test-public.asc
+          metadata_expire=0
+
+          [unknown]
+          name=Unknown repomd signer fixture
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-repomd-signature/unknown
+          enabled=0
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-repomd-signature/test-public.asc
+          metadata_expire=0
+          EOF
+          run_runtime() {
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"
+          }
+          query() {
+            local repo_id="$1" cache="$2" mode="$3"
+            local args=(--assumeyes --disablerepo='*' --enablerepo="$repo_id" --setopt=cachedir="$cache")
+            [ "$mode" != refresh ] || args+=(--refresh)
+            [ "$mode" != cacheonly ] || args+=(--cacheonly)
+            run_runtime dnf5 "${args[@]}" repoquery --available --qf '%{name}-%{version}-%{release}.%{arch}' hello-tur
+          }
+          cold_cache="$prefix/var/tmp/dnf-repomd-signature/cache-cold-warm"
+          if ! query fixture "$cold_cache" refresh > "$evidence/cold-query.txt" 2>&1; then
+            cat "$evidence/cold-query.txt"
+            echo "cold trusted metadata query failed" >&2
+            exit 1
+          fi
+          grep -Fx 'hello-tur-0.3-0.aarch64' "$evidence/cold-query.txt"
+          if grep -Fq 'Importing OpenPGP key' "$evidence/cold-query.txt"; then
+            printf 'cold_key=DNF imported the pinned fixture key and retried\n' > "$evidence/key-state.txt"
+          else
+            printf 'cold_key=DNF accepted the fixture key from existing trusted state\n' > "$evidence/key-state.txt"
+          fi
+          if ! query fixture "$cold_cache" cacheonly > "$evidence/warm-query.txt" 2>&1; then
+            cat "$evidence/warm-query.txt"
+            echo "warm cached metadata query failed" >&2
+            exit 1
+          fi
+          grep -Fx 'hello-tur-0.3-0.aarch64' "$evidence/warm-query.txt"
+          printf 'warm_query=success with --cacheonly and the same cache path\n' >> "$evidence/key-state.txt"
+          mkdir -p "$repo_dir/tampered" "$repo_dir/unknown"
+          cp -a "$fixture/." "$repo_dir/tampered/"
+          cp -a "$fixture/." "$repo_dir/unknown/"
+          printf ' \n' >> "$repo_dir/tampered/repodata/repomd.xml"
+          if query tampered "$prefix/var/tmp/dnf-repomd-signature/cache-tampered" refresh               > "$evidence/tampered-repomd.txt" 2>&1; then
+            echo "tampered repomd was accepted" >&2
+            exit 1
+          fi
+          grep -Ei 'signature|gpg|public key' "$evidence/tampered-repomd.txt"
+          wrong_home="$RUNNER_TEMP/wrong-signer-gnupg"
+          mkdir -m 700 "$wrong_home"
+          gpg --batch --homedir "$wrong_home" --passphrase ''             --quick-generate-key 'Unknown metadata signer <unknown@invalid>' rsa2048 sign 1d
+          wrong_fpr="$(gpg --batch --homedir "$wrong_home" --with-colons --list-secret-keys |
+            awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$wrong_fpr" && test "$wrong_fpr" != "$TEST_KEY_FINGERPRINT"
+          gpg --batch --homedir "$wrong_home" --armor --detach-sign --local-user "$wrong_fpr"             --output "$repo_dir/unknown/repodata/repomd.xml.asc" "$repo_dir/unknown/repodata/repomd.xml"
+          gpg --batch --homedir "$wrong_home" --verify             "$repo_dir/unknown/repodata/repomd.xml.asc" "$repo_dir/unknown/repodata/repomd.xml"
+          if query unknown "$prefix/var/tmp/dnf-repomd-signature/cache-unknown" refresh               > "$evidence/unknown-signer.txt" 2>&1; then
+            echo "repomd with an unknown signer was accepted" >&2
+            exit 1
+          fi
+          grep -Ei 'signature|gpg|public key' "$evidence/unknown-signer.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q hello-tur               > "$evidence/package-not-installed.txt" 2>&1; then
+            echo "metadata-only qualification installed hello-tur unexpectedly" >&2
+            exit 1
+          fi
+          printf '%s\n' \
+            'PASS: trusted cold and warm exact-NEVRA queries; tampered repomd rejected; unknown signer rejected; no package installed' \
+            'target=ARM64 Bionic through Termux Runtime PRoot, not fast namespace, MicroVM, or physical Android' \
+            > "$evidence/result.txt"
+      - name: Upload secret-free runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-repomd-signature-proot-evidence
+          path: ${{ runner.temp }}/runtime-evidence
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Clean disposable runtime state
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/termux-runtime-store" "$RUNNER_TEMP/fixture-gnupg"             "$RUNNER_TEMP/wrong-signer-gnupg" "$GITHUB_WORKSPACE/proot-termux"
