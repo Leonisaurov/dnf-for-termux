@@ -189,10 +189,15 @@ def assemble(args: argparse.Namespace) -> dict:
     current_manifest_path = state / "source-manifest-signed.json"
     current_manifest_sig = state / "source-manifest-signed.json.asc"
     current_manifest = json.loads(current_manifest_path.read_text())
-    if current_manifest.get("package_count") != args.total_count:
-        raise BundleError("current signed manifest count differs from expected catalog size")
+    if current_manifest.get("package_count") != args.new_count:
+        raise BundleError("signed delta manifest count differs from expected new package count")
     verify_gpg(current_key, args.new_fingerprint, current_manifest_path, current_manifest_sig)
-    current_rows = validate_manifest(current_manifest, args.total_count, "aarch64", args.converter_identity)
+    delta_rows = validate_manifest(current_manifest, args.new_count, "aarch64", args.converter_identity)
+    if set(old_rows) & set(delta_rows):
+        raise BundleError("signed delta manifest repeats a prior package identity")
+    current_rows = {**old_rows, **delta_rows}
+    if len(current_rows) != args.total_count:
+        raise BundleError("prior and signed delta manifest counts do not form the catalog union")
 
     if catalog.get("arch") != "aarch64" or canonical_hash(catalog.get("converter_sha256")) != args.converter_identity:
         raise BundleError("catalog state architecture or converter pin differs")
