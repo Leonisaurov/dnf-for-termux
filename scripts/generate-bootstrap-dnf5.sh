@@ -211,6 +211,7 @@ parse_args() {
   fi
   if [ -n "$PROJECT_RPM_OVERRIDE" ] || [ -n "$PROJECT_RPM_OVERRIDE_KEY" ] || [ -n "$PROJECT_RPM_OVERRIDE_SHA256" ]; then
     [ "$MODE" = bootstrap ] || die "project RPM overrides are only allowed in bootstrap mode"
+    [ "$ARCH" = aarch64 ] || die "the staged single-RPM override is reserved for aarch64 qualification"
     [ -n "$PROJECT_RPM_OVERRIDE" ] && [ -n "$PROJECT_RPM_OVERRIDE_KEY" ] \
       && [ -n "$PROJECT_RPM_OVERRIDE_SHA256" ] \
       || die "project RPM override requires RPM path, public key, and expected SHA256"
