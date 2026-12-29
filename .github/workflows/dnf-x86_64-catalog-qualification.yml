@@ -313,6 +313,18 @@ jobs:
               | tee -a "$work/conversion.log"
             reports+=("$report")
           done
+          # The lane runner writes newly converted RPMs under out/, while
+          # exact prior-cache hits remain under work/<lane>/rpm-cache. Merge
+          # those already-verified bytes into the staged output before the
+          # manifest and runtime checks; do not rebuild or relabel them.
+          for lane_id in "${lane_ids[@]}"; do
+            cache="$work/work-x86_64/$lane_id/rpm-cache"
+            out="$work/out-x86_64/$lane_id"
+            if [ -d "$cache" ]; then
+              mkdir -p "$out"
+              cp -a "$cache/." "$out/"
+            fi
+          done
           python3 - "$work" "${reports[@]}" <<'PY'
           import json,sys
           from pathlib import Path
