@@ -119,8 +119,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/x86-host-rpmdb"
           rpm --dbpath "$RUNNER_TEMP/x86-host-rpmdb" --initdb
           rpm --dbpath "$RUNNER_TEMP/x86-host-rpmdb" --import "$(cat "$RUNNER_TEMP/x86-catalog-key-path.txt")"
-          mapfile -t dbus_rpms < <(find "$RUNNER_TEMP/catalog" -type f -name 'dbus-*.rpm' -print)
-          test "${#dbus_rpms[@]}" -ge 1
+          mapfile -t dbus_rpms < <(find "$RUNNER_TEMP/catalog" -type f -name 'dbus-*.rpm' -print | while IFS= read -r file; do
+            [ "$(rpm -qp --qf '%{NAME}' "$file")" = dbus ] && printf '%s\n' "$file"
+          done)
+          test "${#dbus_rpms[@]}" -eq 1
           mapfile -t dbus_hashes < <(for file in "${dbus_rpms[@]}"; do sha256sum "$file"; done | awk '{print $1}' | sort -u)
           mapfile -t dbus_nevras < <(for file in "${dbus_rpms[@]}"; do rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$file"; done | sort -u)
           test "${#dbus_hashes[@]}" -eq 1

@@ -2,22 +2,105 @@
   "schema": 1,
   "architecture": "x86_64",
   "roots": [
-    {"source": "termux-main", "name": "hello"},
-    {"source": "termux-main", "name": "bc"},
-    {"source": "termux-main", "name": "figlet"},
-    {"source": "termux-main", "name": "tree"},
-    {"source": "termux-main", "name": "which"},
-    {"source": "termux-main", "name": "jq"},
-    {"source": "termux-main", "name": "less"},
-    {"source": "termux-main", "name": "nano"},
-    {"source": "termux-main", "name": "unzip"},
-    {"source": "termux-main", "name": "zip"},
-    {"source": "termux-main", "name": "dialog"},
-    {"source": "termux-main", "name": "ripgrep"},
-    {"source": "termux-main", "name": "fd"},
-    {"source": "termux-main", "name": "toilet"},
-    {"source": "termux-main", "name": "curl"},
-    {"source": "termux-main", "name": "wget"},
-    {"source": "termux-main", "name": "procps"}
+    {
+      "source": "termux-main",
+      "name": "hello"
+    },
+    {
+      "source": "termux-main",
+      "name": "bc"
+    },
+    {
+      "source": "termux-main",
+      "name": "figlet"
+    },
+    {
+      "source": "termux-main",
+      "name": "tree"
+    },
+    {
+      "source": "termux-main",
+      "name": "which"
+    },
+    {
+      "source": "termux-main",
+      "name": "jq"
+    },
+    {
+      "source": "termux-main",
+      "name": "less"
+    },
+    {
+      "source": "termux-main",
+      "name": "nano"
+    },
+    {
+      "source": "termux-main",
+      "name": "unzip"
+    },
+    {
+      "source": "termux-main",
+      "name": "zip"
+    },
+    {
+      "source": "termux-main",
+      "name": "dialog"
+    },
+    {
+      "source": "termux-main",
+      "name": "ripgrep"
+    },
+    {
+      "source": "termux-main",
+      "name": "fd"
+    },
+    {
+      "source": "termux-main",
+      "name": "toilet"
+    },
+    {
+      "source": "termux-main",
+      "name": "curl"
+    },
+    {
+      "source": "termux-main",
+      "name": "wget"
+    },
+    {
+      "source": "termux-main",
+      "name": "procps"
+    },
+    {
+      "source": "termux-main",
+      "name": "htop"
+    },
+    {
+      "source": "termux-main",
+      "name": "ncdu"
+    },
+    {
+      "source": "termux-main",
+      "name": "netcat-openbsd"
+    },
+    {
+      "source": "termux-main",
+      "name": "fortune"
+    },
+    {
+      "source": "termux-main",
+      "name": "7zip"
+    },
+    {
+      "source": "termux-main",
+      "name": "git"
+    },
+    {
+      "source": "termux-main",
+      "name": "openssh"
+    },
+    {
+      "source": "termux-main",
+      "name": "yq"
+    }
   ]
 }

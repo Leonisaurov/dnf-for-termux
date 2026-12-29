@@ -24,10 +24,10 @@ identity.
 
 The RPM file preflight now rejects any shared directory claim whose mode,
 owner, or group differs. A shared directory with identical metadata remains
-allowed. This qualification is intended to check both `libx11-glibc` then
-`libx11-glibc-static` and the reverse install order in the pinned x86 Bionic
-PRoot, with the four exact paths seeded to `0755` as an explicitly labeled
-fixture and checked before, after each install, and after history undo.
+allowed. The original seeded fixture results below are not evidence of
+ordinary first-install behavior. A separate unseeded run used fresh copies of
+the exact bootstrap, recorded initial path presence, and exercised both
+install orders.
 
 The first CI run converted and header-checked all 108 historical identities,
 then reached the reverse-order runtime case. DNF installed
@@ -76,3 +76,28 @@ evidence artifact `18128405131` has digest
 `sha256:37428bf24e621d87d26c8abc07b17b69a144dec18a412bd233d01b4a93d4a0c3`.
 These are qualification artifacts, not a production release or published
 repository update.
+
+## Fresh, unseeded Bionic PRoot observations
+
+Run `52483048187`, job `162362163313`, provisioned the pinned native x86_64
+Termux Runtime PRoot and overlaid the exact bootstrap, then ran both package
+orders with only signed local repositories enabled. Each pair installed,
+executed its package payload, and undid the transaction. Normalized RPM NEVRA
+sets returned to their pre-transaction values.
+
+Before the first X11 package install, `usr/glibc` and `usr/glibc/lib` were
+absent; `usr/include/elfutils` was absent; `usr/var/run` already existed at
+`0700 10001:10001`. Installing either X11 order created the two glibc paths
+at `0755 10001:10001`; they remained after undo. The elfutils pair, in both
+orders, created `usr/include/elfutils` at `0755 10001:10001`; it remained
+after undo. The workflow stopped before the dbus/libunbound pair because
+`libunbound` was already in the exact bootstrap, a test assumption corrected
+in a separate dbus transaction.
+
+Run `52484652480` reached the actual PRoot and verified `dnf5 version
+5.4.2.1`, but stopped in host-side test-RPM selection: the broad
+`dbus-*.rpm` glob also matched `dbus-glib`, so its one-NEVRA assertion failed
+before guest installation. The workflow now filters by the RPM header's exact
+`NAME=dbus`, requires one signed package, and is queued for a fresh run.
+Until that run passes, the dbus/libunbound install/undo interaction remains
+unverified.

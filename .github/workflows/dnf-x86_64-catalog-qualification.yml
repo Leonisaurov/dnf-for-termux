@@ -22,6 +22,7 @@ on:
       - scripts/run-apt-source-lane.py
       - scripts/select-apt-source-manifest-closures.py
       - scripts/verify-apt-coinstall-directory-policy.py
+      - scripts/seed-verified-x86-resume.py
       - scripts/extend-apt-source-inventory.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
@@ -50,6 +51,13 @@ jobs:
       X86_SHARED_DIRECTORY_SHA256: 57e625b26139ce31012e86507b56f0738fedfbdb83eaa6460a0940536a6bdb62
       LEGACY_CATALOG_ARTIFACT_ID: "18120763107"
       LEGACY_CATALOG_ARTIFACT_SHA256: 39f5bfc8fa09c7e15f54702c3931c0327fce0952a2766fe1ed0663f6ad231497
+      RESUME_STATE_ARTIFACT_ID: "18128415135"
+      RESUME_STATE_ARTIFACT_SHA256: bb5dd1a56a90d97434bd53122d1184894c235fffba10b051530435110382530e
+      RESUME_CACHE_ARTIFACT_ID: "18128330399"
+      RESUME_CACHE_ARTIFACT_SHA256: af74b24a10ff1a0d7c0bce7d6750dd89f58c537c74d6c80c3c5785dc546f1bdf
+      RESUME_SIGNED_ARTIFACT_ID: "18126449566"
+      RESUME_SIGNED_ARTIFACT_SHA256: 50f7af6c2ed12590d83b11724cf5e1381280774c0981d2dd01a5eb6552aec347
+      RESUME_SIGNER_FINGERPRINT: E66AB0F6456BF1512A20540D503D0B2F95575F21
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated conversion and signing tools
@@ -94,6 +102,28 @@ jobs:
           fi
           cat "$RUNNER_TEMP/x86-legacy-header-gate.txt"
           test "$(grep -c 'bootstrap baseline 0755' "$RUNNER_TEMP/x86-legacy-header-gate.txt")" -ge 4
+      - name: Download immutable resumable x86 state, unsigned cache, and signed manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          state_zip="$RUNNER_TEMP/x86-prior-state.zip"
+          cache_zip="$RUNNER_TEMP/x86-prior-cache.zip"
+          signed_zip="$RUNNER_TEMP/x86-prior-signed.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${RESUME_STATE_ARTIFACT_ID}/zip" > "$state_zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${RESUME_CACHE_ARTIFACT_ID}/zip" > "$cache_zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${RESUME_SIGNED_ARTIFACT_ID}/zip" > "$signed_zip"
+          echo "$RESUME_STATE_ARTIFACT_SHA256  $state_zip" | sha256sum --check
+          echo "$RESUME_CACHE_ARTIFACT_SHA256  $cache_zip" | sha256sum --check
+          echo "$RESUME_SIGNED_ARTIFACT_SHA256  $signed_zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/x86-prior-state" "$RUNNER_TEMP/x86-prior-cache" \
+            "$RUNNER_TEMP/x86-prior-signed"
+          unzip -q "$state_zip" -d "$RUNNER_TEMP/x86-prior-state"
+          unzip -q "$cache_zip" -d "$RUNNER_TEMP/x86-prior-cache"
+          unzip -q "$signed_zip" -d "$RUNNER_TEMP/x86-prior-signed"
       - name: Verify x86 bootstrap provenance and plan current signed indexes
         run: |
           set -euo pipefail
@@ -127,6 +157,20 @@ jobs:
           GNUPGHOME="$key_home" gpg --batch --verify "$legacy_signature" "$legacy_manifest"
           GNUPGHOME="$key_home" gpg --batch --with-colons --show-keys "$legacy_key" \
             | awk -F: '$1=="fpr" {print $10}' | grep -Fx '53CD66F45FBCD4995FC9267157181526AC9D302F'
+          prior_signed="$RUNNER_TEMP/x86-prior-signed"
+          prior_key="$prior_signed/x86-catalog-public.asc"
+          prior_manifest="$prior_signed/source-manifest-signed.json"
+          prior_gpg="$RUNNER_TEMP/x86-prior-gpg"
+          install -d -m 700 "$prior_gpg"
+          GNUPGHOME="$prior_gpg" gpg --batch --import "$prior_key"
+          GNUPGHOME="$prior_gpg" python3 scripts/seed-verified-x86-resume.py verify \
+            --state "$RUNNER_TEMP/x86-prior-state" \
+            --cache "$RUNNER_TEMP/x86-prior-cache" \
+            --signed "$prior_signed" \
+            --rpm-db "$RUNNER_TEMP/x86-prior-rpmdb" \
+            --expected-fingerprint "$RESUME_SIGNER_FINGERPRINT" \
+            --expected-count 149 \
+            --output "$work/prior-resume"
           python3 scripts/verify-apt-coinstall-directory-policy.py \
             --policy config/termux-x86-coinstall-directory-conflicts.json \
             --manifest "$legacy_manifest" --config config/termux-apt-sources.json \
@@ -136,7 +180,18 @@ jobs:
           TERMUX_X86_COINSTALL_DIRECTORY_POLICY="$work/active-coinstall-directory-policy.json" \
           python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
             --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
-            --max-job-deb-bytes 67108864 --out "$work/inventory-x86_64.json"
+            --max-job-deb-bytes 67108864 \
+            --checkpoint "$work/prior-resume/prior-checkpoint.json" \
+            --cache-root "$work/prior-resume/cache" --out "$work/inventory-x86_64.json"
+          python3 - "$work/inventory-x86_64.json" <<'PY'
+          import json,sys
+          inventory=json.load(open(sys.argv[1]))
+          count=len(inventory.get('verified_prior_conversion_keys',[]))
+          if count != 149: raise SystemExit(f'expected 149 verified resume conversions, got {count}')
+          print(json.dumps({'verified_prior_conversions':count,'converter_identity_sha256':
+            __import__('hashlib').sha256(json.dumps(inventory['converter_identity'],sort_keys=True,
+            separators=(',',':')).encode()).hexdigest()},sort_keys=True))
+          PY
           set +e
           python3 scripts/select-apt-source-manifest-closures.py \
             --manifest "$legacy_manifest" --inventory "$work/inventory-x86_64.json" \
@@ -183,12 +238,31 @@ jobs:
             if row['root']==candidate['conversion_key'])
           by_key={p['conversion_key']:p for batch in schedule['batches'] for p in batch['packages']}
           closure_rows=[by_key[key] for key in closure['package_keys']]
+          htop_selected=[]
+          for htop_lane in manifest['lanes']:
+            htop_schedule=json.load(open(root/'lanes'/htop_lane['schedule_file']))
+            htop_matches=[p for batch in htop_schedule['batches'] for p in batch['packages']
+              if p['source']=='termux-main' and p['name']=='htop']
+            if htop_matches:
+              if len(htop_matches)!=1: raise SystemExit('htop appears more than once in its lane')
+              htop_selected.append((htop_lane,htop_schedule,htop_matches[0]))
+          if len(htop_selected)!=1: raise SystemExit('htop does not have one unique expanded-root lane')
+          htop_lane,htop_schedule,htop_candidate=htop_selected[0]
+          htop_closure=next(row for row in htop_schedule['root_closures']
+            if row['root']==htop_candidate['conversion_key'])
+          htop_by_key={p['conversion_key']:p for batch in htop_schedule['batches']
+            for p in batch['packages']}
+          htop_rows=[htop_by_key[key] for key in htop_closure['package_keys']]
           choice={'lane_id':lane['id'],'target_arch':'x86_64',
             'all_lane_ids':[item['id'] for item in manifest['lanes']],
             'install_sources':sorted({p['source'] for p in closure_rows}),
             'install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
               'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in closure_rows],
             'install_probe':{'source':'termux-main','name':'wakatime-cli'},
+            'htop_lane_id':htop_lane['id'],
+            'htop_install_sources':sorted({p['source'] for p in htop_rows}),
+            'htop_install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
+              'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in htop_rows],
             'historical_roots':108,'additional_roots':extras['extra_roots'],
             'selected_root_count':expected_roots,
             'planned_unique_conversions':manifest['totals']['globally_unique_conversion_keys'],
@@ -201,8 +275,17 @@ jobs:
             'additional_exact_roots':extras['extra_root_count'],
             'selected_root_count':expected_roots,
             'lane_count':len(manifest['lanes']),'schedule_totals':manifest['totals'],
-            'wakatime_lane':lane['id']},sort_keys=True))
+            'wakatime_lane':lane['id'],'htop_lane':htop_lane['id']},sort_keys=True))
           PY
+          python3 scripts/seed-verified-x86-resume.py seed \
+            --inventory "$work/inventory-x86_64.json" \
+            --lane-manifest "$work/lanes/lanes-x86_64.json" \
+            --lanes-dir "$work/lanes" \
+            --prior-checkpoint "$work/prior-resume/prior-checkpoint.json" \
+            --prior-cache "$work/prior-resume/cache" \
+            --work-root "$work/work-x86_64" \
+            --checkpoint-root "$work/checkpoints-x86_64" \
+            | tee "$work/resume-seed-report.json"
       - name: Convert all exact historical x86 dependency lanes
         run: |
           set -euo pipefail
@@ -493,6 +576,63 @@ jobs:
             > "$RUNNER_TEMP/x86-extra-hello-nevra-after-undo.txt"
           diff -u "$RUNNER_TEMP/x86-extra-hello-nevra-before.txt" \
             "$RUNNER_TEMP/x86-extra-hello-nevra-after-undo.txt"
+          htop_lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["htop_lane_id"])' "$choice")"
+          htop_out="$work/out-x86_64/$htop_lane_id"
+          htop_repo="$prefix/tmp/dnf-x86-htop-expanded-root"
+          mkdir -p "$htop_repo"
+          for source in "$htop_out"/termux-*; do [ ! -d "$source" ] || cp -a "$source" "$htop_repo/"; done
+          htop_repo_ids=""
+          while IFS= read -r source_id; do
+            [ -n "$source_id" ] || continue
+            name="x86-htop-$source_id"
+            source_dir="$htop_repo/$source_id"
+            test -d "$source_dir"
+            cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
+          [$name]
+          name=$name signed htop expansion lane
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-htop-expanded-root/$source_id
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-source-catalog/public.asc
+          EOF
+            htop_repo_ids="${htop_repo_ids:+$htop_repo_ids,}$name"
+          done < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["htop_install_sources"]))' "$choice")
+          test -n "$htop_repo_ids"
+          htop_rpm="$(find "$htop_out" -type f -name 'htop-*.rpm' -print -quit)"
+          test -n "$htop_rpm"
+          expected_htop="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$htop_rpm")"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$htop_repo_ids" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' htop \
+            | tee "$RUNNER_TEMP/x86-htop-dnf-query.txt"
+          test "$(cat "$RUNNER_TEMP/x86-htop-dnf-query.txt")" = "$expected_htop"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q htop; then
+            echo 'htop unexpectedly exists in the bootstrap before expanded-root transaction' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-htop-nevra-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$htop_repo_ids" install htop \
+            2>&1 | tee "$RUNNER_TEMP/x86-htop-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- htop --version \
+            | tee "$RUNNER_TEMP/x86-htop-execution.txt"
+          grep -E '^htop [0-9]' "$RUNNER_TEMP/x86-htop-execution.txt"
+          htop_history_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$htop_history_id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$htop_repo_ids" history undo "$htop_history_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-htop-undo.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q htop; then
+            echo 'htop remains installed after history undo' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-htop-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-htop-nevra-before.txt" "$RUNNER_TEMP/x86-htop-nevra-after-undo.txt"
           fixture_paths=(
             "$prefix/glibc" "$prefix/glibc/lib"
             "$prefix/include/elfutils" "$prefix/var/run"
