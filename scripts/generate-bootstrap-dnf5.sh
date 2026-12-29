@@ -41,7 +41,7 @@
 #   --mode MODE    bootstrap (default) | repo (ver arriba)
 #   --no-project   en modo repo, NO descargar el stack de gh-pages (lo aporta
 #                  el workflow repo-full.yml desde artifacts o gh-pages)
-#   --arch ARCH     arquitectura del target (default: aarch64)
+#   --arch ARCH     arquitectura del target (aarch64|x86_64; default: aarch64)
 #   --out DIR       dir de salida: zip (bootstrap, default: bootstrap-out/) o
 #                   .rpm+manifest+pkg-table (repo)
 #   --work DIR      dir de trabajo (default: ${TMPDIR:-$HOME/tmp}/bootstrap-work)
@@ -73,6 +73,10 @@ SIGN_KEY=""
 PROJECT_RPM_OVERRIDE=""
 PROJECT_RPM_OVERRIDE_KEY=""
 PROJECT_RPM_OVERRIDE_SHA256=""
+APT_SEEDS_OVERRIDE=""
+PROJECT_STACK_DIR=""
+PROJECT_STACK_KEY=""
+PROJECT_STACK_KEY_FINGERPRINT=""
 # Modo de ejecución: bootstrap (flujo completo de 14 pasos) | repo (pasos 1-4
 # + salida temprana con .rpm firmados + manifest + pkg-table para repo-full.yml).
 MODE="bootstrap"
@@ -133,10 +137,14 @@ Opciones:
                   --out (sin rpmdb/zip; lo usa el workflow repo-full.yml)
   --no-project    en modo repo, NO descargar el stack de gh-pages (lo aporta
                   el workflow repo-full.yml aparte)
-  --arch ARCH     arquitectura del target (default: aarch64)
+  --arch ARCH     arquitectura del target (aarch64|x86_64; default: aarch64)
   --out DIR       dir de salida: zip del bootstrap (default: bootstrap-out/) o
                   .rpm + manifest.txt + pkg-table.txt (modo repo)
   --work DIR      dir de trabajo (default: ${TMPDIR:-$HOME/tmp}/bootstrap-work)
+  --apt-seeds FILE lista de semillas APT alternativa para cierres por arquitectura
+  --project-stack-dir DIR stack RPM x86_64 staged (requiere key y fingerprint)
+  --project-stack-key PATH clave pública del stack staged (solo x86_64)
+  --project-stack-key-fingerprint FPR fingerprint fijado de esa clave
   --sign-key PATH ruta a la clave pública termux-rpm.gpg (importa en $HOME/rpmdb);
                   si se omite, se espera que ya esté importada en $HOME/rpmdb
   --help          muestra esta ayuda
@@ -176,6 +184,10 @@ parse_args() {
       --project-rpm-override) PROJECT_RPM_OVERRIDE="${2:?--project-rpm-override necesita un valor}"; shift 2 ;;
       --project-rpm-override-key) PROJECT_RPM_OVERRIDE_KEY="${2:?--project-rpm-override-key necesita un valor}"; shift 2 ;;
       --project-rpm-override-sha256) PROJECT_RPM_OVERRIDE_SHA256="${2:?--project-rpm-override-sha256 necesita un valor}"; shift 2 ;;
+      --apt-seeds) APT_SEEDS_OVERRIDE="${2:?--apt-seeds necesita un valor}"; shift 2 ;;
+      --project-stack-dir) PROJECT_STACK_DIR="${2:?--project-stack-dir necesita un valor}"; shift 2 ;;
+      --project-stack-key) PROJECT_STACK_KEY="${2:?--project-stack-key necesita un valor}"; shift 2 ;;
+      --project-stack-key-fingerprint) PROJECT_STACK_KEY_FINGERPRINT="${2:?--project-stack-key-fingerprint necesita un valor}"; shift 2 ;;
       --mode)        MODE="${2:?--mode necesita un valor}"; shift 2 ;;
       --no-project)  NO_PROJECT=1; shift ;;
       --help | -h)   usage; exit 0 ;;
@@ -184,7 +196,19 @@ parse_args() {
   done
   [ "$MODE" = bootstrap ] || [ "$MODE" = repo ] \
     || die "modo inválido: '$MODE' (usa --mode bootstrap|repo)"
-  [ "$ARCH" = "aarch64" ] || die "solo se soporta --arch aarch64 (se pidió '$ARCH')"
+  [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "x86_64" ] \
+    || die "solo se soporta --arch aarch64|x86_64 (se pidió '$ARCH')"
+  if [ "$ARCH" = "x86_64" ]; then
+    [ -n "$PROJECT_STACK_DIR" ] && [ -n "$PROJECT_STACK_KEY" ] \
+      && [ -n "$PROJECT_STACK_KEY_FINGERPRINT" ] \
+      || die "x86_64 requires an explicitly staged project RPM stack, public key, and fingerprint"
+    [ "$MODE" = bootstrap ] || die "the staged x86_64 project stack is bootstrap-mode only"
+  elif [ -n "$PROJECT_STACK_DIR" ] || [ -n "$PROJECT_STACK_KEY" ] || [ -n "$PROJECT_STACK_KEY_FINGERPRINT" ]; then
+    die "the staged project stack input is reserved for x86_64 qualification"
+  fi
+  if [ -n "$APT_SEEDS_OVERRIDE" ]; then
+    [ -f "$APT_SEEDS_OVERRIDE" ] || die "APT seed file not found: $APT_SEEDS_OVERRIDE"
+  fi
   if [ -n "$PROJECT_RPM_OVERRIDE" ] || [ -n "$PROJECT_RPM_OVERRIDE_KEY" ] || [ -n "$PROJECT_RPM_OVERRIDE_SHA256" ]; then
     [ "$MODE" = bootstrap ] || die "project RPM overrides are only allowed in bootstrap mode"
     [ -n "$PROJECT_RPM_OVERRIDE" ] && [ -n "$PROJECT_RPM_OVERRIDE_KEY" ] \
@@ -313,7 +337,44 @@ convert_pkgs() {
   sign_rpms
 }
 
-# --- PASO 5: RPMs del proyecto (gh-pages) -------------------------------------
+# --- PASO 5: RPMs staged for x86_64 qualification -----------------------------
+stage_qualified_project_stack() {
+  local rpm_dir="$PROJECT_STACK_DIR/rpm" manifest="$PROJECT_STACK_DIR/rpm-sha256.txt"
+  local verify_home="$WORK/staged-stack-gnupg" expected actual file digest recorded basename identity arch name
+  [ -d "$rpm_dir" ] || die "staged x86_64 RPM directory missing: $rpm_dir"
+  [ -s "$manifest" ] || die "staged x86_64 per-RPM SHA256 manifest missing: $manifest"
+  [ -s "$PROJECT_STACK_KEY" ] || die "staged x86_64 public verification key missing"
+  mkdir -m 700 "$verify_home"
+  gpg --homedir "$verify_home" --batch --import "$PROJECT_STACK_KEY" \
+    || die "could not import staged x86_64 public key"
+  actual="$(gpg --homedir "$verify_home" --batch --with-colons --fingerprint \
+    | awk -F: '$1 == "fpr" {print $10}')"
+  [ "$actual" = "$PROJECT_STACK_KEY_FINGERPRINT" ] \
+    || die "staged x86_64 key fingerprint mismatch: $actual"
+  mapfile -t files < <(find "$rpm_dir" -maxdepth 1 -type f -name '*.x86_64.rpm' -printf '%f\n' | sort)
+  [ "${#files[@]}" -eq 8 ] || die "expected exactly 8 staged x86_64 project RPMs, found ${#files[@]}"
+  expected="$(awk 'NF == 2 {n=$2; sub(/^.*\//, "", n); print $1, n}' "$manifest" | sort)"
+  [ "$(printf '%s\n' "$expected" | wc -l)" -eq 8 ] || die "staged x86_64 manifest must contain exactly 8 RPM hashes"
+  actual="$(for file in "${files[@]}"; do sha256sum "$rpm_dir/$file"; done | awk '{print $1, $2}' | awk '{n=$2; sub(/^.*\//, "", n); print $1, n}' | sort)"
+  [ "$actual" = "$expected" ] || die "staged x86_64 RPM files do not match their exact SHA256 manifest"
+  rpm --define "_dbpath $HOME/rpmdb" --import "$PROJECT_STACK_KEY" \
+    || die "could not import staged x86_64 verification key into RPM keyring"
+  local names="$(for file in "${files[@]}"; do
+    identity="$(rpm -qp --qf '%{NAME} %{ARCH}' "$rpm_dir/$file")"
+    read -r name arch <<< "$identity"
+    [ "$arch" = x86_64 ] || die "staged RPM architecture mismatch: $identity"
+    printf '%s\n' "$name"
+    [ "$(rpm -K --define "_dbpath $HOME/rpmdb" "$rpm_dir/$file" | grep -c 'signatures OK' || true)" -eq 1 ] \
+      || die "staged x86_64 RPM signature verification failed: $file"
+  done | sort)"
+  [ "$names" = "$(printf '%s\n' createrepo-c dnf5 libcomps libpopt-static librepo libsolv rpm zchunk | sort)" ] \
+    || die "staged x86_64 stack package roster differs from the pinned 8-package build"
+  rm -f "$WORK/rpms-project/"*.rpm
+  cp "${files[@]/#/$rpm_dir/}" "$WORK/rpms-project/"
+  cp "$PROJECT_STACK_KEY" "$WORK/termux-rpm.gpg"
+  log "verified and staged 8 signed x86_64 project RPMs (key $PROJECT_STACK_KEY_FINGERPRINT)"
+}
+
 download_project_rpms() {
   log "PASO 5/14 — descargando 8 .rpm del proyecto desde gh-pages"
   local repo_state="$WORK/project-repo"
@@ -377,8 +438,8 @@ apply_project_rpm_override() {
   [ "$actual_sha" = "$PROJECT_RPM_OVERRIDE_SHA256" ] \
     || die "project RPM override SHA256 mismatch: $actual_sha"
   identity="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$PROJECT_RPM_OVERRIDE")"
-  [[ "$identity" == dnf5-*.aarch64 ]] \
-    || die "project RPM override must be an aarch64 dnf5 package; got $identity"
+  [[ "$identity" == dnf5-*.$ARCH ]] \
+    || die "project RPM override architecture does not match $ARCH; got $identity"
   rpm --define "_dbpath $HOME/rpmdb" --import "$PROJECT_RPM_OVERRIDE_KEY" \
     || die "could not import qualification public key for local RPM signature check"
   sig_ok="$(rpm -K --define "_dbpath $HOME/rpmdb" "$PROJECT_RPM_OVERRIDE" | grep -c 'signatures OK' || true)"
@@ -398,6 +459,15 @@ populate_rpmdb() {
   python3 "$SCRIPT_DIR/scripts/check-rpm-file-conflicts.py" \
         "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
     || die "el preflight detectó colisiones RPM no permitidas"
+  if [ "$ARCH" = "x86_64" ]; then
+    # Verify the complete signed Termux closure and project stack with RPM's
+    # dependency resolver before the existing metadata-only assembly operation
+    # below. This test does not write the target RPMDB or run package scripts.
+    $SUDO rpm -Uvh --test --root "$ROOTFS" --dbpath "$DBREL" --noscripts --replacefiles \
+      "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
+      || die "x86_64 RPM package dependency closure failed the non-mutating transaction test"
+    log "  x86_64 dependency closure passed rpm --test without --nodeps"
+  fi
   $SUDO rpm -ivh --root "$ROOTFS" --dbpath "$DBREL" \
         --ignorearch --nodeps --noscripts --replacefiles \
         "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
@@ -708,7 +778,7 @@ summary() {
 main() {
   parse_args "$@"
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  APT_SEEDS="$SCRIPT_DIR/config/termux-apt-seeds.txt"
+  APT_SEEDS="${APT_SEEDS_OVERRIDE:-$SCRIPT_DIR/config/termux-apt-seeds.txt}"
   APT_CONVERTER="$SCRIPT_DIR/scripts/termux-apt-to-rpm.py"
   [ -f "$APT_SEEDS" ] || die "no existe la lista de semillas APT: $APT_SEEDS"
   [ -f "$SCRIPT_DIR/config/termux-autobuilds.gpg" ] || die "falta la clave oficial de Termux APT"
@@ -743,8 +813,12 @@ main() {
     log "modo repo: $(ls "$OUT_DIR"/*.rpm | wc -l) .rpm + manifest.txt + pkg-table.txt en $OUT_DIR"
     exit 0
   fi
-  download_project_rpms
-  apply_project_rpm_override
+  if [ "$ARCH" = "x86_64" ]; then
+    stage_qualified_project_stack
+  else
+    download_project_rpms
+    apply_project_rpm_override
+  fi
   populate_rpmdb
   configure_dnf5
   cleanup_rpmdb
