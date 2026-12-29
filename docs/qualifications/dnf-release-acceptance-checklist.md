@@ -68,6 +68,7 @@ one isolated canary does not authorize production signing or publication.
   and the same focused runtime canary on its dedicated qualification branch.
 - Full catalog conversion, all-source transactions, production signing,
   release publication, and physical-device behavior remain unqualified.
-- The repomd cold-key retry warning is under separate qualification. Until
-  cold and warm metadata queries and negative signer/tamper checks pass on the
-  lightweight Bionic backend, metadata-signature acceptance is incomplete.
+- The repomd cold-key retry gate passed on native ARM64 Bionic through
+  Termux Runtime PRoot: cold import/retry and warm cache-only exact-NEVRA
+  queries succeeded; tampered metadata and an unrelated signer were rejected.
+  This qualifies the fixture workflow, not production key custody or release.
