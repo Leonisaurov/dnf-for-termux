@@ -52,6 +52,34 @@ def validate_saved_schedule(schedule: dict, arch: str, requested_limits: dict) -
         )
 
 
+def execute_batches(pipeline_module, config: Path, plan: Path, selected: list[str],
+                    arch: str, work: Path, output: Path, checkpoint: Path,
+                    roll_forward: bool = False,
+                    continue_on_batch_error: bool = False) -> tuple[list[dict], list[dict]]:
+    completed, failures = [], []
+    expected_errors = (pipeline_module.PipelineError, pipeline_module.CANARY.CanaryError,
+                       pipeline_module.APT.ConversionError, OSError, KeyError, ValueError,
+                       json.JSONDecodeError)
+    schedule = json.loads(plan.read_text())
+    batches = {batch["id"]: batch for batch in schedule["batches"]}
+    for batch_id in selected:
+        try:
+            result = pipeline_module.run_batch(
+                config, plan, batch_id, arch, work, output, checkpoint, roll_forward,
+            )
+        except expected_errors as error:
+            failure = {"batch_id": batch_id, "error_type": type(error).__name__,
+                       "error": str(error), "packages": batches[batch_id].get("packages", [])}
+            failures.append(failure)
+            print(json.dumps({"status": "failed", **failure}, sort_keys=True))
+            if not continue_on_batch_error:
+                break
+        else:
+            completed.append(result)
+            print(json.dumps(result, sort_keys=True))
+    return completed, failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "config/termux-apt-sources.json")
@@ -69,6 +97,10 @@ def main() -> int:
     parser.add_argument("--max-job-deb-bytes", type=int, default=67108864)
     parser.add_argument("--roll-forward", action="store_true",
                         help="verify current signed inputs and retain only exact checkpoint/cache identities")
+    parser.add_argument("--continue-on-batch-error", action="store_true",
+                        help="record an exact batch failure and continue independent scheduled batches")
+    parser.add_argument("--failure-report", type=Path,
+                        help="write the completed and failed batch ledger here")
     args = parser.parse_args()
     args.config = args.config.resolve()
     args.work = args.work.resolve()
@@ -112,17 +144,27 @@ def main() -> int:
         "resume_apt_source_pipeline", str(ROOT / "scripts/resume-apt-source-pipeline.py")
     ).load_module()
     verified_indexes = memoize_verified_source_packages(PIPELINE_MODULE.CANARY)
-    for batch_id in selected:
-        result = PIPELINE_MODULE.run_batch(
-            args.config, schedule_path, batch_id, args.arch,
-            args.work, args.out, args.checkpoint, args.roll_forward,
-        )
-        print(json.dumps(result, sort_keys=True))
+    completed, failures = execute_batches(
+        PIPELINE_MODULE, args.config, schedule_path, selected, args.arch,
+        args.work, args.out, args.checkpoint, args.roll_forward,
+        args.continue_on_batch_error,
+    )
+    if args.failure_report:
+        report_path = args.failure_report.resolve()
+        atomic_json(report_path, {"schema": 1, "arch": args.arch,
+                                  "job_id": args.job_id,
+                                  "batch_count": len(selected),
+                                  "completed_batch_count": len(completed),
+                                  "failed_batch_count": len(failures),
+                                  "completed_batches": [row["batch"] for row in completed],
+                                  "failed_batches": failures})
     if args.job_id:
         print(json.dumps({"job_id": args.job_id,
                           "signed_indexes_verified_once": len(verified_indexes),
-                          "batch_count": len(selected)}, sort_keys=True))
-    return 0
+                          "batch_count": len(selected),
+                          "completed_batch_count": len(completed),
+                          "failed_batch_count": len(failures)}, sort_keys=True))
+    return 1 if failures and not args.continue_on_batch_error else 0
 
 
 if __name__ == "__main__":

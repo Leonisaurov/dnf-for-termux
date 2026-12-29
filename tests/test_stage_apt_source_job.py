@@ -1,6 +1,8 @@
 import importlib.util
+import json
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +44,45 @@ class SavedScheduleTests(unittest.TestCase):
         self.assertEqual(other_arch[0], ["termux-main", "x86_64"])
         self.assertEqual(other_source[0], ["termux-root", "aarch64"])
         self.assertEqual(original.call_count, 3)
+
+    def test_continue_mode_records_one_failed_batch_and_keeps_later_independent_work(self):
+        class PipelineError(Exception):
+            pass
+
+        class CanaryError(Exception):
+            pass
+
+        class ConversionError(Exception):
+            pass
+
+        def run_batch(_config, _plan, batch_id, *_args):
+            if batch_id == "missing":
+                raise OSError("signed DEB URL returned 404")
+            return {"batch": batch_id, "converted": 1}
+
+        module = SimpleNamespace(
+            PipelineError=PipelineError,
+            CANARY=SimpleNamespace(CanaryError=CanaryError),
+            APT=SimpleNamespace(ConversionError=ConversionError),
+            run_batch=run_batch,
+        )
+        plan = ROOT / "tests" / "stage-job-fixture.json"
+        plan.write_text(json.dumps({"batches": [
+            {"id": "first", "packages": []},
+            {"id": "missing", "packages": [{"source": "termux-tur", "name": "winetricks"}]},
+            {"id": "later", "packages": []},
+        ]}))
+        try:
+            completed, failures = STAGE.execute_batches(
+                module, ROOT / "config", plan, ["first", "missing", "later"],
+                "aarch64", ROOT / "work", ROOT / "out", ROOT / "checkpoint",
+                continue_on_batch_error=True,
+            )
+        finally:
+            plan.unlink(missing_ok=True)
+        self.assertEqual([row["batch"] for row in completed], ["first", "later"])
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0]["packages"][0]["name"], "winetricks")
 
 
 if __name__ == "__main__":
