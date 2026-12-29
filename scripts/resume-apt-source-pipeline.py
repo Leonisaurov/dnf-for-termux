@@ -80,7 +80,7 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         "source_verifier": sha256(ROOT / "scripts/termux-apt-source-canary.py"),
         "pipeline": sha256(Path(__file__)),
         "bootstrap_target_policy": sha256(APT.BOOTSTRAP_TARGET_POLICY),
-        "bootstrap_directory_roster": sha256(APT.BOOTSTRAP_OWNED_DIRECTORIES),
+        "bootstrap_directory_roster": sha256(APT.bootstrap_owned_directories_path(arch)),
         "target_arch": arch,
     }
     plan_hash = canonical_hash(plan)

@@ -1,0 +1,8 @@
+# Directories already owned by the exact qualified DNF bootstrap RPM database.
+# Bootstrap inner ZIP SHA-256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+# Extracted rpmdb.sqlite SHA-256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+# Derived from installed RPM FILEMODES/BASENAMES/DIRNAMES/DIRINDEXES.
+/data/data/com.termux/files/usr/lib/python3.14/config-3.14-x86_64-linux-android
+/data/data/com.termux/files/usr/share/doc/libpopt
+/usr/lib/.build-id
+/usr/lib/.build-id/cf

@@ -1,0 +1,476 @@
+name: DNF x86_64 catalog qualification
+
+on:
+  push:
+    branches:
+      - feat/x86-catalog-policy-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86_64-catalog-qualification.yml
+      - .github/scripts/restore-bootstrap-symlinks.py
+      - config/termux-bootstrap-target-policy.json
+      - config/termux-bootstrap-owned-directories-x86_64.txt
+      - scripts/termux-apt-to-rpm.py
+      - scripts/plan-apt-source-inventory.py
+      - scripts/resume-apt-source-pipeline.py
+      - scripts/run-apt-source-lane.py
+      - tests/test_termux_bootstrap_directory_policy.py
+      - tests/test_apt_source_lanes.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  x86-catalog-tranche:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      BOOTSTRAP_RUN_ID: "52440727171"
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+      TARGET_POLICY_SHA256: 643727e5ae4fda56c847481ae1723e8e7bc561d50f1d5af452c3de1d34666079
+      X86_ROSTER_SHA256: d11faa68b993b8ab75f9e633f5e6891c2d3c8e241119beb3dd89a7a95d283887
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated conversion and signing tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip unzip sqlite3 jq curl ca-certificates \
+            python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools createrepo-c openssl
+      - name: Test architecture-specific bootstrap policy and pipeline
+        run: |
+          python3 -m unittest discover -s tests -p 'test_termux_bootstrap_directory_policy.py' -v
+          python3 -m unittest tests.test_apt_source_pipeline tests.test_apt_source_inventory_planner \
+            tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_apt_source_lanes \
+            tests.test_stage_apt_source_job -v
+      - name: Verify x86 bootstrap provenance and plan current signed indexes
+        run: |
+          set -euo pipefail
+          python3 - "$TARGET_POLICY_SHA256" "$X86_ROSTER_SHA256" "$BOOTSTRAP_INNER_SHA256" "$RPMDB_SHA256" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          policy_path=Path('config/termux-bootstrap-target-policy.json')
+          policy=json.loads(policy_path.read_text())['targets']['x86_64']
+          policy_sha,roster_sha,archive_sha,rpmdb_sha=sys.argv[1:]
+          assert hashlib.sha256(policy_path.read_bytes()).hexdigest()==policy_sha
+          assert policy['status']=='verified'
+          assert policy['owned_directories_sha256']==roster_sha
+          assert policy['bootstrap_inner_sha256']==archive_sha
+          assert policy['rpmdb_sha256']==rpmdb_sha
+          assert policy['bootstrap_artifact_run_id']==int(__import__('os').environ['BOOTSTRAP_RUN_ID'])
+          assert policy['bootstrap_artifact_id']==int(__import__('os').environ['BOOTSTRAP_ARTIFACT_ID'])
+          print(json.dumps(policy,sort_keys=True))
+          PY
+          work="$RUNNER_TEMP/x86-catalog"
+          mkdir -p "$work"
+          python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
+            --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 8388608 \
+            --max-job-deb-bytes 67108864 --out "$work/inventory-x86_64.json"
+          python3 scripts/build-apt-source-lanes.py --inventory-plan "$work/inventory-x86_64.json" \
+            --out-dir "$work/lanes"
+          python3 - "$work" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          root=Path(sys.argv[1]); inventory=json.load(open(root/'inventory-x86_64.json'))
+          manifest=json.load(open(root/'lanes/lanes-x86_64.json'))
+          assert len(inventory['verified_sources'])==10
+          assert inventory['arch']=='x86_64'
+          assert inventory['converter_identity']['bootstrap_directory_roster']==hashlib.sha256(
+            Path('config/termux-bootstrap-owned-directories-x86_64.txt').read_bytes()).hexdigest()
+          assert manifest['arch']=='x86_64' and manifest['totals']['rejected_roots']==0
+          choice=None
+          for lane in manifest['lanes']:
+            schedule=json.load(open(root/'lanes'/lane['schedule_file']))
+            identity_by_key={p['conversion_key']:p for b in schedule['batches'] for p in b['packages']}
+            for job in schedule['jobs']:
+              batch_ids=set(job['batch_ids'])
+              packages=[p for b in schedule['batches'] if b['id'] in batch_ids for p in b['packages']]
+              candidate=next((p for p in packages if p['source']=='termux-main' and p['name']=='wakatime-cli'),None)
+              if candidate:
+                if job['deb_download_bytes']>67108864 or len(packages)>128:
+                  raise SystemExit('wakatime-cli lane job exceeds qualification cap')
+                closure=next((r for r in schedule['root_closures']
+                  if r['root']==candidate['conversion_key']),None)
+                if closure is None or closure.get('deferred'):
+                  raise SystemExit('wakatime-cli has no complete non-deferred signed dependency closure')
+                closure_rows=[identity_by_key[key] for key in closure['package_keys']]
+                if len(closure_rows)!=len(closure['package_keys']):
+                  raise SystemExit('wakatime-cli closure identity is missing from scheduled conversions')
+                choice={'lane_id':lane['id'],'schedule_file':lane['schedule_file'],
+                  'schedule_sha256':lane['schedule_sha256'],'job_id':job['id'],
+                  'batch_ids':job['batch_ids'],'package_count':len(packages),
+                  'deb_download_bytes':job['deb_download_bytes'],
+                  'target_arch':'x86_64','install_sources':sorted({p['source'] for p in closure_rows}),
+                  'install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
+                    'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in closure_rows],
+                  'install_probe':{'source':'termux-main','name':'wakatime-cli',
+                    'conversion_key':candidate['conversion_key']}}
+                break
+            if choice: break
+          if not choice: raise SystemExit('no bounded signed lane job contains the wakatime-cli install probe')
+          (root/'lane-selection.json').write_text(json.dumps(choice,indent=2,sort_keys=True)+'\n')
+          selected_lane=next(lane for lane in manifest['lanes'] if lane['id']==choice['lane_id'])
+          schedule=json.load(open(root/'lanes'/selected_lane['schedule_file']))
+          compact_lane={k:v for k,v in selected_lane.items() if k!='schedule'}
+          compact_lane['schedule_file']='selected-lane-schedule.json'
+          (root/'selected-lane-schedule.json').write_text(json.dumps(schedule,indent=2,sort_keys=True)+'\n')
+          compact_manifest={'schema':1,'arch':'x86_64','source_registry':manifest['source_registry'],
+            'source_snapshots':manifest['source_snapshots'],
+            'converter_identity_sha256':manifest['converter_identity_sha256'],'lanes':[compact_lane]}
+          (root/'selected-lane-manifest.json').write_text(json.dumps(compact_manifest,indent=2,sort_keys=True)+'\n')
+          print(json.dumps({'inventory':inventory['totals'],'lane_totals':manifest['totals'],
+            'selected_job':choice},sort_keys=True))
+          PY
+      - name: Convert the bounded signed x86 lane job
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-catalog"
+          choice="$work/lane-selection.json"
+          lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
+          job_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["job_id"])' "$choice")"
+          python3 scripts/run-apt-source-lane.py --plan-manifest "$work/lanes/lanes-x86_64.json" \
+            --lane-id "$lane_id" --arch x86_64 --job-id "$job_id" \
+            --work-root "$work/work-x86_64" --out-root "$work/out-x86_64" \
+            --checkpoint-root "$work/checkpoints-x86_64" \
+            --continue-on-batch-error --failure-report "$work/failures.json" \
+            | tee "$work/conversion.log"
+          python3 - "$work" <<'PY'
+          import json,sys
+          from pathlib import Path
+          root=Path(sys.argv[1]); choice=json.load(open(root/'lane-selection.json'))
+          out=root/'out-x86_64'/choice['lane_id']
+          files=list(out.glob('termux-main/wakatime-cli-*.rpm'))
+          if len(files)!=1: raise SystemExit('selected job did not produce exactly one wakatime-cli RPM')
+          report=json.load(open(root/'failures.json'))
+          print(json.dumps({'completed_batches':report['completed_batch_count'],
+            'failed_batches':report['failed_batch_count'],'wakatime_rpm':files[0].name},sort_keys=True))
+          PY
+      - name: Sign staged RPMs and source metadata with an ephemeral key
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-catalog"
+          choice="$work/lane-selection.json"
+          lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
+          out="$work/out-x86_64/$lane_id"
+          checkpoint="$work/checkpoints-x86_64/$lane_id.json"
+          export GNUPGHOME="$RUNNER_TEMP/x86-fixture-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'DNF x86_64 catalog qualification <fixture@invalid>' rsa2048 sign 0
+          key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          public="$RUNNER_TEMP/x86-catalog-public.asc"
+          gpg --batch --armor --export "$key_fpr" > "$public"
+          hostdb="$RUNNER_TEMP/x86-host-rpmdb"
+          mkdir -p "$hostdb"
+          rpm --dbpath "$hostdb" --initdb
+          rpm --dbpath "$hostdb" --import "$public"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          mapfile -d '' rpms < <(find "$out" -type f -name '*.rpm' -print0)
+          test "${#rpms[@]}" -ge 1
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+          printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --addsign
+          for file in "${rpms[@]}"; do rpm --dbpath "$hostdb" -K "$file"; done
+          python3 - "$checkpoint" "$out" "$work/source-manifest-signed.json" "$key_fpr" "$work/lane-selection.json" "$work" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          checkpoint,out,destination,signer=Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3]),sys.argv[4]
+          choice=json.load(open(sys.argv[5])); work=Path(sys.argv[6]); lane=choice['lane_id']
+          saved=json.load(open(checkpoint)); rows=[]
+          for row in saved['packages'].values():
+            path=out/row['source']/row['rpm_filename']
+            if not path.is_file(): continue
+            cache=work/'work-x86_64'/lane/'rpm-cache'/row['source']/row['rpm_filename']
+            if not cache.is_file() or hashlib.sha256(cache.read_bytes()).hexdigest()!=row['rpm_sha256_unsigned']:
+              raise SystemExit(f'unsigned target cache failed exact checkpoint validation: {cache}')
+            item={**row,'rpm_size_unsigned':cache.stat().st_size}
+            item['rpm_sha256_signed']=hashlib.sha256(path.read_bytes()).hexdigest()
+            item['rpm_size_signed']=path.stat().st_size
+            item['rpm_signer_fingerprint']=signer
+            rows.append(item)
+          if not rows: raise SystemExit('no staged RPMs are represented by the exact checkpoint')
+          report={'schema':1,'arch':'x86_64','source_registry':saved['source_registry'],
+            'converter_identity':saved['converter_sha256'],'source_snapshots':saved['source_snapshots'],
+            'package_count':len(rows),'packages':sorted(rows,key=lambda x:(x['source'],x['name'],x['version']))}
+          destination.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
+          print(json.dumps({'package_count':len(rows),'by_source':{
+            source:sum(row['source']==source for row in rows) for source in sorted({r['source'] for r in rows})}},sort_keys=True))
+          PY
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$work/source-manifest-signed.json.asc" "$work/source-manifest-signed.json"
+          gpg --batch --verify "$work/source-manifest-signed.json.asc" "$work/source-manifest-signed.json"
+          for repo in "$out"/termux-*; do
+            [ -d "$repo" ] || continue
+            if ! find "$repo" -maxdepth 1 -type f -name '*.rpm' -print -quit | grep -q .; then continue; fi
+            bash scripts/mkrepo.sh "$repo"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+            gpg --batch --verify "$repo/repodata/repomd.xml.asc" "$repo/repodata/repomd.xml"
+          done
+          gpg --batch --armor --export "$key_fpr" > "$work/x86-catalog-public.asc"
+          echo "$key_fpr" > "$work/x86-catalog-signer.txt"
+      - name: Download exact qualified x86 bootstrap artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          outer="$RUNNER_TEMP/x86-bootstrap-qualified.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$outer"
+          echo "$BOOTSTRAP_ARTIFACT_SHA256  $outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/x86-bootstrap-artifact"
+          unzip -q "$outer" -d "$RUNNER_TEMP/x86-bootstrap-artifact"
+          archive="$(find "$RUNNER_TEMP/x86-bootstrap-artifact" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          cp "$archive" "$RUNNER_TEMP/bootstrap-x86_64.zip"
+      - name: Provision disposable qualified x86_64 Bionic runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Build PRoot runtime and overlay the pinned bootstrap
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/x86-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          linker="$rootfs/system/bin/linker64"
+          test -e "$linker" && test -e "$rootfs/system/bin/sh"
+          linker_sha="$(sha256sum "$(readlink -e "$linker")" | awk '{print $1}')"
+          unzip -oq "$RUNNER_TEMP/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$RUNNER_TEMP/x86-bootstrap-symlinks.log"
+          rm -f "$prefix/SYMLINKS.txt"
+          test -L "$prefix/lib/liblua5.4.so.5.4"
+          test -x "$prefix/bin/bash"
+          readelf -h "$prefix/bin/bash" | grep -E 'Machine:.*X86-64'
+          readelf -l "$prefix/bin/bash" | grep -F '/system/bin/linker64'
+          db="$prefix/var/lib/rpm/rpmdb.sqlite"
+          test -s "$db"
+          echo "$RPMDB_SHA256  $db" | sha256sum --check
+          test "$linker_sha" = "$(sha256sum "$(readlink -e "$linker")" | awk '{print $1}')"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$RUNNER_TEMP/x86-dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/x86-dnf5-version.txt"
+      - name: Install, execute, and undo one real converted RPM in Bionic
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-catalog"
+          choice="$work/lane-selection.json"
+          lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
+          out="$work/out-x86_64/$lane_id"
+          store="$RUNNER_TEMP/x86-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          prefix="$store/rootfs/data/data/com.termux/files/usr"
+          repo="$prefix/tmp/dnf-x86-source-catalog"
+          mkdir -p "$repo"
+          for source in "$out"/termux-*; do [ ! -d "$source" ] || cp -a "$source" "$repo/"; done
+          cp "$work/x86-catalog-public.asc" "$repo/public.asc"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-x86-source-catalog/public.asc
+          for source in "$repo"/termux-*; do
+            [ -d "$source" ] || continue
+            name="$(basename "$source")"
+            cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
+          [$name]
+          name=$name x86 signed source tranche
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-source-catalog/$name
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-source-catalog/public.asc
+          EOF
+          done
+          mapfile -t repo_ids < <(python3 - "$choice" <<'PY'
+          import json,sys
+          print('\n'.join(json.load(open(sys.argv[1]))['install_sources']))
+          PY
+          )
+          test "${#repo_ids[@]}" -gt 0
+          enabled_repos="$(IFS=,; echo "${repo_ids[*]}")"
+          probe_rpm="$(find "$out/termux-main" -maxdepth 1 -type f -name 'wakatime-cli-*.rpm' -print -quit)"
+          test -n "$probe_rpm"
+          expected_spec="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$probe_rpm")"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' wakatime-cli \
+            | tee "$RUNNER_TEMP/x86-dnf-query.txt"
+          test "$(cat "$RUNNER_TEMP/x86-dnf-query.txt")" = "$expected_spec"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q wakatime-cli; then
+            echo 'wakatime-cli unexpectedly exists in the clean bootstrap before the test transaction' >&2
+            exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-nevra-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" install wakatime-cli \
+            2>&1 | tee "$RUNNER_TEMP/x86-dnf-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/wakatime-cli --version \
+            | tee "$RUNNER_TEMP/x86-wakatime-execution.txt"
+          grep -E '[0-9]+\.[0-9]+' "$RUNNER_TEMP/x86-wakatime-execution.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
+            | tee "$RUNNER_TEMP/x86-dnf-history-before-undo.txt"
+          history_id="$(awk '/^[[:space:]]*[0-9]+[[:space:]]/ {gsub(/^[[:space:]]+/, ""); print $1; exit}' \
+            "$RUNNER_TEMP/x86-dnf-history-before-undo.txt")"
+          test -n "$history_id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$enabled_repos" history undo "$history_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-dnf-history-undo.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q wakatime-cli; then
+            echo 'wakatime-cli remains installed after history undo' >&2
+            exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/x86-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/x86-nevra-before.txt" "$RUNNER_TEMP/x86-nevra-after-undo.txt"
+      - name: Write signed resumable state and bounded package artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-catalog"
+          evidence="$RUNNER_TEMP/x86-catalog-evidence"
+          export="$RUNNER_TEMP/x86-catalog-export"
+          mkdir -p "$evidence/state" "$export/state" "$export/cache" "$export/signed"
+          if [ -d "$work" ]; then
+            cp config/termux-bootstrap-target-policy.json config/termux-bootstrap-owned-directories-x86_64.txt \
+              "$export/state/"
+            for file in selected-lane-manifest.json selected-lane-schedule.json lane-selection.json \
+                        failures.json source-manifest-signed.json source-manifest-signed.json.asc \
+                        x86-catalog-public.asc x86-catalog-signer.txt; do
+              [ ! -f "$work/$file" ] || cp "$work/$file" "$export/state/"
+            done
+            choice="$work/lane-selection.json"
+            if [ -f "$choice" ]; then
+              lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lane_id"])' "$choice")"
+              [ ! -d "$work/work-x86_64/$lane_id/rpm-cache" ] || cp -a "$work/work-x86_64/$lane_id/rpm-cache/." "$export/cache/"
+              [ ! -d "$work/out-x86_64/$lane_id" ] || cp -a "$work/out-x86_64/$lane_id/." "$export/signed/"
+              [ ! -f "$work/checkpoints-x86_64/$lane_id.json" ] || cp "$work/checkpoints-x86_64/$lane_id.json" "$export/state/checkpoint-x86_64.json"
+            fi
+            for kind in cache signed; do
+              [ ! -f "$work/source-manifest-signed.json" ] || cp "$work/source-manifest-signed.json" "$export/$kind/"
+              [ ! -f "$work/source-manifest-signed.json.asc" ] || cp "$work/source-manifest-signed.json.asc" "$export/$kind/"
+              [ ! -f "$work/x86-catalog-public.asc" ] || cp "$work/x86-catalog-public.asc" "$export/$kind/"
+            done
+          fi
+          if [ -d "$export/cache" ] && [ -n "$(find "$export/cache" -type f -name '*.rpm' -print -quit)" ]; then
+            (cd "$export/cache" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          fi
+          if [ -d "$export/signed" ] && [ -n "$(find "$export/signed" -type f -name '*.rpm' -print -quit)" ]; then
+            (cd "$export/signed" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          fi
+          cp -a "$RUNNER_TEMP"/x86-*.log "$evidence/" 2>/dev/null || true
+          for file in x86-dnf5-version.txt x86-dnf-query.txt x86-dnf-install.txt \
+                      x86-wakatime-execution.txt x86-dnf-history-before-undo.txt \
+                      x86-dnf-history-undo.txt x86-nevra-before.txt x86-nevra-after-undo.txt; do
+            [ ! -f "$RUNNER_TEMP/$file" ] || cp "$RUNNER_TEMP/$file" "$evidence/"
+          done
+          [ ! -f "$work/conversion.log" ] || cp "$work/conversion.log" "$evidence/"
+          [ ! -f "$RUNNER_TEMP/x86-dnf-query.txt" ] || cp "$RUNNER_TEMP/x86-dnf-query.txt" "$evidence/"
+          echo "run_id=$GITHUB_RUN_ID" > "$evidence/run.txt"
+          echo "commit=$GITHUB_SHA" >> "$evidence/run.txt"
+          echo "production_secrets_used=false" >> "$evidence/run.txt"
+          echo "release_or_pages_publish=false" >> "$evidence/run.txt"
+          (cd "$evidence" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          if [ -s "$work/x86-catalog-signer.txt" ]; then
+            export GNUPGHOME="$RUNNER_TEMP/x86-fixture-gpg"
+            python3 - "$work" "$export/state/catalog-state.json" <<'PY'
+          import hashlib,json,os,sys
+          from pathlib import Path
+          root,dest=Path(sys.argv[1]),Path(sys.argv[2])
+          inventory=json.load(open(root/'inventory-x86_64.json'))
+          choice=json.load(open(root/'lane-selection.json'))
+          manifest=json.load(open(root/'source-manifest-signed.json'))
+          failures=json.load(open(root/'failures.json'))
+          policy=json.load(open('config/termux-bootstrap-target-policy.json'))['targets']['x86_64']
+          runner_temp=Path(os.environ['RUNNER_TEMP'])
+          runtime_names=('x86-dnf5-version.txt','x86-dnf-query.txt','x86-dnf-install.txt',
+            'x86-wakatime-execution.txt','x86-dnf-history-before-undo.txt',
+            'x86-dnf-history-undo.txt','x86-nevra-before.txt','x86-nevra-after-undo.txt')
+          runtime_files={name:hashlib.sha256((runner_temp/name).read_bytes()).hexdigest()
+            for name in runtime_names if (runner_temp/name).is_file()}
+          before=runner_temp/'x86-nevra-before.txt'; after=runner_temp/'x86-nevra-after-undo.txt'
+          runtime_verified=(before.is_file() and after.is_file() and before.read_bytes()==after.read_bytes()
+            and (runner_temp/'x86-wakatime-execution.txt').is_file()
+            and (runner_temp/'x86-dnf-history-undo.txt').is_file())
+          export_root=runner_temp/'x86-catalog-export'
+          result={'schema':1,'run_id':int(os.environ['GITHUB_RUN_ID']),'arch':'x86_64',
+            'artifact_names':{'state':f"dnf-x86-catalog-state-{os.environ['GITHUB_RUN_ID']}",
+              'cache':f"dnf-x86-catalog-cache-{os.environ['GITHUB_RUN_ID']}",
+              'signed':f"dnf-x86-catalog-signed-{os.environ['GITHUB_RUN_ID']}"},
+            'bootstrap':{k:policy[k] for k in ('bootstrap_artifact_run_id','bootstrap_artifact_id',
+              'bootstrap_artifact_digest','bootstrap_inner_sha256','rpmdb_sha256',
+              'owned_directories_sha256')},
+            'target_policy_sha256':hashlib.sha256(Path('config/termux-bootstrap-target-policy.json').read_bytes()).hexdigest(),
+            'roster_sha256':hashlib.sha256(Path('config/termux-bootstrap-owned-directories-x86_64.txt').read_bytes()).hexdigest(),
+            'converter_identity':inventory['converter_identity'],
+            'source_snapshots':inventory['source_snapshots'],'inventory_totals':inventory['totals'],
+            'selected_lane_job':choice,'failed_batch_count':failures['failed_batch_count'],
+            'completed_batch_count':failures['completed_batch_count'],
+            'runtime_install_execute_undo_verified':runtime_verified,
+            'runtime_evidence_sha256':runtime_files,
+            'cache_sha256sums_sha256':hashlib.sha256((export_root/'cache/SHA256SUMS').read_bytes()).hexdigest()
+              if (export_root/'cache/SHA256SUMS').is_file() else None,
+            'signed_sha256sums_sha256':hashlib.sha256((export_root/'signed/SHA256SUMS').read_bytes()).hexdigest()
+              if (export_root/'signed/SHA256SUMS').is_file() else None,
+            'source_manifest_sha256':hashlib.sha256((root/'source-manifest-signed.json').read_bytes()).hexdigest(),
+            'package_count':manifest['package_count'],'packages':[
+              {'source':p['source'],'name':p['name'],'version':p['version'],
+               'architecture':p['architecture'],'deb_sha256':p['deb_sha256'],
+               'rpm_filename':p['rpm_filename'],'rpm_sha256_signed':p['rpm_sha256_signed'],
+               'rpm_sha256_unsigned':p['rpm_sha256_unsigned']} for p in manifest['packages']],
+            'package_count_by_source':{source:sum(p['source']==source for p in manifest['packages'])
+              for source in sorted({p['source'] for p in manifest['packages']})}}
+          dest.write_text(json.dumps(result,indent=2,sort_keys=True)+'\n')
+          PY
+            signer="$(cat "$work/x86-catalog-signer.txt")"
+            gpg --batch --yes --armor --detach-sign --local-user "$signer" \
+              --output "$export/state/catalog-state.json.asc" "$export/state/catalog-state.json"
+            gpg --batch --verify "$export/state/catalog-state.json.asc" "$export/state/catalog-state.json"
+            (cd "$export/state" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          fi
+          if [ -d "$export/state" ]; then cp -a "$export/state/." "$evidence/state/"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf-x86-catalog-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-catalog-evidence/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: dnf-x86-catalog-state-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-catalog-export/state/
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: dnf-x86-catalog-cache-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-catalog-export/cache/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: dnf-x86-catalog-signed-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-catalog-export/signed/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90

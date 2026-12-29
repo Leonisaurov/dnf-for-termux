@@ -1,4 +1,5 @@
 import importlib.machinery
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -47,18 +48,55 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(APT.ConversionError, "policy changed"):
                 APT.bootstrap_owned_directories("aarch64")
 
-    def test_unqualified_x86_target_is_rejected_without_using_arm_roster(self):
-        with self.assertRaisesRegex(APT.ConversionError, "target x86_64 is unsupported"):
-            APT.bootstrap_owned_directories("x86_64")
+    def test_qualified_x86_target_uses_only_its_four_exact_owned_directories(self):
+        roster = APT.bootstrap_owned_directories("x86_64")
+        self.assertEqual(len(roster), 4)
+        self.assertEqual(
+            APT.bootstrap_owned_directories_path("x86_64").name,
+            "termux-bootstrap-owned-directories-x86_64.txt",
+        )
+        self.assertIn("/data/data/com.termux/files/usr/share/doc/libpopt", roster)
+        self.assertIn("/usr/lib/.build-id", roster)
+        self.assertNotIn("/data/data/com.termux/files/usr/bin", roster)
         with tempfile.TemporaryDirectory() as temporary:
             payload = self.make_payload(Path(temporary))
-            with self.assertRaisesRegex(APT.ConversionError, "target x86_64 is unsupported"):
-                APT.package_paths(payload, set(), "hello-tur", "x86_64")
+            result = APT.package_paths(payload, set(), "hello-tur", "x86_64")
+        self.assertIn('%dir "/data/data/com.termux/files/usr/bin"', result)
+
+    def test_x86_policy_pins_transaction_qualified_bootstrap_and_rpmdb(self):
+        policy = json.loads(APT.BOOTSTRAP_TARGET_POLICY.read_text())['targets']['x86_64']
+        self.assertEqual(policy['bootstrap_artifact_run_id'], 52440727171)
+        self.assertEqual(policy['bootstrap_artifact_id'], 18108929644)
+        self.assertEqual(policy['bootstrap_inner_sha256'],
+                         'd10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e')
+        self.assertEqual(policy['rpmdb_sha256'],
+                         '5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac')
+        self.assertEqual(policy['owned_directories_sha256'],
+                         'd11faa68b993b8ab75f9e633f5e6891c2d3c8e241119beb3dd89a7a95d283887')
+        self.assertEqual(policy['owned_directory_count'], 4)
 
     def test_conversion_revision_is_target_specific(self):
         self.assertEqual(len(APT.bootstrap_owned_directories("aarch64")), 531)
-        with self.assertRaisesRegex(APT.ConversionError, "target x86_64 is unsupported"):
-            APT.conversion_revision("x86_64")
+        self.assertEqual(len(APT.bootstrap_owned_directories("x86_64")), 4)
+        self.assertNotEqual(APT.conversion_revision("aarch64"), APT.conversion_revision("x86_64"))
+
+    def test_x86_roster_digest_drift_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            policy = json.loads(APT.BOOTSTRAP_TARGET_POLICY.read_text())
+            bad_roster = root / "tampered-x86-roster.txt"
+            bad_roster.write_text("/data/data/com.termux/files/usr\n")
+            policy["targets"]["x86_64"]["owned_directories_file"] = bad_roster.name
+            policy_path = root / "policy.json"
+            policy_path.write_text(json.dumps(policy, sort_keys=True))
+            with mock.patch.object(APT, "BOOTSTRAP_TARGET_POLICY", policy_path), \
+                 mock.patch.object(APT, "BOOTSTRAP_TARGET_POLICY_SHA256", hashlib.sha256(policy_path.read_bytes()).hexdigest()):
+                with self.assertRaisesRegex(APT.ConversionError, "directory policy changed"):
+                    APT.bootstrap_owned_directories("x86_64")
+
+    def test_unknown_architecture_fails_closed(self):
+        with self.assertRaisesRegex(APT.ConversionError, "no verified bootstrap directory policy"):
+            APT.bootstrap_owned_directories("armv7l")
 
     def test_policy_manifest_checksum_drift_fails_closed(self):
         with mock.patch.object(APT, "BOOTSTRAP_TARGET_POLICY_SHA256", "0" * 64):

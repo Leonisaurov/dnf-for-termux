@@ -33,7 +33,7 @@ BOOTSTRAP_OWNED_DIRECTORIES_SHA256 = "df2bd6fbe890c9aaaef8f321d5575262939f88d541
 BOOTSTRAP_TARGET_POLICY = (
     Path(__file__).resolve().parents[1] / "config/termux-bootstrap-target-policy.json"
 )
-BOOTSTRAP_TARGET_POLICY_SHA256 = "40b3769231cc6fd85724e166d7ded77ed0c6a9196dd39d8eaf10ae4f88173721"
+BOOTSTRAP_TARGET_POLICY_SHA256 = "643727e5ae4fda56c847481ae1723e8e7bc561d50f1d5af452c3de1d34666079"
 PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 RELATION_NAME = re.compile(r"^[a-z0-9][a-z0-9+_.-]*$")
 SPEC_VERSION = re.compile(r"^[A-Za-z0-9._+~^]+$")
@@ -883,20 +883,16 @@ def conversion_revision(arch: str) -> str:
         raise ConversionError(
             "bootstrap target policy changed without a converter revision update"
         )
-    bootstrap_owned_directories(arch)
-    policy = BOOTSTRAP_OWNED_DIRECTORIES.read_bytes()
-    if hashlib.sha256(policy).hexdigest() != BOOTSTRAP_OWNED_DIRECTORIES_SHA256:
-        raise ConversionError(
-            "bootstrap-owned directory policy changed without a converter revision update"
-        )
+    roster_path = bootstrap_owned_directories_path(arch)
+    policy = roster_path.read_bytes()
     return hashlib.sha256(
         code + b"\0target-arch\0" + arch.encode() + b"\0bootstrap-target-policy\0"
         + target_policy + b"\0bootstrap-owned-directories\0" + policy
     ).hexdigest()
 
 
-def bootstrap_owned_directories(arch: str) -> frozenset[str]:
-    """Return paths proven owned by this target's exact bootstrap RPM database."""
+def bootstrap_owned_directories_path(arch: str) -> Path:
+    """Return the verified target-specific roster pinned by the policy document."""
     try:
         policy_bytes = BOOTSTRAP_TARGET_POLICY.read_bytes()
     except OSError as error:
@@ -914,25 +910,42 @@ def bootstrap_owned_directories(arch: str) -> frozenset[str]:
     if target.get("status") != "verified":
         reason = target.get("reason", "bootstrap RPM database provenance is unavailable")
         raise ConversionError(f"target {arch} is unsupported: {reason}")
-    if target.get("owned_directories_file") != BOOTSTRAP_OWNED_DIRECTORIES.name:
-        raise ConversionError(f"target {arch} names an unexpected directory roster")
-    try:
-        raw = BOOTSTRAP_OWNED_DIRECTORIES.read_bytes()
-    except OSError as error:
-        raise ConversionError(f"cannot read bootstrap directory policy: {error}") from error
+    filename = target.get("owned_directories_file")
+    if not isinstance(filename, str) or Path(filename).name != filename:
+        raise ConversionError(f"target {arch} names an unsafe directory roster")
+    roster_path = BOOTSTRAP_TARGET_POLICY.parent / filename
     expected_roster = target.get("owned_directories_sha256")
-    if (hashlib.sha256(raw).hexdigest() != BOOTSTRAP_OWNED_DIRECTORIES_SHA256
-            or expected_roster != BOOTSTRAP_OWNED_DIRECTORIES_SHA256):
+    if not isinstance(expected_roster, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_roster):
+        raise ConversionError(f"target {arch} has an invalid directory roster digest")
+    if arch == "aarch64" and expected_roster != BOOTSTRAP_OWNED_DIRECTORIES_SHA256:
         raise ConversionError(
             "bootstrap-owned directory policy changed without a converter revision update"
         )
+    try:
+        raw = roster_path.read_bytes()
+    except OSError as error:
+        raise ConversionError(f"cannot read bootstrap directory policy: {error}") from error
+    if hashlib.sha256(raw).hexdigest() != expected_roster:
+        raise ConversionError(
+            "bootstrap-owned directory policy changed without a converter revision update"
+        )
+    return roster_path
+
+
+def bootstrap_owned_directories(arch: str) -> frozenset[str]:
+    """Return paths proven owned by this target's exact bootstrap RPM database."""
+    roster_path = bootstrap_owned_directories_path(arch)
+    raw = roster_path.read_bytes()
+    policy = json.loads(BOOTSTRAP_TARGET_POLICY.read_text())
+    target = policy["targets"][arch]
     paths = frozenset(
         line.strip()
         for line in raw.decode("utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     )
     if any(
-        (not path.startswith(TERMUX_PREFIX + "/") and path != TERMUX_PREFIX)
+        (not path.startswith(TERMUX_PREFIX + "/") and path != TERMUX_PREFIX
+         and path != "/usr/lib/.build-id" and not path.startswith("/usr/lib/.build-id/"))
         or ".." in Path(path).parts
         for path in paths
     ):

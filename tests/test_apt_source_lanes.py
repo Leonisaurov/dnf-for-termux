@@ -157,6 +157,36 @@ class SourceLaneTests(unittest.TestCase):
             self.assertNotEqual(observed[0][0], observed[1][0])
             self.assertTrue(set(observed[0][2:]).isdisjoint(observed[1][2:]))
 
+    def test_resumable_lane_execution_keeps_independent_batches_after_one_failure(self):
+        inventory, _common = self.fixture()
+        plan = LANES.build_lanes(inventory)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            plan_dir = root / "plans"
+            plan_dir.mkdir()
+            for lane in plan["lanes"]:
+                (plan_dir / lane["schedule_file"]).write_text(json.dumps(lane["schedule"]))
+                del lane["schedule"]
+            manifest_path = plan_dir / "lanes-aarch64.json"
+            manifest_path.write_text(json.dumps(plan))
+            lane = plan["lanes"][0]
+            schedule = json.loads((plan_dir / lane["schedule_file"]).read_text())
+            batch_ids = [row["id"] for row in schedule["batches"][:2]]
+            self.assertEqual(len(batch_ids), 2)
+
+            def fake_run(_config, _schedule, batch, _arch, _work, _out, _checkpoint):
+                if batch == batch_ids[0]:
+                    raise RUNNER.PIPELINE.PipelineError("fixture 404")
+                return {"batch": batch}
+
+            with patch.object(RUNNER.PIPELINE, "run_batch", fake_run):
+                completed, failed = RUNNER.execute_resumable(
+                    manifest_path, lane["id"], "aarch64", root / "work", root / "out",
+                    root / "checkpoints", batch_ids,
+                )
+            self.assertEqual([row["batch"] for row in completed], [batch_ids[1]])
+            self.assertEqual([row["batch_id"] for row in failed], [batch_ids[0]])
+
 
 if __name__ == "__main__":
     unittest.main()

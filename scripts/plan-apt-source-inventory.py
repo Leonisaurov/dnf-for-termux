@@ -233,7 +233,9 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
         "source_verifier": PIPELINE.sha256(ROOT / "scripts/termux-apt-source-canary.py"),
         "pipeline": PIPELINE.sha256(ROOT / "scripts/resume-apt-source-pipeline.py"),
         "bootstrap_target_policy": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_TARGET_POLICY),
-        "bootstrap_directory_roster": PIPELINE.sha256(PIPELINE.APT.BOOTSTRAP_OWNED_DIRECTORIES),
+        "bootstrap_directory_roster": PIPELINE.sha256(
+            PIPELINE.APT.bootstrap_owned_directories_path(arch)
+        ),
         "target_arch": arch,
     }
     prior = json.loads(checkpoint_path.read_text()) if checkpoint_path and checkpoint_path.is_file() else {}
