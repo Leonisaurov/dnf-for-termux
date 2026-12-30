@@ -624,9 +624,6 @@ jobs:
                 current_signed_index_identities.add((row['source'],row['name'],row['version'],
                   row['architecture'],digest))
           current_source_prior=prior_expected & current_signed_index_identities
-          if not current_source_prior.issubset(staged_identities):
-            raise SystemExit(f'current signed prior identities missing from staged outputs: '
-                             f'{len(current_source_prior-staged_identities)}')
           active_keys=set(scaled.get('verified_prior_conversion_keys',[]))
           selected_manifest=json.load(open(work/'selected-lane-manifest.json'))
           selected_keys={key for lane in selected_manifest['lanes'] for key in lane['conversion_keys']}

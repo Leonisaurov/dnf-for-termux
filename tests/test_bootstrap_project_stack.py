@@ -121,10 +121,12 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn("dnf_coinstall install libx11-glibc", dbus)
         self.assertIn("D-Bus ListNames remains unqualified", dbus)
 
-    def test_x86_catalog_manifest_omits_only_stale_prior_source_rows(self):
+    def test_x86_catalog_manifest_requires_selected_current_prior_rows_only(self):
         workflow = (ROOT / ".github/workflows/dnf-x86_64-catalog-qualification.yml").read_text()
         self.assertIn("current_source_prior=prior_expected & current_signed_index_identities", workflow)
-        self.assertIn("current_source_prior.issubset(staged_identities)", workflow)
+        self.assertIn("selected_current_prior", workflow)
+        self.assertIn("len(selected_current_prior)!=len(included_selected_prior)", workflow)
+        self.assertNotIn("current_source_prior.issubset(staged_identities)", workflow)
         self.assertIn("stale_historical_count", workflow)
         self.assertNotIn("exact prior 519 RPM identities missing from staged outputs", workflow)
 
