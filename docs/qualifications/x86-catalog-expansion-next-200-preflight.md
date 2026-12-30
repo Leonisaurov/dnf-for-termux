@@ -23,7 +23,7 @@ The scan verified the DEB directory metadata and stopped on an uncovered shared 
   termux-tur/djstub-cross 0.9-2-1 all 0755
 ```
 
-This is a real signed-source mode conflict. `opencl-vendor-driver` is already part of the verified 519-row base and remains unchanged; the new exact `djstub-cross` root is excluded from this co-installable tranche. The policy was not relaxed. A first attempted exclusion of both identities was rejected because it overlapped the verified base; that attempt produced no conversion. The scan file in the failed job state artifact `18270605618` has SHA-256 `e7c195fd49b71f90ed743ab4e03ebaba53ca4f7cc1a16b1c00a7286fe4a3adc9`; the enclosing artifact digest is `sha256:176b7f1c5e5f7cb1fb5a37c1ad9c7e3b5642aa605c06db6dcd765c86f2616cc9`.
+This is a real signed-source mode conflict. `opencl-vendor-driver` is already part of the verified 519-row base and remains unchanged; the new exact `djstub-cross` root is excluded from this co-installable tranche. The policy was not relaxed. A first attempted exclusion of both identities was rejected because it overlapped the verified base; that attempt produced no conversion. The first scan file in state artifact `18270605618` has SHA-256 `e7c195fd49b71f90ed743ab4e03ebaba53ca4f7cc1a16b1c00a7286fe4a3adc9`; the enclosing artifact digest is `sha256:176b7f1c5e5f7cb1fb5a37c1ad9c7e3b5642aa605c06db6dcd765c86f2616cc9`.
 
 ## Other current holds
 
@@ -34,3 +34,5 @@ The prior pinned Termux Runtime PRoot D-Bus session test failed at AF_UNIX liste
 ## Provenance limits
 
 No new RPM was converted, signed, or installed in run `52818660254`. The stale legacy source identity and the `/opt` policy gap were discovered and recorded before any build. The exact plan and state artifact are diagnostic only and have `release_eligible: false`.
+
+The following exact scan (`52822106997`, state artifact `18271072726`, enclosing SHA-256 `a71d6c7b864941041c1571b20986d2863a47a6569ca6c26d49beef9f0542c829`) found 11 non-identical shared file payloads between `termux-main/libffi 3.8.3` and `termux-tur/libffi 3.4.2-1`, plus the corresponding `libffi-static 3.8.3` / `3.4.2-1` archive and libtool files. The scan JSON SHA-256 is `c188a72863a19c53ff597b524c3825ae83b729b5fb79884061f56a0d11382467`. The current policy now isolates the two exact TUR identities by signed DEB digest; the already-qualified main libffi files remain in the base. No signature, payload, or collision check was waived.

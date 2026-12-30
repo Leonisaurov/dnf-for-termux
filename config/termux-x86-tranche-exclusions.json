@@ -64,6 +64,22 @@
       "sha256": "3adba5e24b75211854c7de54b2e4a9e383ba6b31b9785737e87f500a2c114b72",
       "source": "termux-tur",
       "version": "0.9-2-1"
+    },
+    {
+      "architecture": "x86_64",
+      "name": "libffi",
+      "reason": "Exact signed-source conflict: this TUR libffi payload differs from the already-qualified termux-main libffi 3.8.3 at include, library, pkg-config, info, and manpage paths. Keep this exact TUR identity isolated.",
+      "sha256": "ad9023c213fc737c55a469db31b9af652cddad513e4e42788a70981162c2636d",
+      "source": "termux-tur",
+      "version": "3.4.2-1"
+    },
+    {
+      "architecture": "x86_64",
+      "name": "libffi-static",
+      "reason": "Exact signed-source conflict: this TUR libffi-static payload differs from the already-qualified termux-main libffi-static 3.8.3 at library archive and libtool paths. Keep this exact TUR identity isolated.",
+      "sha256": "b8021c820a557174d4427e86f40695817350d7eb4efcc833c597a76f340ecb8d",
+      "source": "termux-tur",
+      "version": "3.4.2-1"
     }
   ],
   "purpose": "Keep this qualification tranche co-installable under the unchanged converter identity. These exact source identities were excluded after authenticated DEB scans found incompatible shared directory modes or non-directory payload collisions.",
