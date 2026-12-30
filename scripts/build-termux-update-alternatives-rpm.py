@@ -90,6 +90,15 @@ def build(source: Path, expected_sha256: str, expected_version: str,
         raise ValueError("update-alternatives is not a Termux Bionic ELF")
 
     helper_sha256 = sha256(extracted / PAYLOAD_FILES[0].lstrip("/"))
+    marker_path = f"{PREFIX}/share/doc/termux-update-alternatives/README"
+    marker = work / "capability-README"
+    marker.write_text(
+        "This RPM records the verified Termux base update-alternatives capability.\n"
+        f"Source dpkg version: {expected_version}\n"
+        f"Source dpkg DEB SHA-256: {expected_sha256}\n"
+        f"Base helper SHA-256: {helper_sha256}\n"
+        "The base helper and its runtime dependencies remain base-owned.\n"
+    )
     version, release = APT.rpm_version(expected_version)[1:]
     spec = work / "termux-update-alternatives.spec"
     spec.write_text(f'''Name: termux-update-alternatives
@@ -124,10 +133,11 @@ test -e '{PREFIX}/share/LICENSES/GPL-2.0.txt' || {{ echo 'Termux base GPL-2.0 te
 %build
 
 %install
-:
+install -D -m 0644 {shlex.quote(str(marker))} %{{buildroot}}{marker_path}
 
 %files
 %defattr(-,root,root)
+{marker_path}
 ''')
     top = work / "rpmbuild"
     for directory in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
@@ -146,9 +156,10 @@ test -e '{PREFIX}/share/LICENSES/GPL-2.0.txt' || {{ echo 'Termux base GPL-2.0 te
                         "sha256": expected_sha256},
         "license_source": {"package": "termux-licenses", "version": licenses_version,
                            "sha256": licenses_sha256},
-        "rpm_payload_paths": [],
+        "rpm_payload_paths": [marker_path],
         "verified_base_runtime_paths": list(PAYLOAD_FILES),
         "base_runtime_helper_sha256": helper_sha256,
+        "marker_sha256": sha256(marker),
         "payload_sha256": {
             absolute: sha256(extracted / absolute.lstrip("/"))
             for absolute in PAYLOAD_FILES if not (extracted / absolute.lstrip("/")).is_symlink()

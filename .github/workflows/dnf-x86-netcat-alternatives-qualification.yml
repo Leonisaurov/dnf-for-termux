@@ -105,7 +105,7 @@ jobs:
           rpm -qp --provides "$helper_rpm" | grep -Fx libmd
           rpm -qp --provides "$helper_rpm" | grep -Fx termux-licenses
           helper_files="$(rpm -qpl "$helper_rpm")"
-          test -z "$helper_files"
+          test "$helper_files" = /data/data/com.termux/files/usr/share/doc/termux-update-alternatives/README
           ! rpm -qpl "$helper_rpm" | grep -E '/bin/dpkg$'
           mkdir -p "$work/helper-extract"
           (cd "$work/helper-extract" && rpm2cpio "$helper_rpm" | cpio -idm --quiet)
@@ -307,6 +307,7 @@ jobs:
           provider_payload_paths=(
             /bin/update-alternatives /etc/alternatives/README
             /share/doc/dpkg/copyright /share/man/man1/update-alternatives.1.gz
+            /share/doc/termux-update-alternatives/README
           )
           tracked_paths=("${link_paths[@]}" /var/lib/dpkg/alternatives/nc "${provider_payload_paths[@]}")
           for rel in "${link_paths[@]}"; do assert_absent "$prefix$rel"; done
