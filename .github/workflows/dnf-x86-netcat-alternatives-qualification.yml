@@ -258,6 +258,11 @@ jobs:
           EOF
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
             /data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
+          # Prime libdnf's repo-key trust state through the actual DNF entry point
+          # before the negative --assumeno solve. RPM key import alone does not
+          # establish repo_gpgcheck trust in a fresh DNF cache.
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo=netcat-qualification makecache
           inv="$RUNNER_TEMP/netcat-artifact/nevra-before.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$inv"
