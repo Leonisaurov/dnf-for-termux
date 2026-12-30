@@ -158,7 +158,7 @@ jobs:
 
           for selector in 'termux-glibc glibc' 'termux-tur qbe' 'termux-x11 libxkbfile'; do
             read -r source name <<< "$selector"
-            row="$(jq -c --arg s "$source" --arg n "$name" '[.packages[]|select(.source==$s and .name==$n and .target_arch=="x86_64")][0]' "$manifest")"
+            row="$(jq -c --arg s "$source" --arg n "$name" '[.packages[]|select(.source==$s and .name==$n and .architecture=="x86_64")][0]' "$manifest")"
             lane="$(jq -r '.qualification_lane' <<< "$row")"
             rpm_name="$(jq -r '.rpm_filename' <<< "$row")"
             rpm_sha="$(jq -r '.rpm_sha256_signed' <<< "$row")"
