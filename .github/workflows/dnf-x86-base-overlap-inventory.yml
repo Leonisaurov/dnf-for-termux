@@ -132,7 +132,7 @@ jobs:
             dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' \
             > "$out/dpkg-packages.tsv"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
-            dpkg-query -W -f="${Package}\t${Version}\t${Architecture}\t${Status}\n" |
+            dpkg-query -W -f="\${Package}\t\${Version}\t\${Architecture}\t\${Status}\n" |
             while IFS="$(printf "\t")" read -r name version arch status; do
               [ "$status" = "install ok installed" ] || continue
               dpkg-query -L "$name" | while IFS= read -r path; do
@@ -147,6 +147,8 @@ jobs:
               done
             done
           ' > "$out/dpkg-files.tsv"
+          test -s "$out/dpkg-files.tsv"
+          echo "captured installed DPKG file rows: $(wc -l < "$out/dpkg-files.tsv")"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n' \
             | awk -F '\t' '$1!="gpg-pubkey"' > "$out/rpm-packages.tsv"
