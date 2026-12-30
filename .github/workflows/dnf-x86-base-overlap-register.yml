@@ -119,7 +119,7 @@ jobs:
             | LC_ALL=C sort | sha256sum | awk '{print $1}' > "$out/nevra-before.sha256"
           "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
             > "$out/files-before.tsv"
-          "${runtime_cmd[@]}" sqlite3 /data/data/com.termux/files/usr/var/lib/rpm/rpmdb.sqlite 'PRAGMA integrity_check;' \
+          sqlite3 "$prefix/var/lib/rpm/rpmdb.sqlite" 'PRAGMA integrity_check;' \
             > "$out/rpmdb-before-integrity.txt"
           grep -Fx ok "$out/rpmdb-before-integrity.txt"
 
@@ -146,7 +146,7 @@ jobs:
           "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
             > "$out/files-after-erase.tsv"
           cmp "$out/files-before.tsv" "$out/files-after-erase.tsv"
-          "${runtime_cmd[@]}" sqlite3 /data/data/com.termux/files/usr/var/lib/rpm/rpmdb.sqlite 'PRAGMA integrity_check;' \
+          sqlite3 "$prefix/var/lib/rpm/rpmdb.sqlite" 'PRAGMA integrity_check;' \
             > "$out/rpmdb-after-integrity.txt"
           grep -Fx ok "$out/rpmdb-after-integrity.txt"
           printf 'register/erase verified; normalized NEVRA hash before=' | tee "$out/summary.txt"
