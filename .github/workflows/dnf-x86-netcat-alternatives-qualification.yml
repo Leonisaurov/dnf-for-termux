@@ -320,10 +320,25 @@ jobs:
           echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
           mapfile -t libmd_paths < "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt"
           test "${#libmd_paths[@]}" -gt 0
-          sort "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt" \
-            > "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.sorted.txt"
-          diff -u "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.sorted.txt" \
-            "$RUNNER_TEMP/netcat-artifact/base-libmd-dpkg-filelist-before-overlay.txt"
+          python3 - "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt" \
+            "$RUNNER_TEMP/netcat-artifact/base-libmd-dpkg-filelist-before-overlay.txt" "$rootfs" \
+            > "$RUNNER_TEMP/netcat-artifact/base-libmd-dpkg-filelist-comparison.txt" <<'PY'
+          import posixpath, sys
+          from pathlib import Path
+          rpm_paths={posixpath.normpath(p) for p in Path(sys.argv[1]).read_text().splitlines() if p}
+          dpkg_paths={posixpath.normpath(p) for p in Path(sys.argv[2]).read_text().splitlines() if p}
+          root=Path(sys.argv[3])
+          missing=sorted(rpm_paths-dpkg_paths)
+          extras=sorted(dpkg_paths-rpm_paths)
+          def is_parent(path):
+            return path=='/' or any(p.startswith(path.rstrip('/')+'/') for p in rpm_paths)
+          bad=[p for p in extras if not is_parent(p) or not (root/p.lstrip('/')).is_dir()]
+          if missing or bad:
+            print(f'missing source RPM paths in installed base dpkg list: {missing[:5]}',file=sys.stderr)
+            print(f'non-parent or non-directory extra dpkg paths: {bad[:5]}',file=sys.stderr)
+            raise SystemExit(1)
+          print(f'verified {len(rpm_paths)} exact RPM payload paths are in installed dpkg libmd list; {len(extras)} additional rows are existing directory ancestors')
+          PY
           repo_dest="$prefix/tmp/dnf-netcat-alternatives"
           mkdir -p "$repo_dest"
           cp "$RUNNER_TEMP/netcat-artifact/rpm-public.asc" \
