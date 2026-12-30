@@ -616,11 +616,14 @@ jobs:
             raise SystemExit(f'exact historical RPM identities missing from staged outputs: {len(expected-staged_identities)}')
           prior_expected={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
             for r in previous['packages']}
-          current_prior_closures=json.load(open(work/'current-prior-closures.json'))
-          current_closure_identities={(r['source'],r['name'],r['version'],r['architecture'],
-            r.get('sha256',r.get('deb_sha256'))) for closure in current_prior_closures['root_closures']
-            for r in closure['package_identities']}
-          current_source_prior=prior_expected & current_closure_identities
+          current_signed_index_identities=set()
+          for group in ('eligible_pending','already_identical','blocked','deferred'):
+            for row in inventory.get(group,[]):
+              digest=row.get('sha256',row.get('deb_sha256'))
+              if digest:
+                current_signed_index_identities.add((row['source'],row['name'],row['version'],
+                  row['architecture'],digest))
+          current_source_prior=prior_expected & current_signed_index_identities
           active_keys=set(scaled.get('verified_prior_conversion_keys',[]))
           selected_manifest=json.load(open(work/'selected-lane-manifest.json'))
           selected_keys={key for lane in selected_manifest['lanes'] for key in lane['conversion_keys']}
@@ -1168,12 +1171,23 @@ jobs:
           fi
       - name: Write signed resumable state and bounded package artifacts
         if: always()
+        env:
+          PRIOR_JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/x86-catalog"
           evidence="$RUNNER_TEMP/x86-catalog-evidence"
           export="$RUNNER_TEMP/x86-catalog-export"
           mkdir -p "$evidence/state" "$export/state" "$export/cache" "$export/signed"
+          python3 - "$export/state/qualification-stage-status.json" "$PRIOR_JOB_STATUS" <<'PY'
+          import json,sys
+          from pathlib import Path
+          Path(sys.argv[1]).write_text(json.dumps({
+            'schema':1,'status':sys.argv[2],
+            'release_eligible':False,
+            'note':'diagnostic staging outputs only; full job gate must finish successfully'},
+            indent=2,sort_keys=True)+'\n')
+          PY
           if [ -d "$work" ]; then
             cp config/termux-bootstrap-target-policy.json config/termux-bootstrap-owned-directories-x86_64.txt \
               "$export/state/"
@@ -1368,25 +1382,25 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
           name: dnf-x86-catalog-state-${{ github.run_id }}
           path: ${{ runner.temp }}/x86-catalog-export/state/
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
           name: dnf-x86-catalog-cache-${{ github.run_id }}
           path: ${{ runner.temp }}/x86-catalog-export/cache/
-          if-no-files-found: error
+          if-no-files-found: ignore
           compression-level: 0
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
           name: dnf-x86-catalog-signed-${{ github.run_id }}
           path: ${{ runner.temp }}/x86-catalog-export/signed/
-          if-no-files-found: error
+          if-no-files-found: ignore
           compression-level: 0
           retention-days: 90
