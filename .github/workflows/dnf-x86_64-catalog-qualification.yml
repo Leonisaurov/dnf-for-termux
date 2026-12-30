@@ -70,6 +70,10 @@ jobs:
       RESUME_SIGNED_ARTIFACT_ID: "18137885500"
       RESUME_SIGNED_ARTIFACT_SHA256: 64658517cf3a95cca8e86135adc6071feb8eae6ab6356c0666357be1eadcc64c
       RESUME_SIGNER_FINGERPRINT: 696B92F000CEAA4897A53050DADDF97CC4C18F0D
+      STAGED_ARTIFACT_ID: "18232755468"
+      STAGED_ARTIFACT_SHA256: d7bbefa9e1944b65a7aab34a2a9c4fc26232cbd931e8ff3e942b6ddd5fb0fd50
+      STAGED_SIGNER_FINGERPRINT: F92A562699B573D2403C0EF8BB5F294C6892AC64
+      STAGED_PACKAGE_COUNT: "319"
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated conversion and signing tools
@@ -139,6 +143,40 @@ jobs:
           unzip -q "$state_zip" -d "$RUNNER_TEMP/x86-prior-state"
           unzip -q "$cache_zip" -d "$RUNNER_TEMP/x86-prior-cache"
           unzip -q "$signed_zip" -d "$RUNNER_TEMP/x86-prior-signed"
+      - name: Verify immutable 319-row current-converter cache for net-new expansion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          outer="$RUNNER_TEMP/x86-current-stage.zip"
+          stage="$RUNNER_TEMP/x86-current-stage"
+          signed="$RUNNER_TEMP/x86-current-stage-signed"
+          state="$RUNNER_TEMP/x86-current-stage-state"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${STAGED_ARTIFACT_ID}/zip" > "$outer"
+          printf '%s  %s\n' "$STAGED_ARTIFACT_SHA256" "$outer" | sha256sum --check
+          mkdir -p "$stage" "$signed" "$state"
+          unzip -q "$outer" -d "$stage"
+          (cd "$stage" && sha256sum --quiet --check SHA256SUMS)
+          cp "$stage/state/source-manifest-signed.json" \
+            "$stage/state/source-manifest-signed.json.asc" "$stage/state/x86-catalog-public.asc" "$signed/"
+          cp -a "$stage/signed/." "$signed/"
+          for checkpoint in "$stage"/checkpoints/*.json; do
+            cp "$checkpoint" "$state/checkpoint-$(basename "$checkpoint")"
+          done
+          test "$(find "$state" -maxdepth 1 -type f -name 'checkpoint-*.json' | wc -l)" -gt 0
+          gpg_home="$RUNNER_TEMP/x86-current-stage-gpg"
+          install -d -m 700 "$gpg_home"
+          GNUPGHOME="$gpg_home" gpg --batch --import "$signed/x86-catalog-public.asc"
+          GNUPGHOME="$gpg_home" gpg --batch --with-colons --show-keys "$signed/x86-catalog-public.asc" \
+            | awk -F: '$1=="fpr" {print $10; exit}' | grep -Fx "$STAGED_SIGNER_FINGERPRINT"
+          test "$(jq -r '.package_count' "$signed/source-manifest-signed.json")" = "$STAGED_PACKAGE_COUNT"
+          GNUPGHOME="$gpg_home" python3 scripts/seed-verified-x86-resume.py verify \
+            --state "$state" --cache "$stage/unsigned-cache" --signed "$signed" \
+            --rpm-db "$RUNNER_TEMP/x86-current-stage-rpmdb" \
+            --expected-fingerprint "$STAGED_SIGNER_FINGERPRINT" \
+            --expected-count "$STAGED_PACKAGE_COUNT" \
+            --output "$RUNNER_TEMP/x86-current-stage-resume"
       - name: Verify x86 bootstrap provenance and plan current signed indexes
         run: |
           set -euo pipefail
@@ -196,44 +234,31 @@ jobs:
           python3 scripts/plan-apt-source-inventory.py --config config/termux-apt-sources.json \
             --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 536870912 \
             --max-job-deb-bytes 536870912 \
-            --checkpoint "$work/prior-resume/prior-checkpoint.json" \
-            --cache-root "$work/prior-resume/cache" \
+            --checkpoint "$RUNNER_TEMP/x86-current-stage-resume/prior-checkpoint.json" \
+            --cache-root "$RUNNER_TEMP/x86-current-stage-resume/cache" \
             --source-snapshot-dir "$work/source-index-snapshots" \
             --out "$work/inventory-x86_64.json"
-          python3 - "$work/inventory-x86_64.json" "$work/prior-resume/prior-checkpoint.json" <<'PY'
+          python3 - "$work/inventory-x86_64.json" "$RUNNER_TEMP/x86-current-stage-resume/prior-checkpoint.json" <<'PY'
           import json,sys
           inventory=json.load(open(sys.argv[1]))
           count=len(inventory.get('verified_prior_conversion_keys',[]))
           stale=inventory.get('stale_checkpoint_rows',[])
           prior=json.load(open(sys.argv[2]))
-          old_converter=prior['converter_sha256']
-          current_converter=inventory['converter_identity']
-          changed=sorted(key for key in set(old_converter)|set(current_converter)
-                         if old_converter.get(key)!=current_converter.get(key))
           source_matches=len(prior['packages'])-len(stale)
-          stale_keys=[row.get('identity') for row in stale]
-          if len(prior['packages']) != 327 or source_matches != 325 or len(stale) != 2:
-            raise SystemExit(f'prior/source identity accounting changed: prior={len(prior["packages"])}, '
-                             f'current={source_matches}, stale={len(stale)}')
-          # The converter identity also changed for the narrowly tested D-Bus
-          # and netcat scriptlet translations. Never rebind old RPM bytes to
-          # this identity; the selected current source rows are rebuilt below.
-          if changed != ['apt_converter', 'pipeline', 'source_verifier']:
-            raise SystemExit(f'unexpected converter identity changes; refuse cache rebinding: {changed}')
-          if count != 0:
-            raise SystemExit(f'converter identity changed but {count} prior cache rows were marked reusable')
-          if len(set(stale_keys)) != 2:
-            raise SystemExit('stale source identity rows are not unique and complete')
-          print(json.dumps({'prior_qualified_signed_rows':327,
+          if len(prior['packages']) != 319:
+            raise SystemExit(f'pinned current-converter cache row count changed: {len(prior["packages"])}')
+          if prior['converter_sha256'] != inventory['converter_identity']:
+            raise SystemExit('pinned 319 cache converter identity differs from current code')
+          if count != source_matches:
+            raise SystemExit(f'exact cache accounting mismatch: current source identities={source_matches}, '
+                             f'verified exact converter/cache keys={count}')
+          print(json.dumps({'pinned_signed_cache_rows':len(prior['packages']),
             'source_identity_matches_current_signed_indexes':source_matches,
+            'stale_pinned_cache_identities':len(stale),
             'exact_converter_cache_reuse':count,
-            'selected_current_rows_requiring_rebuild_due_to_converter_change':source_matches,
-            'stale_source_identity_rows':stale,
-            'historical_signed_and_cache_artifacts_preserved':True,
-            'converter_identity_changed_fields':changed,
-            'prior_converter_identity_sha256':
-            __import__('hashlib').sha256(json.dumps(old_converter,sort_keys=True,
-            separators=(',',':')).encode()).hexdigest(),
+            'rows_requiring_conversion':len(prior['packages'])-count,
+            'historical_327_checkpoint_preserved_separately':True,
+            'converter_identity_verified_equal':True,
             'current_converter_identity_sha256':
             __import__('hashlib').sha256(json.dumps(inventory['converter_identity'],sort_keys=True,
             separators=(',',':')).encode()).hexdigest()},sort_keys=True))
@@ -453,8 +478,8 @@ jobs:
             --inventory "$work/scaled-current-closures.json" \
             --lane-manifest "$work/lanes/lanes-x86_64.json" \
             --lanes-dir "$work/lanes" \
-            --prior-checkpoint "$work/prior-resume/prior-checkpoint.json" \
-            --prior-cache "$work/prior-resume/cache" \
+            --prior-checkpoint "$RUNNER_TEMP/x86-current-stage-resume/prior-checkpoint.json" \
+            --prior-cache "$RUNNER_TEMP/x86-current-stage-resume/cache" \
             --work-root "$work/work-x86_64" \
             --checkpoint-root "$work/checkpoints-x86_64"
       - name: Convert all exact historical x86 dependency lanes
@@ -585,16 +610,17 @@ jobs:
               item['qualification_lane']=lane
               rows.append(item)
           if not rows: raise SystemExit('no staged RPMs are represented by the exact checkpoint')
-          rebuilt={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']) for r in rows}
+          staged_identities={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']) for r in rows}
           expected={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']) for r in old['packages']}
-          if not expected.issubset(rebuilt):
-            raise SystemExit(f'exact historical RPM identities missing from rebuilt outputs: {len(expected-rebuilt)}')
+          if not expected.issubset(staged_identities):
+            raise SystemExit(f'exact historical RPM identities missing from staged outputs: {len(expected-staged_identities)}')
           prior_expected={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
             for r in previous['packages']}
-          stale_source_keys={r['identity'] for r in inventory.get('stale_checkpoint_rows',[])}
-          current_source_prior={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
-            for r in previous['packages']
-            if '/'.join((r['source'],r['name'],r['version'],r['architecture'])) not in stale_source_keys}
+          current_prior_closures=json.load(open(work/'current-prior-closures.json'))
+          current_closure_identities={(r['source'],r['name'],r['version'],r['architecture'],
+            r.get('sha256',r.get('deb_sha256'))) for closure in current_prior_closures['root_closures']
+            for r in closure['package_identities']}
+          current_source_prior=prior_expected & current_closure_identities
           active_keys=set(scaled.get('verified_prior_conversion_keys',[]))
           selected_manifest=json.load(open(work/'selected-lane-manifest.json'))
           selected_keys={key for lane in selected_manifest['lanes'] for key in lane['conversion_keys']}
@@ -604,23 +630,31 @@ jobs:
           selected_current_prior={
             (r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
             for r in previous['packages']
-            if '/'.join((r['source'],r['name'],r['version'],r['architecture'])) not in stale_source_keys
+            if (r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256']) in current_source_prior
             and seed.conversion_key(r,current_converter) in selected_keys}
           stale_prior=prior_expected-current_source_prior
-          exact_cache_reuse=len(active_keys)
-          rebuilt_selected_prior=selected_current_prior & rebuilt
+          included_selected_prior=selected_current_prior & staged_identities
           if len(prior_expected)!=327 or len(current_source_prior)!=325 or len(stale_prior)!=2:
             raise SystemExit(f'prior/source identity accounting mismatch: {len(prior_expected)}/{len(current_source_prior)}/{len(stale_prior)}')
-          if exact_cache_reuse != 0:
-            raise SystemExit(f'converter identity changed but {exact_cache_reuse} old conversion keys were reusable')
-          if len(selected_current_prior)!=len(rebuilt_selected_prior):
-            raise SystemExit(f'selected current source identities were not rebuilt under current converter: '
-                             f'{len(selected_current_prior)}/{len(rebuilt_selected_prior)}')
+          if len(selected_current_prior)!=len(included_selected_prior):
+            raise SystemExit(f'selected current source identities were not included in staged output: '
+                             f'{len(selected_current_prior)}/{len(included_selected_prior)}')
+          staged_conversion_keys={seed.conversion_key(row,current_converter) for row in rows}
+          exact_cached_keys=staged_conversion_keys & set(inventory.get('verified_prior_conversion_keys',[]))
+          net_new_keys=staged_conversion_keys-set(inventory.get('verified_prior_conversion_keys',[]))
+          exact_cache_reuse=len(exact_cached_keys)
+          if exact_cache_reuse != len(staged_conversion_keys & active_keys):
+            raise SystemExit('staged cache reuse differs from active current-root cache accounting')
+          if exact_cache_reuse < 1:
+            raise SystemExit('the pinned current-converter cache was not reused in selected output')
+          if len(net_new_keys)!=scale['new_unique_conversion_count']:
+            raise SystemExit(f'net-new conversion accounting mismatch: staged={len(net_new_keys)}, '
+                             f'selected={scale["new_unique_conversion_count"]}')
           stale_report={'schema':1,'arch':'x86_64','reason':'signed source index or converter identity changed since prior immutable qualification',
             'previous_qualified_count':len(prior_expected),
             'still_current_source_identity_count':len(current_source_prior),
             'exact_converter_cache_reuse_count':exact_cache_reuse,
-            'selected_current_source_identities_rebuilt_count':len(rebuilt_selected_prior),
+            'selected_current_source_identities_included_count':len(included_selected_prior),
             'unselected_current_source_identities_preserved_only_in_prior_artifact_count':
               len(current_source_prior-selected_current_prior),
             'stale_historical_count':len(stale_prior),
@@ -631,10 +665,11 @@ jobs:
             'converter_identity':saved['converter_sha256'],'source_snapshots':saved['source_snapshots'],
             'package_count':len(rows),'packages':sorted(rows,key=lambda x:(x['source'],x['name'],x['version']))}
           destination.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'package_count':len(rows),'historical_identities_rebuilt':len(expected),
+          print(json.dumps({'package_count':len(rows),'historical_identities_included':len(expected),
             'current_source_identity_matches':len(current_source_prior),
-            'exact_converter_cache_reuse':exact_cache_reuse,
-            'selected_current_source_identities_rebuilt':len(rebuilt_selected_prior),
+            'exact_converter_cache_reuse':len(exact_cached_keys),
+            'actual_net_new_conversions':len(net_new_keys),
+            'selected_current_source_identities_included':len(included_selected_prior),
             'unselected_current_source_identities_retained_only_in_prior_artifact':
               len(current_source_prior-selected_current_prior),
             'stale_prior_identities_retained_only_in_prior_immutable_artifact':len(stale_prior),

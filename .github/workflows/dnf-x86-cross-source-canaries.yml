@@ -216,8 +216,35 @@ jobs:
             TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
               --assumeyes --disablerepo='*' --enablerepo="$enabled" install "$name" \
               2>&1 | tee "$out/$name-install.txt"
-            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -V "$name" \
-              | tee "$out/$name-rpm-verify.txt"
+            verify_status=0
+            if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -V "$name" \
+                > "$out/$name-rpm-verify.txt" 2>&1; then
+              verify_status=0
+            else
+              verify_status=$?
+            fi
+            cat "$out/$name-rpm-verify.txt"
+            python3 - "$out/$name-rpm-verify.txt" "$verify_status" <<'PY'
+          import json,sys
+          rows=[line for line in open(sys.argv[1]) if line.strip()]
+          bad=[]; owner_group=[]
+          for line in rows:
+            code=line[:9]
+            if len(code)!=9:
+              bad.append(line.rstrip()); continue
+            unexpected=[(index,char) for index,char in enumerate(code)
+              if char!='.' and index not in {5,6}]
+            if unexpected: bad.append(line.rstrip())
+            elif code[5:7]!='..': owner_group.append(line.rstrip())
+          if bad: raise SystemExit('RPM payload verification mismatch beyond PRoot uid/gid mapping: '+bad[0])
+          if int(sys.argv[2]) not in {0,1}:
+            raise SystemExit(f'unexpected rpm -V exit status: {sys.argv[2]}')
+          if int(sys.argv[2]) == 1 and not owner_group:
+            raise SystemExit('rpm -V returned failure without an allowed PRoot uid/gid-only difference')
+          print(json.dumps({'rpm_verify_lines':len(rows),
+            'prout_uid_gid_only_differences':len(owner_group),
+            'content_mode_size_link_capability_mismatches':0},sort_keys=True))
+          PY
             python3 "$snapshotter" "$out/$name-baseline-after-install.json" "$prefix" \
               "$out/$name-baseline-before.json"
             case "$name" in
