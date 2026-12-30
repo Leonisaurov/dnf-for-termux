@@ -20,6 +20,22 @@
       "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/opt (0755 versus 0700)."
     },
     {
+      "source": "termux-tur",
+      "name": "libexttextcat",
+      "version": "3.4.7",
+      "architecture": "x86_64",
+      "sha256": "a92e564d323d30c90672049f6993101e14df1001d3b99a9f346243b9d7b3aec9",
+      "reason": "Exact shared file payload conflict with termux-main libexttextcat 3.4.9 at ten paths; keep the current main identity."
+    },
+    {
+      "source": "termux-tur",
+      "name": "libexttextcat-static",
+      "version": "3.4.7",
+      "architecture": "x86_64",
+      "sha256": "816620bc32515ebe6f7a78d86c6f991b27e5a252499ae7da7d4c2b2ae0ced47c",
+      "reason": "Exact shared archive and libtool payload conflict with termux-main libexttextcat-static 3.4.9; keep the current main identity."
+    },
+    {
       "source": "termux-x11",
       "name": "supertux-data",
       "version": "0.7.0.2+really0.7.0.1",
