@@ -29,7 +29,8 @@ def lane_schedule_path(manifest_path: Path, lane: dict) -> Path:
 
 def execute(manifest_path: Path, lane_id: str, arch: str, work_root: Path,
             out_root: Path, checkpoint_root: Path, batch_ids: list[str],
-            config: Path | None = None) -> list[dict]:
+            config: Path | None = None,
+            source_snapshot_dir: Path | None = None) -> list[dict]:
     manifest_path = manifest_path.resolve()
     manifest = json.loads(manifest_path.read_text())
     if manifest.get("arch") != arch:
@@ -53,13 +54,17 @@ def execute(manifest_path: Path, lane_id: str, arch: str, work_root: Path,
         lane_id, work_root.resolve(), out_root.resolve(), checkpoint_root.resolve()
     )
     config = (config or ROOT / "config/termux-apt-sources.json").resolve()
+    snapshot_kwargs = ({"source_snapshot_dir": source_snapshot_dir}
+                       if source_snapshot_dir is not None else {})
     return [PIPELINE.run_batch(config, schedule_path, batch_id, arch,
-                               work, output, checkpoint) for batch_id in batch_ids]
+                               work, output, checkpoint, **snapshot_kwargs)
+            for batch_id in batch_ids]
 
 
 def execute_resumable(manifest_path: Path, lane_id: str, arch: str, work_root: Path,
                       out_root: Path, checkpoint_root: Path, batch_ids: list[str],
-                      config: Path | None = None) -> tuple[list[dict], list[dict]]:
+                      config: Path | None = None,
+                      source_snapshot_dir: Path | None = None) -> tuple[list[dict], list[dict]]:
     """Execute every selected batch and preserve independent successes after a blocker."""
     manifest_path = manifest_path.resolve()
     manifest = json.loads(manifest_path.read_text())
@@ -84,6 +89,8 @@ def execute_resumable(manifest_path: Path, lane_id: str, arch: str, work_root: P
         lane_id, work_root.resolve(), out_root.resolve(), checkpoint_root.resolve()
     )
     config = (config or ROOT / "config/termux-apt-sources.json").resolve()
+    snapshot_kwargs = ({"source_snapshot_dir": source_snapshot_dir}
+                       if source_snapshot_dir is not None else {})
     original = PIPELINE.CANARY.source_packages
     verified = {}
 
@@ -102,7 +109,7 @@ def execute_resumable(manifest_path: Path, lane_id: str, arch: str, work_root: P
         for batch_id in batch_ids:
             try:
                 result = PIPELINE.run_batch(config, schedule_path, batch_id, arch,
-                                            work, output, checkpoint)
+                                            work, output, checkpoint, **snapshot_kwargs)
             except expected_errors as error:
                 failure = {"batch_id": batch_id, "error_type": type(error).__name__,
                            "error": str(error), "packages": batches[batch_id].get("packages", [])}
@@ -130,6 +137,8 @@ def main() -> int:
     parser.add_argument("--out-root", type=Path, required=True)
     parser.add_argument("--checkpoint-root", type=Path, required=True)
     parser.add_argument("--config", type=Path)
+    parser.add_argument("--source-snapshot-dir", type=Path,
+                        help="use the exact signed index pairs captured by inventory planning")
     parser.add_argument("--continue-on-batch-error", action="store_true")
     parser.add_argument("--failure-report", type=Path)
     args = parser.parse_args()
@@ -153,7 +162,8 @@ def main() -> int:
     if args.continue_on_batch_error:
         results, failures = execute_resumable(
             args.plan_manifest, lane_id, args.arch, args.work_root,
-            args.out_root, args.checkpoint_root, batch_ids, args.config
+            args.out_root, args.checkpoint_root, batch_ids, args.config,
+            args.source_snapshot_dir.resolve() if args.source_snapshot_dir else None
         )
         report = {"schema": 1, "arch": args.arch, "lane_id": lane_id,
                   "batch_count": len(batch_ids), "completed_batch_count": len(results),
@@ -167,7 +177,8 @@ def main() -> int:
             return 1
     else:
         results = execute(args.plan_manifest, lane_id, args.arch, args.work_root,
-                          args.out_root, args.checkpoint_root, batch_ids, args.config)
+                          args.out_root, args.checkpoint_root, batch_ids, args.config,
+                          args.source_snapshot_dir.resolve() if args.source_snapshot_dir else None)
         for result in results:
             print(json.dumps(result, sort_keys=True))
     return 0

@@ -50,7 +50,7 @@ def fetch(url: str) -> bytes:
 
 
 def verified_release(source_id: str, source: dict, arch: str,
-                     config_dir: Path) -> dict:
+                     config_dir: Path, signed_payload: bytes | None = None) -> dict:
     if arch not in source["architectures"]:
         raise CanaryError(f"{source_id}: architecture {arch} is not declared")
     key = config_dir / source["key_file"]
@@ -58,7 +58,7 @@ def verified_release(source_id: str, source: dict, arch: str,
         raise CanaryError(f"{source_id}: pinned public key is missing: {key}")
     base = source["base_url"].rstrip("/")
     release_url = f"{base}/dists/{source['distribution']}/InRelease"
-    signed = fetch(release_url)
+    signed = signed_payload if signed_payload is not None else fetch(release_url)
     with tempfile.TemporaryDirectory(prefix="dnf-termux-source-gpg-") as temp:
         home = Path(temp) / "gnupg"
         home.mkdir(mode=0o700)
@@ -134,28 +134,62 @@ def verified_release(source_id: str, source: dict, arch: str,
 
 
 def source_packages(source_id: str, source: dict, arch: str,
-                    config_dir: Path) -> tuple[list[dict], dict]:
+                    config_dir: Path, snapshot_dir: Path | None = None,
+                    require_existing_snapshot: bool = False) -> tuple[list[dict], dict]:
     # Repositories can publish a new signed InRelease and Packages object while
     # these two HTTP requests are in flight. Retry the complete authenticated
     # pair a small number of times; every accepted index still has to match the
     # digest and size from its own pinned-key-verified InRelease.
+    cached_release = cached_index = None
+    release_path = index_path = None
+    if snapshot_dir is not None:
+        source_snapshot = snapshot_dir / source_id
+        release_path, index_path = source_snapshot / "InRelease", source_snapshot / "Packages"
+        if require_existing_snapshot and not source_snapshot.is_dir():
+            raise CanaryError(f"{source_id}: pinned signed source snapshot directory is missing")
+        if release_path.is_symlink() or index_path.is_symlink():
+            raise CanaryError(f"{source_id}: source snapshot files must not be symlinks")
+        release_exists, index_exists = release_path.is_file(), index_path.is_file()
+        if require_existing_snapshot and not (release_exists and index_exists):
+            raise CanaryError(f"{source_id}: pinned signed InRelease/Packages files are missing")
+        if release_exists != index_exists:
+            raise CanaryError(f"{source_id}: incomplete signed source snapshot on disk")
+        if release_exists:
+            cached_release, cached_index = release_path.read_bytes(), index_path.read_bytes()
+
     mismatch = False
-    for _attempt in range(3):
-        verified = verified_release(source_id, source, arch, config_dir)
+    attempts = 1 if cached_release is not None else 3
+    for _attempt in range(attempts):
+        signed_release = cached_release if cached_release is not None else fetch(
+            f"{source['base_url'].rstrip('/')}/dists/{source['distribution']}/InRelease")
+        verified = verified_release(source_id, source, arch, config_dir, signed_payload=signed_release)
         index_url = (
             f"{source['base_url'].rstrip('/')}/dists/{source['distribution']}/"
             f"{verified['index_relative_path']}"
         )
-        index = fetch(index_url)
+        index = cached_index if cached_index is not None else fetch(index_url)
         if len(index) == verified["index_size"] and sha256_bytes(index) == verified["index_sha256"]:
+            if snapshot_dir is not None and cached_release is None:
+                source_snapshot = snapshot_dir / source_id
+                source_snapshot.mkdir(parents=True, exist_ok=True)
+                temporary_release = release_path.with_name("InRelease.tmp")
+                temporary_index = index_path.with_name("Packages.tmp")
+                temporary_release.write_bytes(signed_release)
+                temporary_index.write_bytes(index)
+                temporary_release.replace(release_path)
+                temporary_index.replace(index_path)
             break
         mismatch = True
+        if cached_release is not None:
+            break
     else:
         if mismatch:
             raise CanaryError(
                 f"{source_id}: Packages does not match signed InRelease after 3 fresh pairs"
             )
         raise CanaryError(f"{source_id}: cannot obtain signed Packages index")
+    if mismatch and cached_release is not None:
+        raise CanaryError(f"{source_id}: pinned Packages does not match pinned signed InRelease")
     try:
         records = APT.parse_deb822(index.decode("utf-8", errors="strict"))
     except (UnicodeError, APT.ConversionError) as error:

@@ -57,7 +57,8 @@ def package_key(source: str, package: dict) -> str:
 
 def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
               work: Path, output: Path, checkpoint_path: Path,
-              roll_forward: bool = False) -> dict:
+              roll_forward: bool = False,
+              source_snapshot_dir: Path | None = None) -> dict:
     config = json.loads(config_path.read_text())
     plan = json.loads(plan_path.read_text())
     sources = config["sources"]
@@ -87,9 +88,15 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
     plan_hash = canonical_hash(plan)
     indexes, verifications, snapshots = {}, {}, {}
     for source_id in plan["source_ids"]:
-        records, verified = CANARY.source_packages(
-            source_id, sources[source_id], arch, config_path.parent
-        )
+        if source_snapshot_dir is None:
+            records, verified = CANARY.source_packages(
+                source_id, sources[source_id], arch, config_path.parent
+            )
+        else:
+            records, verified = CANARY.source_packages(
+                source_id, sources[source_id], arch, config_path.parent,
+                snapshot_dir=source_snapshot_dir, require_existing_snapshot=True
+            )
         indexes[source_id] = records
         verifications[source_id] = verified
         snapshots[source_id] = {
@@ -121,7 +128,14 @@ def run_batch(config_path: Path, plan_path: Path, batch_id: str, arch: str,
         converter_changed = checkpoint.get("converter_sha256") != converter_hashes
         snapshots_changed = checkpoint.get("source_snapshots") != snapshots
         if (converter_changed or snapshots_changed) and not roll_forward:
-            raise PipelineError("signed source snapshot or converter changed; use --roll-forward to create a new checkpoint generation")
+            reasons = []
+            if snapshots_changed:
+                reasons.append("signed source snapshots changed")
+            if converter_changed:
+                reasons.append("converter identity changed")
+            raise PipelineError(
+                "; ".join(reasons) + "; use --roll-forward to create a new checkpoint generation"
+            )
         if converter_changed or snapshots_changed:
             previous_rows = checkpoint.get("packages", {})
             retained = {}
@@ -335,15 +349,19 @@ def main() -> int:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--roll-forward", action="store_true",
                         help="verify the new signed snapshots, then start a new checkpoint generation")
+    parser.add_argument("--source-snapshot-dir", type=Path,
+                        help="use the exact signed index pairs captured by planning")
     args = parser.parse_args()
     args.config = args.config.resolve()
     args.plan = args.plan.resolve()
     args.work = args.work.resolve()
     args.out = args.out.resolve()
     args.checkpoint = args.checkpoint.resolve()
+    args.source_snapshot_dir = args.source_snapshot_dir.resolve() if args.source_snapshot_dir else None
     try:
         result = run_batch(args.config, args.plan, args.batch, args.arch,
-                           args.work, args.out, args.checkpoint, args.roll_forward)
+                           args.work, args.out, args.checkpoint, args.roll_forward,
+                           args.source_snapshot_dir)
     except (PipelineError, CANARY.CanaryError, APT.ConversionError, OSError,
             KeyError, ValueError, json.JSONDecodeError) as error:
         print(f"apt-source-pipeline: {error}", file=sys.stderr)

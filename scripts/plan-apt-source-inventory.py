@@ -207,7 +207,8 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
                    max_deb_bytes: int = 1048576, checkpoint_path: Path | None = None,
                    cache_root: Path | None = None,
                    max_single_package_bytes: int = 8388608,
-                   max_job_deb_bytes: int = 67108864) -> dict:
+                   max_job_deb_bytes: int = 67108864,
+                   source_snapshot_dir: Path | None = None) -> dict:
     if max_packages < 1 or max_deb_bytes < 1 or max_single_package_bytes < max_deb_bytes:
         raise ValueError("caps must be positive and singleton cap must be >= normal batch cap")
     if max_job_deb_bytes < max_single_package_bytes:
@@ -216,7 +217,15 @@ def plan_inventory(config_path: Path, arch: str, max_packages: int = 16,
     sources = config["sources"]
     indexes, verified, snapshots, pipeline_snapshots = {}, {}, {}, {}
     for source_id in sorted(sources):
-        packages, proof = CANARY.source_packages(source_id, sources[source_id], arch, config_path.parent)
+        if source_snapshot_dir is None:
+            packages, proof = CANARY.source_packages(
+                source_id, sources[source_id], arch, config_path.parent
+            )
+        else:
+            packages, proof = CANARY.source_packages(
+                source_id, sources[source_id], arch, config_path.parent,
+                snapshot_dir=source_snapshot_dir
+            )
         indexes[source_id], verified[source_id] = packages, proof
         snapshot_identity = {
             "source": source_id, "arch": arch,
@@ -500,6 +509,8 @@ def main() -> int:
                         help="larger signed DEBs get their own singleton stage")
     parser.add_argument("--max-job-deb-bytes", type=int, default=67108864,
                         help="maximum cumulative planned DEB payload for one job")
+    parser.add_argument("--source-snapshot-dir", type=Path,
+                        help="persist the exact signed InRelease/Packages pair used for planning")
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--cache-root", type=Path)
     parser.add_argument("--out", type=Path, required=True)
@@ -508,7 +519,8 @@ def main() -> int:
                             args.max_deb_bytes,
                             args.checkpoint.resolve() if args.checkpoint else None,
                             args.cache_root.resolve() if args.cache_root else None,
-                            args.max_single_package_bytes, args.max_job_deb_bytes)
+                            args.max_single_package_bytes, args.max_job_deb_bytes,
+                            args.source_snapshot_dir.resolve() if args.source_snapshot_dir else None)
     PIPELINE.atomic_json(args.out.resolve(), result)
     print(json.dumps(result["totals"], sort_keys=True))
     for source_id, counts in sorted(result["source_counts"].items()):

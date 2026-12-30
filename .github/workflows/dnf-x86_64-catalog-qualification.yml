@@ -195,7 +195,9 @@ jobs:
             --arch x86_64 --max-deb-bytes 1048576 --max-single-package-bytes 536870912 \
             --max-job-deb-bytes 536870912 \
             --checkpoint "$work/prior-resume/prior-checkpoint.json" \
-            --cache-root "$work/prior-resume/cache" --out "$work/inventory-x86_64.json"
+            --cache-root "$work/prior-resume/cache" \
+            --source-snapshot-dir "$work/source-index-snapshots" \
+            --out "$work/inventory-x86_64.json"
           python3 - "$work/inventory-x86_64.json" "$work/prior-resume/prior-checkpoint.json" <<'PY'
           import json,sys
           inventory=json.load(open(sys.argv[1]))
@@ -468,6 +470,7 @@ jobs:
               --lane-id "$lane_id" --arch x86_64 --all-batches \
               --work-root "$work/work-x86_64" --out-root "$work/out-x86_64" \
               --checkpoint-root "$work/checkpoints-x86_64" \
+            --source-snapshot-dir "$work/source-index-snapshots" \
               --continue-on-batch-error --failure-report "$report" \
               | tee -a "$work/conversion.log"
             reports+=("$report")
@@ -662,6 +665,7 @@ jobs:
             config/termux-bootstrap-owned-directories-x86_64.txt \
             config/termux-bootstrap-shared-directories-x86_64.tsv \
             config/termux-x86-coinstall-directory-conflicts.json "$bundle/state/"
+          cp -a "$work/source-index-snapshots" "$bundle/state/"
           for file in lane-selection.json selected-lane-manifest.json \
                       current-prior-closure-rebind.json source-directory-conflict-scan.json; do
             cp "$work/$file" "$bundle/state/"

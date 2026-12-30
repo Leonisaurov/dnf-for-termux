@@ -189,7 +189,7 @@ class SourcePolicyTests(unittest.TestCase):
             records, proof = canary.source_packages("termux-main", CONFIG["sources"]["termux-main"],
                                                     "aarch64", ROOT / "config")
         self.assertEqual(release.call_count, 2)
-        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_count, 4)
         self.assertEqual(records[0]["Package"], "example")
         self.assertEqual(proof["index_sha256"], hashlib.sha256(index).hexdigest())
 
@@ -203,7 +203,40 @@ class SourcePolicyTests(unittest.TestCase):
                 canary.source_packages("termux-main", CONFIG["sources"]["termux-main"],
                                         "aarch64", ROOT / "config")
         self.assertEqual(release.call_count, 3)
-        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(fetch.call_count, 6)
+
+    def test_source_index_snapshot_is_persisted_and_reused_without_network_refresh(self):
+        index = ("Package: example\nVersion: 1.0\nArchitecture: aarch64\n"
+                 "Filename: pool/example.deb\nSHA256: " + "a" * 64 + "\n\n").encode()
+        signed_release = b"exact signed release bytes"
+        verified = {"index_relative_path": "main/binary-aarch64/Packages",
+                    "index_size": len(index), "index_sha256": hashlib.sha256(index).hexdigest(),
+                    "inrelease_sha256": hashlib.sha256(signed_release).hexdigest(),
+                    "key_fingerprint": "a" * 40}
+        with tempfile.TemporaryDirectory() as temp:
+            snapshots = Path(temp) / "source-snapshots"
+            with patch.object(canary, "verified_release", return_value=verified), \
+                 patch.object(canary, "fetch", side_effect=[signed_release, index]) as fetch:
+                records, _proof = canary.source_packages(
+                    "termux-main", CONFIG["sources"]["termux-main"], "aarch64",
+                    ROOT / "config", snapshot_dir=snapshots)
+            self.assertEqual(records[0]["Package"], "example")
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual((snapshots / "termux-main" / "InRelease").read_bytes(), signed_release)
+            self.assertEqual((snapshots / "termux-main" / "Packages").read_bytes(), index)
+            with patch.object(canary, "verified_release", return_value=verified), \
+                 patch.object(canary, "fetch", side_effect=AssertionError("unexpected network refresh")):
+                reused, _proof = canary.source_packages(
+                    "termux-main", CONFIG["sources"]["termux-main"], "aarch64",
+                    ROOT / "config", snapshot_dir=snapshots, require_existing_snapshot=True)
+            self.assertEqual(reused[0]["Package"], "example")
+
+    def test_pipeline_snapshot_mode_fails_closed_when_snapshot_is_missing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(canary.CanaryError, "snapshot directory is missing"):
+                canary.source_packages("termux-main", CONFIG["sources"]["termux-main"],
+                    "aarch64", ROOT / "config", snapshot_dir=Path(temp) / "missing",
+                    require_existing_snapshot=True)
 
     def test_dependency_closure_fails_on_equal_priority_conflict(self):
         source = dict(CONFIG["sources"]["termux-x11"])

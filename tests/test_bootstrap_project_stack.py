@@ -105,10 +105,12 @@ class BootstrapWiringTests(unittest.TestCase):
         for required in (
             "source-manifest-signed.json", "x86-catalog-public.asc",
             "unsigned-cache", "checkpoints", "qualification-status.json",
+            "source-index-snapshots",
             "'runtime_status':'not_yet_run'", "'release_status':'not_released'",
         ):
             self.assertIn(required, staging)
         self.assertNotIn("x86-fixture-gpg", staging)
+        self.assertGreaterEqual(workflow.count("--source-snapshot-dir \"$work/source-index-snapshots\""), 2)
 
     def test_dbus_ipc_failure_does_not_skip_undo_or_coinstall_and_remains_red(self):
         workflow = (ROOT / ".github/workflows/dnf-x86_64-catalog-qualification.yml").read_text()
