@@ -593,6 +593,7 @@ jobs:
           previous=json.load(open(sys.argv[6])); rows=[]
           inventory=json.load(open(work/'inventory-x86_64.json'))
           scaled=json.load(open(work/'scaled-current-closures.json'))
+          scaled_selection=json.load(open(work/'scaled-root-selection.json'))
           lane_ids=choice['all_lane_ids']
           for lane in lane_ids:
             checkpoint=work/'checkpoints-x86_64'/f'{lane}.json'
@@ -650,9 +651,9 @@ jobs:
             raise SystemExit('staged cache reuse differs from active current-root cache accounting')
           if exact_cache_reuse < 1:
             raise SystemExit('the pinned current-converter cache was not reused in selected output')
-          if len(net_new_keys)!=scale['new_unique_conversion_count']:
+          if len(net_new_keys)!=scaled_selection['new_unique_conversion_count']:
             raise SystemExit(f'net-new conversion accounting mismatch: staged={len(net_new_keys)}, '
-                             f'selected={scale["new_unique_conversion_count"]}')
+                             f'selected={scaled_selection["new_unique_conversion_count"]}')
           stale_report={'schema':1,'arch':'x86_64','reason':'signed source index or converter identity changed since prior immutable qualification',
             'previous_qualified_count':len(prior_expected),
             'still_current_source_identity_count':len(current_source_prior),
