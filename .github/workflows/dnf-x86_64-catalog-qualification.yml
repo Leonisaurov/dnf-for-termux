@@ -6,6 +6,7 @@ on:
       - feat/x86-catalog-policy-2026-12-29
       - qualify/x86-directory-policy-2026-12-29
       - qualify/x86-coinstall-directory-policy-2026-12-29
+      - qualify/x86-coinstall-persist-2026-12-29
     paths:
       - .github/workflows/dnf-x86_64-catalog-qualification.yml
       - .github/scripts/restore-bootstrap-symlinks.py
