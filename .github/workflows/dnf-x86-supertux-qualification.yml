@@ -322,6 +322,35 @@ jobs:
           runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install supertux \
             2>&1 | tee "$RUNNER_TEMP/supertux-install.txt"
           runtime_run "$store" rpm -q vulkan-loader-generic | tee "$RUNNER_TEMP/supertux-selected-vulkan-provider.txt"
+          runtime_run "$store" sh -c '
+            printf "scriptlet probe PATH=%s\n" "$PATH"
+            for pair in \
+              "glib glib-compile-schemas" \
+              "gdk-pixbuf gdk-pixbuf-query-loaders" \
+              "shared-mime-info update-mime-database" \
+              "desktop-file-utils update-desktop-database" \
+              "gtk-update-icon-cache gtk-update-icon-cache" \
+              "gtk3 gtk-query-immodules-3.0" \
+              "perl cpan"; do
+              set -- $pair; pkg="$1"; cmd="$2"
+              printf "command=%s package=%s " "$cmd" "$pkg"
+              if command -v "$cmd" >/dev/null 2>&1; then
+                printf "PATH-resolves=%s\n" "$(command -v "$cmd")"
+                continue
+              fi
+              files="$(rpm -ql "$pkg" 2>/dev/null | while IFS= read -r path; do
+                if [ "${path##*/}" = "$cmd" ]; then printf "%s\n" "$path"; fi
+              done)"
+              if [ -z "$files" ]; then
+                echo "absent-from-package-file-list"
+              else
+                for path in $files; do
+                  if [ -x "$path" ]; then echo "present-executable-outside-PATH=$path";
+                  else echo "present-but-not-executable=$path"; fi
+                done
+              fi
+            done
+          ' | tee "$RUNNER_TEMP/supertux-scriptlet-command-probe.txt"
           runtime_run "$store" rpm -ql supertux | tee "$RUNNER_TEMP/supertux-rpm-file-list.txt"
           tux_bin="$(awk 'tolower($0) ~ /tux/' \
             "$RUNNER_TEMP/supertux-rpm-file-list.txt" | while IFS= read -r path; do
@@ -336,10 +365,11 @@ jobs:
           runtime_run "$store" "$tux_bin" --version \
             | tee "$RUNNER_TEMP/supertux-execution.txt"
           runtime_run "$store" rpm -ql supertux-data | tee "$RUNNER_TEMP/supertux-data-rpm-file-list.txt"
-          data_file="$(awk 'index($0,"/share/games/")' "$RUNNER_TEMP/supertux-data-rpm-file-list.txt" \
-            | while IFS= read -r path; do
-                if runtime_run "$store" test -f "$path"; then printf '%s\n' "$path"; break; fi
-              done)"
+          mapfile -t data_paths < <(awk 'index($0,"/share/games/")' "$RUNNER_TEMP/supertux-data-rpm-file-list.txt")
+          data_file=""
+          for path in "${data_paths[@]}"; do
+            if runtime_run "$store" test -f "$path"; then data_file="$path"; break; fi
+          done
           test -n "$data_file"
           printf '%s\n' "$data_file" | tee "$RUNNER_TEMP/supertux-data-file.txt"
           runtime_run "$store" test -f "$data_file"
@@ -428,6 +458,11 @@ jobs:
           }
           run_order "$RUNNER_TEMP/supertux-order-a" supertux-first supertux vulkan-loader-generic -- fortune
           run_order "$RUNNER_TEMP/supertux-order-b" fortune-first fortune -- supertux vulkan-loader-generic
+          if grep -Eq '\[RPM\]: [0-9]+ elements failed, [1-9][0-9]* scripts failed' \
+            "$RUNNER_TEMP/supertux-install.txt"; then
+            echo 'FAIL: SuperTux transaction completed with failed RPM scriptlets; inspect the PATH/package ownership probe. No clean-install claim.'
+            exit 1
+          fi
       - name: Upload immutable SuperTux test artifacts
         if: always()
         uses: actions/upload-artifact@v4
