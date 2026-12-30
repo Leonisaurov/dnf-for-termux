@@ -252,6 +252,10 @@ jobs:
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
           rm -f "$prefix/SYMLINKS.txt"
           source_helper="$RUNNER_TEMP/netcat-build/dpkg-control-extract/data/data/com.termux/files/usr/bin/update-alternatives"
+          for rel in /bin/update-alternatives /lib/libmd.so.0 /share/LICENSES/GPL-2.0.txt; do
+            printf '%s\t%s\n' "$rel" "$(path_state "$prefix$rel")" \
+              | tee -a "$RUNNER_TEMP/netcat-artifact/base-capability-paths.txt"
+          done
           cmp "$source_helper" "$prefix/bin/update-alternatives"
           test -e "$prefix/lib/libmd.so.0"
           test -e "$prefix/share/LICENSES/GPL-2.0.txt"
