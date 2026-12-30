@@ -112,13 +112,14 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertNotIn("x86-fixture-gpg", staging)
         self.assertGreaterEqual(workflow.count("--source-snapshot-dir \"$work/source-index-snapshots\""), 2)
 
-    def test_dbus_ipc_failure_does_not_skip_undo_or_coinstall_and_remains_red(self):
+    def test_known_proot_dbus_ipc_failure_is_not_repeated_but_undo_runs(self):
         workflow = (ROOT / ".github/workflows/dnf-x86_64-catalog-qualification.yml").read_text()
-        dbus = workflow.split("dbus_ipc_status=0", 1)[1]
-        self.assertIn("history undo \"$dbus_history_id\"", dbus)
+        self.assertIn("not-run: prior pinned PRoot AF_UNIX listen returned Permission denied", workflow)
+        self.assertNotIn("dbus-daemon --session --fork", workflow)
+        dbus = workflow.split("not-run: prior pinned PRoot AF_UNIX listen returned Permission denied", 1)[1]
+        self.assertIn('history undo "$dbus_history_id"', dbus)
         self.assertIn("dnf_coinstall install libx11-glibc", dbus)
-        self.assertIn("if [ \"$dbus_ipc_status\" -ne 0 ]; then", dbus)
-        self.assertIn("independent coinstall tests completed", dbus)
+        self.assertIn("D-Bus ListNames remains unqualified", dbus)
 
     def test_staged_stack_verifier_rejects_revision_one_artifact(self):
         with tempfile.TemporaryDirectory() as temp:
