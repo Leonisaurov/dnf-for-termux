@@ -135,7 +135,9 @@ jobs:
           def visit(directory):
             for entry in os.scandir(directory):
               path=Path(entry.path); rel=path.relative_to(root).as_posix()
-              if rel=='var/lib/rpm' or rel.startswith('var/lib/rpm/'): continue
+              mutable_state=('var/lib/rpm','lib/sysimage/libdnf5',
+                'var/lib/dnf/plugins/local/repodata')
+              if any(rel==prefix or rel.startswith(prefix+'/') for prefix in mutable_state): continue
               st=entry.stat(follow_symlinks=False); mode=stat.S_IMODE(st.st_mode)
               if stat.S_ISDIR(st.st_mode): kind='directory'; detail=None
               elif stat.S_ISLNK(st.st_mode): kind='symlink'; detail=os.readlink(path)
