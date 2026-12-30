@@ -213,7 +213,7 @@ jobs:
           if len(prior['packages']) != 327 or source_matches != 325 or len(stale) != 2:
             raise SystemExit(f'prior/source identity accounting changed: prior={len(prior["packages"])}, '
                              f'current={source_matches}, stale={len(stale)}')
-          if changed != ['source_verifier']:
+          if changed != ['pipeline', 'source_verifier']:
             raise SystemExit(f'unexpected converter identity changes; refuse cache rebinding: {changed}')
           if count != 0:
             raise SystemExit(f'converter identity changed but {count} prior cache rows were marked reusable')
@@ -222,7 +222,7 @@ jobs:
           print(json.dumps({'prior_qualified_signed_rows':327,
             'source_identity_matches_current_signed_indexes':source_matches,
             'exact_converter_cache_reuse':count,
-            'selected_current_rows_requiring_rebuild_due_to_verifier_change':source_matches,
+            'selected_current_rows_requiring_rebuild_due_to_converter_change':source_matches,
             'stale_source_identity_rows':stale,
             'historical_signed_and_cache_artifacts_preserved':True,
             'converter_identity_changed_fields':changed,
