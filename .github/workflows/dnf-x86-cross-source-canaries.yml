@@ -57,10 +57,12 @@ jobs:
           key_fpr="$(GNUPGHOME="$gpg_home" gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
           test "$key_fpr" = "$signer"
           GNUPGHOME="$gpg_home" gpg --batch --verify "$manifest.asc" "$manifest"
+          printf 'signed manifest rows=%s signer=%s\n' "$(jq -r '.package_count' "$manifest")" "$signer"
           jq -e '.arch=="x86_64" and .package_count==319 and (.packages|length)==.package_count' "$manifest" >/dev/null
           for selector in 'termux-glibc glibc' 'termux-tur qbe' 'termux-x11 libxkbfile'; do
             read -r source name <<< "$selector"
             count="$(jq --arg s "$source" --arg n "$name" '[.packages[]|select(.source==$s and .name==$n and .target_arch=="x86_64")] | length' "$manifest")"
+            printf 'required identity %s/%s x86_64 rows=%s\n' "$source" "$name" "$count"
             test "$count" = 1
           done
           printf 'verified stage artifact=%s digest=%s manifest_rows=%s signer=%s\n' \
