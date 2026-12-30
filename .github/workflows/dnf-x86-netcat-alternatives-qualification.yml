@@ -102,7 +102,7 @@ jobs:
           test "$(rpm -qp --qf '%{NAME}' "$libmd_rpm")" = libmd
           rpm -qpR "$netcat_rpm" | grep -Fx termux-update-alternatives
           rpm -qp --provides "$helper_rpm" | grep -E '^termux-update-alternatives($| )'
-          rpm -qp --provides "$helper_rpm" | grep -Fx libmd
+          rpm -qpR "$helper_rpm" | grep -Fx libmd
           rpm -qp --provides "$helper_rpm" | grep -Fx termux-licenses
           helper_files="$(rpm -qpl "$helper_rpm")"
           test "$helper_files" = /data/data/com.termux/files/usr/share/doc/termux-update-alternatives/README
@@ -159,8 +159,8 @@ jobs:
             'provider':row('termux-update-alternatives'),'provider_kind':'synthetic-source-derived',
             'source_rows':source_rows,'trigger_package':row('netcat-openbsd'),
             'companion_candidate_rpms':[row('libbsd'),row('libmd'),row('termux-licenses')],
-            'runtime_base_capabilities':['termux-update-alternatives','libmd','termux-licenses'],
-            'dependency_contract':'netcat-openbsd Requires termux-update-alternatives; source-bound marker Provides the exact helper/libmd/license capabilities already present in Termux Runtime'}
+            'runtime_base_capabilities':['termux-update-alternatives','termux-licenses'],
+            'dependency_contract':'netcat-openbsd Requires termux-update-alternatives; source-bound marker Requires libmd and Provides the verified Termux base helper/license capabilities'}
           (work/'provider-companion-manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
           PY
           gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
@@ -257,7 +257,6 @@ jobs:
               | tee -a "$RUNNER_TEMP/netcat-artifact/base-capability-paths.txt"
           done
           cmp "$source_helper" "$prefix/bin/update-alternatives"
-          test -e "$prefix/lib/libmd.so.0"
           test -e "$prefix/share/LICENSES/GPL-2.0.txt"
           sha256sum "$prefix/bin/update-alternatives" | cut -d' ' -f1 \
             > "$RUNNER_TEMP/netcat-artifact/runtime-base-helper-sha256.txt"
@@ -312,6 +311,7 @@ jobs:
             /bin/update-alternatives /etc/alternatives/README
             /share/doc/dpkg/copyright /share/man/man1/update-alternatives.1.gz
             /share/doc/termux-update-alternatives/README
+            /lib/libmd.so.0
           )
           tracked_paths=("${link_paths[@]}" /var/lib/dpkg/alternatives/nc "${provider_payload_paths[@]}")
           for rel in "${link_paths[@]}"; do assert_absent "$prefix$rel"; done
@@ -361,6 +361,7 @@ jobs:
               echo "provider payload missing after install: $rel" >&2; exit 1
             fi
           done
+          test -e "$prefix/lib/libmd.so.0"
           test -e "$prefix/share/doc/dpkg/copyright"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             /data/data/com.termux/files/usr/bin/update-alternatives --query nc \

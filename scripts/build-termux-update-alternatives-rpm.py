@@ -110,7 +110,7 @@ URL: https://github.com/termux/termux-packages
 BuildArch: {arch}
 AutoReqProv: no
 %global __os_install_post %{{nil}}
-Provides: libmd
+Requires: libmd
 Provides: termux-licenses
 
 %description
@@ -125,7 +125,6 @@ helper='{PREFIX}/bin/update-alternatives'
 test -x "$helper" || {{ echo 'Termux base update-alternatives is missing' >&2; exit 1; }}
 actual=$(sha256sum "$helper" | cut -d' ' -f1)
 test "$actual" = '{helper_sha256}' || {{ echo 'Termux base update-alternatives hash mismatch' >&2; exit 1; }}
-test -e '{PREFIX}/lib/libmd.so.0' || {{ echo 'Termux base libmd is missing' >&2; exit 1; }}
 test -e '{PREFIX}/share/LICENSES/GPL-2.0.txt' || {{ echo 'Termux base GPL-2.0 text is missing' >&2; exit 1; }}
 
 %prep
