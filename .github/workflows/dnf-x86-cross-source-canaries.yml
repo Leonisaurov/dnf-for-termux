@@ -1,0 +1,268 @@
+name: DNF x86 signed cross-source canaries
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-cross-source-canaries.yml
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  test-glibc-tur-x11:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      STAGE_ARTIFACT_ID: "18232755468"
+      STAGE_WRAPPER_SHA256: d7bbefa9e1944b65a7aab34a2a9c4fc26232cbd931e8ff3e942b6ddd5fb0fd50
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_WRAPPER_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install verification and runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg jq sqlite3 unzip curl ca-certificates \
+            libtalloc-dev pkg-config libarchive-tools xz-utils python3 python3-rpm
+
+      - name: Download and verify exact signed catalog staging bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/x86-cross-source"
+          stage_zip="$RUNNER_TEMP/x86-catalog-staging.zip"
+          mkdir -p "$out/stage"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${STAGE_ARTIFACT_ID}/zip" > "$stage_zip"
+          printf '%s  %s\n' "$STAGE_WRAPPER_SHA256" "$stage_zip" | sha256sum --check
+          unzip -q "$stage_zip" -d "$out/stage"
+          (cd "$out/stage" && sha256sum --check SHA256SUMS)
+          state="$out/stage/state"
+          key="$state/x86-catalog-public.asc"
+          signer="$(cat "$state/x86-catalog-signer.txt")"
+          manifest="$state/source-manifest-signed.json"
+          test -s "$key" && test -s "$manifest" && test -s "$manifest.asc"
+          gpg_home="$RUNNER_TEMP/x86-cross-gpg"
+          install -d -m 700 "$gpg_home"
+          GNUPGHOME="$gpg_home" gpg --batch --import "$key"
+          key_fpr="$(GNUPGHOME="$gpg_home" gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$key_fpr" = "$signer"
+          GNUPGHOME="$gpg_home" gpg --batch --verify "$manifest.asc" "$manifest"
+          jq -e '.arch=="x86_64" and .package_count>=500 and (.packages|length)==.package_count' "$manifest" >/dev/null
+          for selector in 'termux-glibc glibc' 'termux-tur qbe' 'termux-x11 libxkbfile'; do
+            read -r source name <<< "$selector"
+            count="$(jq --arg s "$source" --arg n "$name" '[.packages[]|select(.source==$s and .name==$n and .target_arch=="x86_64")] | length' "$manifest")"
+            test "$count" = 1
+          done
+          printf 'verified stage artifact=%s digest=%s manifest_rows=%s signer=%s\n' \
+            "$STAGE_ARTIFACT_ID" "$STAGE_WRAPPER_SHA256" \
+            "$(jq -r '.package_count' "$manifest")" "$signer" | tee "$out/stage-identity.txt"
+
+      - name: Build native x86 PRoot and provision pinned Bionic bootstrap
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Prepare exact stage and runtime trust
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/x86-cross-source"
+          bootstrap_outer="$RUNNER_TEMP/bootstrap-x86.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap_outer"
+          printf '%s  %s\n' "$BOOTSTRAP_WRAPPER_SHA256" "$bootstrap_outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bootstrap-x86"
+          unzip -q "$bootstrap_outer" -d "$RUNNER_TEMP/bootstrap-x86"
+          bootstrap_archive="$(find "$RUNNER_TEMP/bootstrap-x86" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$bootstrap_archive"
+          printf '%s  %s\n' "$BOOTSTRAP_INNER_SHA256" "$bootstrap_archive" | sha256sum --check
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/x86-cross-runtime"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          prefix="$store/rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$bootstrap_archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          printf '%s  %s\n' "$BOOTSTRAP_RPMDB_SHA256" "$prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+          test -x "$prefix/bin/bash"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$out/dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$out/dnf5-version.txt"
+          signer="$(cat "$out/stage/state/x86-catalog-signer.txt")"
+          cp "$out/stage/state/x86-catalog-public.asc" "$prefix/tmp/x86-cross-source-public.asc"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/x86-cross-source-public.asc
+          host_rpmdb="$RUNNER_TEMP/x86-cross-host-rpmdb"
+          mkdir -p "$host_rpmdb"
+          rpm --dbpath "$host_rpmdb" --initdb
+          rpm --dbpath "$host_rpmdb" --import "$out/stage/state/x86-catalog-public.asc"
+          printf 'verified signer %s for signed source stage\n' "$signer" | tee "$out/runtime-trust.txt"
+
+      - name: Query download install execute and undo glibc TUR and X11 packages
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/x86-cross-source"
+          stage="$out/stage"
+          manifest="$stage/state/source-manifest-signed.json"
+          store="$RUNNER_TEMP/x86-cross-runtime"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          prefix="$store/rootfs/data/data/com.termux/files/usr"
+          snapshotter="$RUNNER_TEMP/snapshot-baseline.py"
+          cat > "$snapshotter" <<'PY'
+          import hashlib,json,os,stat,sys
+          from pathlib import Path
+          root=Path(sys.argv[2]); rows={}
+          def visit(directory):
+            for entry in os.scandir(directory):
+              path=Path(entry.path); rel=path.relative_to(root).as_posix()
+              if rel=='var/lib/rpm' or rel.startswith('var/lib/rpm/'): continue
+              st=entry.stat(follow_symlinks=False); mode=stat.S_IMODE(st.st_mode)
+              if stat.S_ISDIR(st.st_mode): kind='directory'; detail=None
+              elif stat.S_ISLNK(st.st_mode): kind='symlink'; detail=os.readlink(path)
+              elif stat.S_ISREG(st.st_mode):
+                kind='file'; h=hashlib.sha256()
+                with open(path,'rb') as stream:
+                  for block in iter(lambda:stream.read(1024*1024),b''): h.update(block)
+                detail=h.hexdigest()
+              else: kind='other'; detail=None
+              rows[rel]={'kind':kind,'mode':mode,'uid':st.st_uid,'gid':st.st_gid,'detail':detail}
+              if kind=='directory': visit(path)
+          visit(root)
+          output=Path(sys.argv[1]); output.write_text(json.dumps(rows,sort_keys=True,indent=2)+'\n')
+          if len(sys.argv)>3:
+            before=json.loads(Path(sys.argv[3]).read_text())
+            changed=[p for p,record in before.items() if rows.get(p)!=record]
+            if changed: raise SystemExit('pre-existing prefix paths changed: '+', '.join(changed[:20]))
+          print(f'baseline paths retained unchanged: {len(rows)}')
+          PY
+
+          for selector in 'termux-glibc glibc' 'termux-tur qbe' 'termux-x11 libxkbfile'; do
+            read -r source name <<< "$selector"
+            row="$(jq -c --arg s "$source" --arg n "$name" '[.packages[]|select(.source==$s and .name==$n and .target_arch=="x86_64")][0]' "$manifest")"
+            lane="$(jq -r '.qualification_lane' <<< "$row")"
+            rpm_name="$(jq -r '.rpm_filename' <<< "$row")"
+            rpm_sha="$(jq -r '.rpm_sha256_signed' <<< "$row")"
+            rpm_file="$stage/signed/$lane/$source/$rpm_name"
+            test -s "$rpm_file"
+            printf '%s  %s\n' "$rpm_sha" "$rpm_file" | sha256sum --check
+            rpm --dbpath "$RUNNER_TEMP/x86-cross-host-rpmdb" -K "$rpm_file" | tee "$out/$name-host-signature.txt"
+            grep -F 'signatures OK' "$out/$name-host-signature.txt"
+            expected="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file")"
+            repo_root="$prefix/tmp/x86-cross-$name"
+            mkdir -p "$repo_root"
+            lane_dir="$stage/signed/$lane"
+            mapfile -t repo_sources < <(find "$lane_dir" -mindepth 1 -maxdepth 1 -type d -name 'termux-*' -printf '%f\n' | LC_ALL=C sort)
+            test "${#repo_sources[@]}" -gt 0
+            cp "$out/stage/state/x86-catalog-public.asc" "$repo_root/public.asc"
+            repo_ids=()
+            for repo_source in "${repo_sources[@]}"; do
+              cp -a "$lane_dir/$repo_source" "$repo_root/"
+              repo_id="x86-$name-$repo_source"
+              cat > "$prefix/etc/yum.repos.d/$repo_id.repo" <<EOF
+          [$repo_id]
+          name=$name signed $repo_source lane
+          baseurl=file:///data/data/com.termux/files/usr/tmp/x86-cross-$name/$repo_source
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/x86-cross-$name/public.asc
+          EOF
+              repo_ids+=("$repo_id")
+            done
+            enabled="$(IFS=,; echo "${repo_ids[*]}")"
+            if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$name"; then
+              echo "$name unexpectedly exists in the clean bootstrap" >&2; exit 1
+            fi
+            query_file="$out/$name-repoquery.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$enabled" \
+              repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' "$name" | tee "$query_file"
+            test "$(cat "$query_file")" = "$expected"
+            download_dir="$prefix/tmp/x86-cross-download-$name"
+            mkdir -p "$download_dir"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$enabled" \
+              download --destdir="/data/data/com.termux/files/usr/tmp/x86-cross-download-$name" "$name" \
+              2>&1 | tee "$out/$name-download.txt"
+            downloaded="$(find "$download_dir" -maxdepth 1 -type f -name '*.rpm' -print -quit)"
+            test -n "$downloaded"
+            printf '%s  %s\n' "$rpm_sha" "$downloaded" | sha256sum --check
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort \
+              > "$out/$name-nevra-before.txt"
+            python3 "$snapshotter" "$out/$name-baseline-before.json" "$prefix"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$enabled" install "$name" \
+              2>&1 | tee "$out/$name-install.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -V "$name" \
+              | tee "$out/$name-rpm-verify.txt"
+            python3 "$snapshotter" "$out/$name-baseline-after-install.json" "$prefix" \
+              "$out/$name-baseline-before.json"
+            case "$name" in
+              qbe)
+                exec_status=0
+                if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- qbe -h \
+                    > "$out/qbe-execution.txt" 2>&1; then exec_status=0; else exec_status=$?; fi
+                printf 'qbe -h exit=%s\n' "$exec_status" | tee -a "$out/qbe-execution.txt"
+                test -s "$out/qbe-execution.txt"
+                grep -Ei 'qbe|usage|options' "$out/qbe-execution.txt" >/dev/null
+                ;;
+              glibc)
+                loader="$(rpm -qp --qf '[%{FILENAMES}\n]' "$rpm_file" | awk '/\/ld-linux-x86-64\.so\.2$/ {print; exit}')"
+                test -n "$loader"
+                TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$loader" --version \
+                  | tee "$out/glibc-loader-execution.txt"
+                grep -Ei 'GNU|glibc|version' "$out/glibc-loader-execution.txt" >/dev/null
+                ;;
+              libxkbfile)
+                library="$(rpm -qp --qf '[%{FILENAMES}\n]' "$rpm_file" | awk '/\/libxkbfile\.so([.0-9]*)?$/ {print; exit}')"
+                test -n "$library"
+                TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+                  python3 -c 'import ctypes,sys; ctypes.CDLL(sys.argv[1]); print("loaded",sys.argv[1])' "$library" \
+                  | tee "$out/x11-library-load.txt"
+                grep -F "loaded $library" "$out/x11-library-load.txt"
+                ;;
+            esac
+            history_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+            test -n "$history_id"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$enabled" history undo "$history_id" \
+              2>&1 | tee "$out/$name-undo.txt"
+            if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$name"; then
+              echo "$name remains installed after history undo" >&2; exit 1
+            fi
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort \
+              > "$out/$name-nevra-after-undo.txt"
+            diff -u "$out/$name-nevra-before.txt" "$out/$name-nevra-after-undo.txt"
+            python3 "$snapshotter" "$out/$name-baseline-after-undo.json" "$prefix" \
+              "$out/$name-baseline-before.json"
+            printf '%s: query/download/install/execute/undo passed; NEVRA and prior payload paths restored\n' \
+              "$name" | tee -a "$out/canary-summary.txt"
+          done
+
+      - name: Retain cross-source runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-cross-source-canaries-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-cross-source
+          if-no-files-found: warn
+          retention-days: 14
