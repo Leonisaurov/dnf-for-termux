@@ -1,0 +1,65 @@
+name: DNF x86 RPM revision 5 build qualification
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-rpm-rev5-build.yml
+      - packages/rpm/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rpm-rev5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TERMUX_PACKAGES_COMMIT: 14b4cf094b98f44f4c012102c31660788d268760
+      TERMUX_ARCH: x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build host tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y git docker.io file xz-utils
+      - name: Build the pinned Termux x86_64 RPM package
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/termux-packages"
+          git clone https://github.com/termux/termux-packages.git "$upstream"
+          git -C "$upstream" checkout --detach "$TERMUX_PACKAGES_COMMIT"
+          test "$(git -C "$upstream" rev-parse HEAD)" = "$TERMUX_PACKAGES_COMMIT"
+          rm -rf "$upstream/packages/rpm"
+          cp -a packages/rpm "$upstream/packages/rpm"
+          cd "$upstream"
+          TERMUX_DOCKER_EXEC_EXTRA_ARGS='--env TERMUX_PACKAGE_FORMAT=pacman' \
+            ./scripts/run-docker.sh -d ./build-package.sh -I -C -a "$TERMUX_ARCH" rpm
+          pkg_file="$(find "$upstream/output" -maxdepth 1 -type f -name 'rpm-4.18.1-5-x86_64.pkg.tar.*' -print -quit)"
+          test -n "$pkg_file"
+          sha256sum "$pkg_file" | tee "$RUNNER_TEMP/rpm-rev5-pkg.sha256"
+          mkdir -p "$RUNNER_TEMP/rpm-rev5-extract"
+          tar -xf "$pkg_file" -C "$RUNNER_TEMP/rpm-rev5-extract"
+          macro="$RUNNER_TEMP/rpm-rev5-extract/data/data/com.termux/files/usr/lib/rpm/macros.d/macros.termux-scriptlet-path"
+          test -f "$macro"
+          cat "$macro" | tee "$RUNNER_TEMP/rpm-rev5-macro.txt"
+          grep -Fx '%_install_script_path /data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$macro"
+          file "$pkg_file" | tee "$RUNNER_TEMP/rpm-rev5-architecture.txt"
+          printf '%s\n' "termux-packages=$TERMUX_PACKAGES_COMMIT" "architecture=$TERMUX_ARCH" \
+            "recipe_revision=$(sed -n 's/^TERMUX_PKG_REVISION=//p' "$GITHUB_WORKSPACE/packages/rpm/build.sh")" \
+            > "$RUNNER_TEMP/rpm-rev5-provenance.txt"
+          cp "$pkg_file" "$RUNNER_TEMP/"
+      - name: Upload unsigned native package and build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpm-4.18.1-5-x86_64-native-package
+          path: |
+            ${{ runner.temp }}/rpm-4.18.1-5-x86_64.pkg.tar.*
+            ${{ runner.temp }}/rpm-rev5-*.txt
+            ${{ runner.temp }}/rpm-rev5-pkg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
