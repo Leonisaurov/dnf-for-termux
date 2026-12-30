@@ -214,6 +214,42 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
           rootfs="$store/rootfs"
           prefix="$rootfs/data/data/com.termux/files/usr"
+          assert_absent() {
+            if [ -e "$1" ] || [ -L "$1" ]; then
+              printf 'path remained after rollback: %s\n' "$1" >&2
+              return 1
+            fi
+          }
+          path_state() {
+            local path="$1"
+            if [ -L "$path" ]; then
+              printf 'symlink:%s:%s' "$(stat -c '%a:%u:%g' -- "$path")" "$(readlink -- "$path")"
+            elif [ -f "$path" ]; then
+              printf 'file:%s:%s' "$(stat -c '%a:%u:%g' -- "$path")" "$(sha256sum "$path" | cut -d' ' -f1)"
+            elif [ -d "$path" ]; then
+              printf 'directory:%s' "$(stat -c '%a:%u:%g' -- "$path")"
+            elif [ -e "$path" ]; then
+              printf 'other:%s' "$(stat -c '%F:%a:%u:%g' -- "$path")"
+            else
+              printf 'absent'
+            fi
+          }
+          snapshot_paths() {
+            local destination="$1" rel
+            : > "$destination"
+            for rel in "${tracked_paths[@]}"; do
+              printf '%s\t%s\n' "$rel" "$(path_state "$prefix$rel")" >> "$destination"
+            done
+          }
+          dangling_fixture="$RUNNER_TEMP/netcat-dangling-absence-fixture"
+          ln -s "$prefix/tmp/nonexistent-fixture-target" "$dangling_fixture"
+          if assert_absent "$dangling_fixture"; then
+            echo 'absence guard missed a dangling symlink' >&2; exit 1
+          else
+            echo 'absence guard detects dangling symlinks' \
+              > "$RUNNER_TEMP/netcat-artifact/dangling-link-guard.txt"
+          fi
+          rm "$dangling_fixture"
           test -e "$rootfs/system/bin/linker64"
           unzip -oq "$archive" -d "$prefix"
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
@@ -255,10 +291,20 @@ jobs:
           else
             echo absent > "$RUNNER_TEMP/netcat-artifact/termux-licenses-before.txt"
           fi
-          for link in bin/nc bin/ncat bin/netcat share/man/man1/nc.1.gz share/man/man1/ncat.1.gz share/man/man1/netcat.1.gz; do
-            test ! -e "$prefix/$link"
-          done
-          test ! -e "$prefix/var/lib/dpkg/alternatives/nc"
+          link_paths=(
+            /bin/nc /bin/ncat /bin/netcat
+            /share/man/man1/nc.1.gz /share/man/man1/ncat.1.gz /share/man/man1/netcat.1.gz
+            /etc/alternatives/nc /etc/alternatives/ncat /etc/alternatives/netcat
+            /etc/alternatives/nc.1.gz /etc/alternatives/ncat.1.gz /etc/alternatives/netcat.1.gz
+          )
+          provider_payload_paths=(
+            /bin/update-alternatives /etc/alternatives/README
+            /share/doc/dpkg/copyright /share/man/man1/update-alternatives.1.gz
+          )
+          tracked_paths=("${link_paths[@]}" /var/lib/dpkg/alternatives/nc "${provider_payload_paths[@]}")
+          for rel in "${link_paths[@]}"; do assert_absent "$prefix$rel"; done
+          assert_absent "$prefix/var/lib/dpkg/alternatives/nc"
+          snapshot_paths "$RUNNER_TEMP/netcat-artifact/paths-before.txt"
           set +e
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeno --exclude=termux-update-alternatives \
@@ -295,13 +341,22 @@ jobs:
           assert_link /data/data/com.termux/files/usr/etc/alternatives/ncat /data/data/com.termux/files/usr/bin/netcat-openbsd
           assert_link /data/data/com.termux/files/usr/bin/netcat /data/data/com.termux/files/usr/etc/alternatives/netcat
           assert_link /data/data/com.termux/files/usr/etc/alternatives/netcat /data/data/com.termux/files/usr/bin/netcat-openbsd
+          assert_link /data/data/com.termux/files/usr/etc/alternatives/nc.1.gz /data/data/com.termux/files/usr/share/man/man1/netcat-openbsd.1.gz
+          assert_link /data/data/com.termux/files/usr/etc/alternatives/ncat.1.gz /data/data/com.termux/files/usr/share/man/man1/netcat-openbsd.1.gz
+          assert_link /data/data/com.termux/files/usr/etc/alternatives/netcat.1.gz /data/data/com.termux/files/usr/share/man/man1/netcat-openbsd.1.gz
+          for rel in "${provider_payload_paths[@]}"; do
+            if [ ! -e "$prefix$rel" ] && [ ! -L "$prefix$rel" ]; then
+              echo "provider payload missing after install: $rel" >&2; exit 1
+            fi
+          done
+          test -e "$prefix/share/doc/dpkg/copyright"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             /data/data/com.termux/files/usr/bin/update-alternatives --query nc \
             | tee "$RUNNER_TEMP/netcat-artifact/alternatives-query.txt"
           grep -F '/data/data/com.termux/files/usr/bin/netcat-openbsd' \
             "$RUNNER_TEMP/netcat-artifact/alternatives-query.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            /data/data/com.termux/files/usr/bin/netcat-openbsd -h \
+            /data/data/com.termux/files/usr/bin/nc -h \
             > "$RUNNER_TEMP/netcat-artifact/netcat-help.txt" 2>&1 || help_status=$?
           grep -i -E 'usage|netcat|nc' "$RUNNER_TEMP/netcat-artifact/netcat-help.txt"
           printf '%s\n' "${help_status:-0}" > "$RUNNER_TEMP/netcat-artifact/netcat-help-exit.txt"
@@ -326,10 +381,9 @@ jobs:
           else
             TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q termux-licenses
           fi
-          for link in bin/nc bin/ncat bin/netcat share/man/man1/nc.1.gz share/man/man1/ncat.1.gz share/man/man1/netcat.1.gz; do
-            test ! -e "$prefix/$link"
-          done
-          test ! -e "$prefix/var/lib/dpkg/alternatives/nc"
+          snapshot_paths "$RUNNER_TEMP/netcat-artifact/paths-after-undo.txt"
+          diff -u "$RUNNER_TEMP/netcat-artifact/paths-before.txt" \
+            "$RUNNER_TEMP/netcat-artifact/paths-after-undo.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/netcat-artifact/nevra-after-undo.txt"
