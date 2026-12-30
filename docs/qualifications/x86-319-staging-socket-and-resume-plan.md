@@ -38,7 +38,7 @@ MicroVM result.
   `5.4.2.1`. DNF installed and undid dbus; the normalized package inventory matched
   after undo. The machine-id was absent before install, present after install, and
   unchanged after undo at SHA-256
-  `8b42c3f22b38e0e4ba272ad60a34d8275aa4345036242a167986b46a7797d366`. D-Bus daemon
+  `a056d1f24d4630d632dd8aa70f6b09819b8dad82e7e812f654fb0f5d522ba64e`. D-Bus daemon
   startup failed at listen for both a pathname address and an abstract address with
   `Permission denied`, before a `ListNames` client call.
   Evidence artifact `18206640080`, SHA-256
@@ -58,6 +58,27 @@ The D-Bus-only install/undo gate from `52666045999` and the independent package
 transactions from `52663792701` remain valid. The broader session gate is still
 blocked: no successful AF_UNIX listener or `ListNames` call has been observed under
 this PRoot isolation. Do not change `--isolated=net` to force a pass.
+
+## Netcat alternatives provider finding
+
+The exact current signed x86_64 `netcat-openbsd` DEB is version `1.239-1-0`,
+SHA-256 `f2ac677be5721030b2f4538e551dfb41d875943f948a481a0db1e4f45aa461ca`.
+Its generated `postinst` and `prerm` guard the absolute path
+`$PREFIX/bin/update-alternatives` but call `update-alternatives` by a bare name.
+The signed `termux-tools` DEB does not provide this executable; the signed `dpkg`
+DEB does, as a real x86_64 Bionic executable with interpreter
+`/system/bin/linker64` and imports `libmd.so` and `libc.so`. The exact `dpkg`
+DEB is version `1.22.6-5`, SHA-256
+`6a1476e19b6a76f9d093c34ef53d528948a867cbf919dbedf233d7eeb360fea9`.
+
+On the qualification branch, commit `07d52cae954f8bfdd847cafe662a95d77aa97398`
+adds a fail-closed conversion of those two invocations to the absolute provider
+path, adds a hard RPM dependency on `termux-update-alternatives`, and adds a
+builder that splits only the unchanged native helper binary and its own docs
+from the exact signed `dpkg` DEB. Three new scriptlet translation tests and two
+existing dbus translation tests pass. No helper RPM could be built locally
+because `rpmbuild` is absent; no signed corrected RPM or PRoot transaction is
+claimed. The full package's `dpkg` executable was not included in the split.
 
 ## Next expansion toward the prior 520 identity target
 
