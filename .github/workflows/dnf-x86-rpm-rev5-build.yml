@@ -1,4 +1,4 @@
-name: DNF x86 RPM revision 5 build qualification
+name: DNF x86 RPM revision 5 build and guest install qualification
 
 on:
   push:
@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -25,7 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y git file xz-utils
+          sudo apt-get install -y git file xz-utils rpm gpg createrepo-c curl ca-certificates \
+            libtalloc-dev pkg-config libarchive-tools unzip
           docker version
       - name: Build the pinned Termux x86_64 RPM package
         run: |
@@ -37,13 +39,18 @@ jobs:
           rm -rf "$upstream/packages/rpm"
           cp -a packages/rpm "$upstream/packages/rpm"
           cd "$upstream"
-          TERMUX_DOCKER_EXEC_EXTRA_ARGS='--env TERMUX_PACKAGE_FORMAT=pacman' \
+          TERMUX_DOCKER_EXEC_EXTRA_ARGS='--env TERMUX_PACKAGE_FORMAT=debian' \
             ./scripts/run-docker.sh -d ./build-package.sh -I -C -a "$TERMUX_ARCH" rpm
-          pkg_file="$(find "$upstream/output" -maxdepth 1 -type f -name 'rpm-4.18.1-5-x86_64.pkg.tar.*' -print -quit)"
+          pkg_file="$(find "$upstream/output" -maxdepth 1 -type f -name 'rpm_4.18.1-5_x86_64.deb' -print -quit)"
           test -n "$pkg_file"
           sha256sum "$pkg_file" | tee "$RUNNER_TEMP/rpm-rev5-pkg.sha256"
+          dpkg-deb -f "$pkg_file" Package Version Architecture | tee "$RUNNER_TEMP/rpm-rev5-package-control.txt"
+          test "$(dpkg-deb -f "$pkg_file" Package)" = rpm
+          test "$(dpkg-deb -f "$pkg_file" Version)" = 4.18.1-5
+          test "$(dpkg-deb -f "$pkg_file" Architecture)" = x86_64
+          dpkg-deb -c "$pkg_file" | tee "$RUNNER_TEMP/rpm-rev5-package-files.txt"
           mkdir -p "$RUNNER_TEMP/rpm-rev5-extract"
-          tar -xf "$pkg_file" -C "$RUNNER_TEMP/rpm-rev5-extract"
+          dpkg-deb -x "$pkg_file" "$RUNNER_TEMP/rpm-rev5-extract"
           macro="$RUNNER_TEMP/rpm-rev5-extract/data/data/com.termux/files/usr/lib/rpm/macros.d/macros.termux-scriptlet-path"
           test -f "$macro"
           cat "$macro" | tee "$RUNNER_TEMP/rpm-rev5-macro.txt"
@@ -53,13 +60,203 @@ jobs:
             "recipe_revision=$(sed -n 's/^TERMUX_PKG_REVISION=//p' "$GITHUB_WORKSPACE/packages/rpm/build.sh")" \
             > "$RUNNER_TEMP/rpm-rev5-provenance.txt"
           cp "$pkg_file" "$RUNNER_TEMP/"
-      - name: Upload unsigned native package and build evidence
+      - name: Install the built package and run DNF scriptlet fixture in pinned Bionic
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/rpm-rev5-guest"
+          fixture="$RUNNER_TEMP/rpm-rev5-fixture"
+          top="$fixture/rpmbuild"
+          mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$fixture/repo"
+          export GNUPGHOME="$fixture/gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'DNF RPM revision 5 guest fixture <rpm5@invalid>' rsa3072 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$fixture/public.asc"
+          hostdb="$fixture/host-rpmdb"
+          install -d -m 700 "$hostdb"
+          rpm --dbpath "$hostdb" --initdb
+          rpm --dbpath "$hostdb" --import "$fixture/public.asc"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          cat > "$top/SPECS/scriptlet-provider.spec" <<'EOF'
+          Name: dnf-scriptlet-probe-provider
+          Version: 1
+          Release: 1
+          Summary: Disposable revision 5 scriptlet helper
+          License: MIT
+          BuildArch: noarch
+          %description
+          Disposable signed qualification fixture.
+          %install
+          install -D -m 0755 %{_sourcedir}/probe-helper %{buildroot}/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper
+          install -D -m 0640 %{_sourcedir}/owner-check %{buildroot}/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
+          %triggerin -- dnf-scriptlet-probe-consumer
+          echo "trigger-path=$PATH" >> /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report
+          if command -v dnf-scriptlet-probe-helper >/dev/null 2>&1; then
+            echo "trigger-helper=$(command -v dnf-scriptlet-probe-helper)" >> /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report
+            dnf-scriptlet-probe-helper >> /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report 2>&1
+          else
+            echo 'trigger-helper=not-found' >> /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report
+          fi
+          %files
+          %attr(0755,root,root) /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper
+          %attr(0640,root,root) /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
+          EOF
+          cat > "$top/SPECS/scriptlet-consumer.spec" <<'EOF'
+          Name: dnf-scriptlet-probe-consumer
+          Version: 1
+          Release: 1
+          Summary: Disposable revision 5 scriptlet environment probe
+          License: MIT
+          BuildArch: noarch
+          Requires: dnf-scriptlet-probe-provider = 1-1
+          %description
+          Disposable signed qualification fixture.
+          %post -p /system/bin/sh
+          {
+            echo "scriptlet-path=$PATH"
+            echo "scriptlet-id=$(id)"
+            echo "scriptlet-groups=$(id -G)"
+            if command -v dnf-scriptlet-probe-helper >/dev/null 2>&1; then
+              echo "bare-helper=$(command -v dnf-scriptlet-probe-helper)"
+              dnf-scriptlet-probe-helper
+            else
+              echo 'bare-helper=not-found'
+            fi
+            /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper
+            stat -c 'scriptlet-owner=%u:%g:%a:%n' /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
+          } > /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report 2>&1
+          %files
+          EOF
+          printf '#!/system/bin/sh\necho helper-executed\n' > "$top/SOURCES/probe-helper"
+          printf 'fixture\n' > "$top/SOURCES/owner-check"
+          chmod 0755 "$top/SOURCES/probe-helper"
+          rpmbuild --define "_topdir $top" --define '_buildhost qualification' -bb "$top/SPECS/scriptlet-provider.spec"
+          rpmbuild --define "_topdir $top" --define '_buildhost qualification' -bb "$top/SPECS/scriptlet-consumer.spec"
+          cp "$top"/RPMS/noarch/*.rpm "$fixture/repo/"
+          for rpm_file in "$fixture/repo"/*.rpm; do rpm --resign "$rpm_file"; rpm --dbpath "$hostdb" -K "$rpm_file"; done
+          cp "$fixture/public.asc" "$fixture/repo/"
+          createrepo_c "$fixture/repo"
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$fixture/repo/repodata/repomd.xml.asc" "$fixture/repo/repodata/repomd.xml"
+          gpg --batch --verify "$fixture/repo/repodata/repomd.xml.asc" "$fixture/repo/repodata/repomd.xml"
+          sha256sum "$fixture"/repo/*.rpm "$fixture/repo/repodata/repomd.xml" \
+            "$fixture/repo/repodata/repomd.xml.asc" | tee "$RUNNER_TEMP/rpm-rev5-fixture-sha256.txt"
+          outer="$RUNNER_TEMP/bootstrap-x86_64-artifact.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/18108929644/zip" > "$outer"
+          echo '1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312  '"$outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bootstrap-artifact"
+          unzip -q "$outer" -d "$RUNNER_TEMP/bootstrap-artifact"
+          archive="$(find "$RUNNER_TEMP/bootstrap-artifact" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo 'd10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e  '"$archive" | sha256sum --check
+          runtime_dir="$RUNNER_TEMP/proot-termux"
+          git clone --no-checkout https://github.com/Leonisaurov/proot-termux.git "$runtime_dir"
+          git -C "$runtime_dir" checkout --detach 0317fa618432d7350f2f2d7a4bc941144cde5643
+          TMPDIR="$RUNNER_TEMP" bash "$runtime_dir/proot/scripts/build-native.sh" --skip-package
+          bash "$runtime_dir/termux-runtime/build.sh"
+          store="$RUNNER_TEMP/rpm-rev5-runtime-store"
+          runtime="$runtime_dir/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          package="$(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'rpm_4.18.1-5_x86_64.deb' -print -quit)"
+          test -n "$package"
+          mkdir -p "$prefix/tmp/rpm-rev5-qualification"
+          cp "$package" "$prefix/tmp/rpm-rev5-qualification/"
+          runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
+          runtime_run dpkg -i /data/data/com.termux/files/usr/tmp/rpm-rev5-qualification/rpm_4.18.1-5_x86_64.deb \
+            2>&1 | tee "$RUNNER_TEMP/rpm-rev5-guest-install.txt"
+          runtime_run dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' rpm \
+            | tee "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
+          grep -Fx 'rpm 4.18.1-5 x86_64' "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
+          runtime_run rpm --eval '%{_install_script_path}' | tee "$RUNNER_TEMP/rpm-rev5-guest-macro.txt"
+          grep -Fx '/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$RUNNER_TEMP/rpm-rev5-guest-macro.txt"
+          runtime_run rpm --version | tee "$RUNNER_TEMP/rpm-rev5-guest-rpm-version.txt"
+          runtime_run dnf5 --version | tee "$RUNNER_TEMP/rpm-rev5-guest-dnf-version.txt"
+          test -x "$prefix/bin/rpm"
+          test -f "$prefix/lib/rpm/macros.d/macros.termux-scriptlet-path"
+          sha256sum "$prefix/bin/rpm" "$prefix/lib/rpm/macros.d/macros.termux-scriptlet-path" \
+            | tee "$RUNNER_TEMP/rpm-rev5-installed-payload-sha256.txt"
+          install -d "$prefix/tmp/dnf-scriptlet-probe"
+          cp -a "$fixture/repo/." "$prefix/tmp/dnf-scriptlet-probe/"
+          cat > "$prefix/etc/yum.repos.d/dnf-scriptlet-probe.repo" <<'EOF'
+          [dnf-scriptlet-probe]
+          name=Signed isolated revision 5 fixture
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
+          EOF
+          runtime_run rpm --import /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
+          runtime_uid="$(runtime_run id -u)"; runtime_gid="$(runtime_run id -g)"
+          runtime_id="$(runtime_run id)"; runtime_groups="$(runtime_run id -G)"
+          helper_sha="$(sha256sum "$top/SOURCES/probe-helper" | awk '{print $1}')"
+          owner_sha="$(sha256sum "$top/SOURCES/owner-check" | awk '{print $1}')"
+          helper_size="$(wc -c < "$top/SOURCES/probe-helper" | tr -d ' ')"
+          owner_size="$(wc -c < "$top/SOURCES/owner-check" | tr -d ' ')"
+          test ! -e "$prefix/bin/dnf-scriptlet-probe-helper"
+          test ! -L "$prefix/bin/dnf-scriptlet-probe-helper"
+          runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
+            install dnf-scriptlet-probe-consumer 2>&1 | tee "$RUNNER_TEMP/rpm-rev5-fixture-install.txt"
+          report="$prefix/tmp/dnf-scriptlet-probe-report"
+          test -s "$report"
+          cp "$report" "$RUNNER_TEMP/rpm-rev5-scriptlet-report.txt"
+          grep -Fx 'scriptlet-path=/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$report"
+          grep -Fx 'bare-helper=/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper' "$report"
+          grep -Fx 'trigger-path=/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$report"
+          grep -Fx 'trigger-helper=/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper' "$report"
+          grep -Fx "scriptlet-id=$runtime_id" "$report"
+          grep -Fx "scriptlet-groups=$runtime_groups" "$report"
+          test "$(grep -cx 'helper-executed' "$report")" -eq 3
+          runtime_run sha256sum /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper \
+            /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check \
+            | tee "$RUNNER_TEMP/rpm-rev5-fixture-installed-sha256.txt"
+          grep -F "$helper_sha  /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper" "$RUNNER_TEMP/rpm-rev5-fixture-installed-sha256.txt"
+          grep -F "$owner_sha  /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check" "$RUNNER_TEMP/rpm-rev5-fixture-installed-sha256.txt"
+          actual_stat="$(runtime_run stat -c '%u:%g:%a:%s:%n' \
+            /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper \
+            /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check)"
+          printf '%s\n' "$actual_stat" | tee "$RUNNER_TEMP/rpm-rev5-fixture-installed-stat.txt"
+          grep -Fx "$runtime_uid:$runtime_gid:755:$helper_size:/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper" "$RUNNER_TEMP/rpm-rev5-fixture-installed-stat.txt"
+          grep -Fx "$runtime_uid:$runtime_gid:640:$owner_size:/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check" "$RUNNER_TEMP/rpm-rev5-fixture-installed-stat.txt"
+          set +e
+          runtime_run rpm -V dnf-scriptlet-probe-provider > "$RUNNER_TEMP/rpm-rev5-fixture-rpm-verify.txt" 2>&1
+          verify_status=$?
+          set -e
+          test "$verify_status" -ne 0
+          test "$(wc -l < "$RUNNER_TEMP/rpm-rev5-fixture-rpm-verify.txt")" -eq 2
+          awk '$1!=".....UG.." {exit 1}' "$RUNNER_TEMP/rpm-rev5-fixture-rpm-verify.txt"
+          cat "$RUNNER_TEMP/rpm-rev5-fixture-rpm-verify.txt"
+          history_id="$(runtime_run dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$history_id"
+          runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
+            history undo "$history_id" 2>&1 | tee "$RUNNER_TEMP/rpm-rev5-fixture-undo.txt"
+          if runtime_run rpm -q dnf-scriptlet-probe-consumer dnf-scriptlet-probe-provider; then
+            echo 'fixture packages remain installed after history undo'; exit 1
+          fi
+          test ! -e "$prefix/bin/dnf-scriptlet-probe-helper"
+          test ! -L "$prefix/bin/dnf-scriptlet-probe-helper"
+          runtime_run rpm --verifydb
+          printf '%s\n' 'PASS: native x86_64 Debian package installed inside pinned Bionic guest; packaged RPM macro loaded.'
+      - name: Upload native package and guest evidence
         uses: actions/upload-artifact@v4
         with:
-          name: rpm-4.18.1-5-x86_64-native-package
+          name: rpm-4.18.1-5-x86_64-package-guest-qualification
           path: |
-            ${{ runner.temp }}/rpm-4.18.1-5-x86_64.pkg.tar.*
+            ${{ runner.temp }}/rpm_4.18.1-5_x86_64.deb
             ${{ runner.temp }}/rpm-rev5-*.txt
+            ${{ runner.temp }}/rpm-rev5-fixture-*.txt
             ${{ runner.temp }}/rpm-rev5-pkg.sha256
           if-no-files-found: error
           compression-level: 0
