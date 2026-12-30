@@ -105,7 +105,8 @@ jobs:
             --output "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
           gpg --batch --verify "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
           printf '%s\n' "$key_fpr" > "$work/signer-fingerprint.txt"
-          sha256sum "$work/repo"/*.rpm "$work/repo/repodata/repomd.xml" "$work/repo/repodata/repomd.xml.asc" \
+          sha256sum "$top/SOURCES/probe-helper" "$top/SOURCES/owner-check" \
+            "$work/repo"/*.rpm "$work/repo/repodata/repomd.xml" "$work/repo/repodata/repomd.xml.asc" \
             | tee "$work/fixture-sha256.txt"
       - name: Run the signed fixture in pinned native x86 Bionic PRoot
         env:
@@ -157,16 +158,59 @@ jobs:
             runtime_run sh -c 'rpm --showrc | grep -Ei "scriptlet|install_script|\bpath" || true'
             runtime_run rpm --eval '%{__scriptlet_shell}|%{_install_script_path}|%{_buildshell}'
           } | tee "$RUNNER_TEMP/runtime-config.txt"
+          default_scriptlet_path="$(runtime_run rpm --eval '%{_install_script_path}')"
+          expected_default='/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin'
+          test "$default_scriptlet_path" = "$expected_default"
+          printf 'default-scriptlet-path=%s\n' "$default_scriptlet_path" | tee "$RUNNER_TEMP/scriptlet-path-before.txt"
+          macro_dir="$prefix/lib/rpm/macros.d"
+          install -d "$macro_dir"
+          printf '%%_install_script_path %s/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin\n' \
+            /data/data/com.termux/files/usr > "$macro_dir/macros.termux-scriptlet-path"
+          runtime_run rpm --eval '%{_install_script_path}' | tee "$RUNNER_TEMP/scriptlet-path-after.txt"
+          grep -Fx '/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' \
+            "$RUNNER_TEMP/scriptlet-path-after.txt"
           runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe install dnf-scriptlet-probe-consumer \
             2>&1 | tee "$RUNNER_TEMP/dnf-fixture-install.txt"
           report="$prefix/tmp/dnf-scriptlet-probe-report"
           test -s "$report"
           cp "$report" "$RUNNER_TEMP/scriptlet-report.txt"
           cat "$RUNNER_TEMP/scriptlet-report.txt"
-          runtime_run rpm -q --qf '[%{NAME} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILEMODES:perms}\n]' dnf-scriptlet-probe-provider \
-            | tee "$RUNNER_TEMP/provider-header-owner.txt"
-          runtime_run sh -c 'stat -c "actual-owner=%u:%g:%a:%n" /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check'
-          runtime_run rpm -V dnf-scriptlet-probe-provider | tee "$RUNNER_TEMP/provider-rpm-verify.txt" || true
+          grep -Fx 'scriptlet-path=/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' \
+            "$RUNNER_TEMP/scriptlet-report.txt"
+          grep -Fx 'bare-helper=/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper' \
+            "$RUNNER_TEMP/scriptlet-report.txt"
+          test "$(grep -cx 'helper-executed' "$RUNNER_TEMP/scriptlet-report.txt")" -eq 2
+          runtime_uid="$(runtime_run id -u)"; runtime_gid="$(runtime_run id -g)"
+          runtime_id="$(runtime_run id)"; runtime_groups="$(runtime_run id -G)"
+          grep -Fx "scriptlet-id=$runtime_id" "$RUNNER_TEMP/scriptlet-report.txt"
+          grep -Fx "scriptlet-groups=$runtime_groups" "$RUNNER_TEMP/scriptlet-report.txt"
+          helper_sha="$(sha256sum "$work/rpmbuild/SOURCES/probe-helper" | awk '{print $1}')"
+          owner_sha="$(sha256sum "$work/rpmbuild/SOURCES/owner-check" | awk '{print $1}')"
+          helper_size="$(wc -c < "$work/rpmbuild/SOURCES/probe-helper" | tr -d ' ')"
+          owner_size="$(wc -c < "$work/rpmbuild/SOURCES/owner-check" | tr -d ' ')"
+          runtime_run sha256sum /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper \
+            /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check | tee "$RUNNER_TEMP/installed-payload-sha256.txt"
+          grep -F "$helper_sha  /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper" \
+            "$RUNNER_TEMP/installed-payload-sha256.txt"
+          grep -F "$owner_sha  /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check" \
+            "$RUNNER_TEMP/installed-payload-sha256.txt"
+          actual_owners="$(runtime_run stat -c '%u:%g:%a:%s:%n' \
+            /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper \
+            /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check)"
+          printf '%s\n' "$actual_owners" | tee "$RUNNER_TEMP/installed-payload-stat.txt"
+          grep -Fx "$runtime_uid:$runtime_gid:755:$helper_size:/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper" \
+            "$RUNNER_TEMP/installed-payload-stat.txt"
+          grep -Fx "$runtime_uid:$runtime_gid:640:$owner_size:/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check" \
+            "$RUNNER_TEMP/installed-payload-stat.txt"
+          set +e
+          runtime_run rpm -V dnf-scriptlet-probe-provider > "$RUNNER_TEMP/provider-rpm-verify.txt" 2>&1
+          verify_status=$?
+          set -e
+          test "$verify_status" -ne 0
+          test "$(wc -l < "$RUNNER_TEMP/provider-rpm-verify.txt")" -eq 2
+          awk '$1!=".....UG.." {exit 1}' "$RUNNER_TEMP/provider-rpm-verify.txt"
+          cat "$RUNNER_TEMP/provider-rpm-verify.txt"
+          echo 'PASS: content, size, mode, and type verify; only root-header to app-UID/GID differs in this rootless PRoot mapping.'
           history_id="$(runtime_run dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
           test -n "$history_id"
           runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe history undo "$history_id" \
