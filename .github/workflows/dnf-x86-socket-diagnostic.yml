@@ -175,7 +175,7 @@ jobs:
             | tee "$RUNNER_TEMP/x86-socket-evidence/dbus-version.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             rpm -ql netcat-openbsd | tee "$RUNNER_TEMP/x86-socket-evidence/netcat-package-files.txt"
-          nc_guest="$(grep -E '^/data/data/com\.termux/files/usr/bin/nc\.openbsd$' \
+          nc_guest="$(grep -E '^/data/data/com\.termux/files/usr/bin/netcat-openbsd$' \
             "$RUNNER_TEMP/x86-socket-evidence/netcat-package-files.txt" | head -n1)"
           test -n "$nc_guest"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$nc_guest" -h \
