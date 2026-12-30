@@ -267,7 +267,9 @@ jobs:
           missing_provider_status=$?
           set -e
           test "$missing_provider_status" -ne 0
-          grep -F 'nothing provides termux-update-alternatives' \
+          grep -F 'requires termux-update-alternatives, but none of the providers can be installed' \
+            "$RUNNER_TEMP/netcat-artifact/missing-provider-solve.txt"
+          grep -F 'termux-update-alternatives-1.22.6-5.1.x86_64 from netcat-qualification is filtered out by exclude filtering' \
             "$RUNNER_TEMP/netcat-artifact/missing-provider-solve.txt"
           if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q netcat-openbsd; then
             echo 'missing-provider preflight unexpectedly installed netcat' >&2; exit 1
