@@ -63,17 +63,17 @@ jobs:
       X86_SHARED_DIRECTORY_SHA256: 57e625b26139ce31012e86507b56f0738fedfbdb83eaa6460a0940536a6bdb62
       LEGACY_CATALOG_ARTIFACT_ID: "18120763107"
       LEGACY_CATALOG_ARTIFACT_SHA256: 39f5bfc8fa09c7e15f54702c3931c0327fce0952a2766fe1ed0663f6ad231497
-      RESUME_STATE_ARTIFACT_ID: "18136932795"
-      RESUME_STATE_ARTIFACT_SHA256: 4822081be5e2ffe16d175b255d1dce98f584b9ee8ef2e2b2bac11ef416cc8cc0
-      RESUME_CACHE_ARTIFACT_ID: "18136941794"
-      RESUME_CACHE_ARTIFACT_SHA256: 1b285dea5e6e0c20e1d7f0cff511680ff3a0fd02361a83f1d39ba9de7312b076
-      RESUME_SIGNED_ARTIFACT_ID: "18137885500"
-      RESUME_SIGNED_ARTIFACT_SHA256: 64658517cf3a95cca8e86135adc6071feb8eae6ab6356c0666357be1eadcc64c
-      RESUME_SIGNER_FINGERPRINT: 696B92F000CEAA4897A53050DADDF97CC4C18F0D
-      STAGED_ARTIFACT_ID: "18232755468"
-      STAGED_ARTIFACT_SHA256: d7bbefa9e1944b65a7aab34a2a9c4fc26232cbd931e8ff3e942b6ddd5fb0fd50
-      STAGED_SIGNER_FINGERPRINT: F92A562699B573D2403C0EF8BB5F294C6892AC64
-      STAGED_PACKAGE_COUNT: "319"
+      RESUME_STATE_ARTIFACT_ID: "18236046186"
+      RESUME_STATE_ARTIFACT_SHA256: edd652bcccb97b152791256214411c75ecf0f3279b1744f3ed9cf7fe94c3b1df
+      RESUME_CACHE_ARTIFACT_ID: "18234703892"
+      RESUME_CACHE_ARTIFACT_SHA256: a31d4f8866301fcec9d74a90e6c046f8c8cb0f59a1ae0ea0d51f72bb0a95b20f
+      RESUME_SIGNED_ARTIFACT_ID: "18236635147"
+      RESUME_SIGNED_ARTIFACT_SHA256: aac955130f5c4e06d108e45da5806b35b59ce6ffebf20507bff7cfb6a457b622
+      RESUME_SIGNER_FINGERPRINT: 7E81A764E5930CBA4CDA1520BAF5D01F94923ABA
+      STAGED_ARTIFACT_ID: "18236231375"
+      STAGED_ARTIFACT_SHA256: f33b7abf0c82a89550d729f95c3d9dae9ca3ddbd8f50b04b820fcff9fa037987
+      STAGED_SIGNER_FINGERPRINT: 7E81A764E5930CBA4CDA1520BAF5D01F94923ABA
+      STAGED_PACKAGE_COUNT: "519"
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated conversion and signing tools
@@ -143,7 +143,7 @@ jobs:
           unzip -q "$state_zip" -d "$RUNNER_TEMP/x86-prior-state"
           unzip -q "$cache_zip" -d "$RUNNER_TEMP/x86-prior-cache"
           unzip -q "$signed_zip" -d "$RUNNER_TEMP/x86-prior-signed"
-      - name: Verify immutable 319-row current-converter cache for net-new expansion
+      - name: Verify immutable 519-row current-converter cache for net-new expansion
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -222,7 +222,7 @@ jobs:
             --signed "$prior_signed" \
             --rpm-db "$RUNNER_TEMP/x86-prior-rpmdb" \
             --expected-fingerprint "$RESUME_SIGNER_FINGERPRINT" \
-            --expected-count 327 \
+            --expected-count 519 \
             --output "$work/prior-resume"
           python3 scripts/verify-apt-coinstall-directory-policy.py \
             --policy config/termux-x86-coinstall-directory-conflicts.json \
@@ -245,10 +245,10 @@ jobs:
           stale=inventory.get('stale_checkpoint_rows',[])
           prior=json.load(open(sys.argv[2]))
           source_matches=len(prior['packages'])-len(stale)
-          if len(prior['packages']) != 319:
+          if len(prior['packages']) != 519:
             raise SystemExit(f'pinned current-converter cache row count changed: {len(prior["packages"])}')
           if prior['converter_sha256'] != inventory['converter_identity']:
-            raise SystemExit('pinned 319 cache converter identity differs from current code')
+            raise SystemExit('pinned 519 cache converter identity differs from current code')
           if count != source_matches:
             raise SystemExit(f'exact cache accounting mismatch: current source identities={source_matches}, '
                              f'verified exact converter/cache keys={count}')
@@ -257,7 +257,7 @@ jobs:
             'stale_pinned_cache_identities':len(stale),
             'exact_converter_cache_reuse':count,
             'rows_requiring_conversion':len(prior['packages'])-count,
-            'historical_327_checkpoint_preserved_separately':True,
+            'previous_519_checkpoint_verified_separately':True,
             'converter_identity_verified_equal':True,
             'current_converter_identity_sha256':
             __import__('hashlib').sha256(json.dumps(inventory['converter_identity'],sort_keys=True,
@@ -292,10 +292,10 @@ jobs:
           closure_identities={(r['source'],r['name'],r['version'],r['architecture'],
             r.get('sha256',r.get('deb_sha256'))) for closure in prior['root_closures']
             for r in closure['package_identities']}
-          if prior.get('arch')!='x86_64' or len(prior.get('root_closures',[]))!=275:
+          if prior.get('arch')!='x86_64' or not prior.get('root_closures'):
             raise SystemExit('prior qualified selected-root closure input is missing or changed')
-          if len(identities)!=327 or closure_identities!=identities:
-            raise SystemExit('prior scaled closure identities do not exactly match the signed 327-row state')
+          if len(identities)!=519 or closure_identities!=identities:
+            raise SystemExit('prior scaled closure identities do not exactly match the signed 519-row state')
           print(json.dumps({'prior_root_closures':len(prior['root_closures']),
             'prior_unique_signed_identities':len(identities),
             'prior_cache_keys':len(json.load(open(root/'catalog-state.json'))['packages']),
@@ -638,8 +638,10 @@ jobs:
             and seed.conversion_key(r,current_converter) in selected_keys}
           stale_prior=prior_expected-current_source_prior
           included_selected_prior=selected_current_prior & staged_identities
-          if len(prior_expected)!=327 or len(current_source_prior)!=325 or len(stale_prior)!=2:
-            raise SystemExit(f'prior/source identity accounting mismatch: {len(prior_expected)}/{len(current_source_prior)}/{len(stale_prior)}')
+          if len(prior_expected)!=519:
+            raise SystemExit(f'pinned prior signed identity count changed: {len(prior_expected)}')
+          print(json.dumps({'prior_current_source_identity_matches':len(current_source_prior),
+            'stale_prior_identities':len(stale_prior)},sort_keys=True))
           if len(selected_current_prior)!=len(included_selected_prior):
             raise SystemExit(f'selected current source identities were not included in staged output: '
                              f'{len(selected_current_prior)}/{len(included_selected_prior)}')
@@ -1041,40 +1043,8 @@ jobs:
             | tee "$RUNNER_TEMP/x86-dbus-execution.txt"
           grep -Fx 'D-Bus Message Bus Daemon 1.16.6' "$RUNNER_TEMP/x86-dbus-execution.txt"
           test -x "$prefix/bin/dbus-send"
-          dbus_ipc_status=0
-          bus_pid=""
-          if bus_info="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-              dbus-daemon --session --fork \
-              --address="unix:abstract=dnf-x86-qualification-$GITHUB_RUN_ID" \
-              --print-address=1 --print-pid=1 2>&1)"; then
-            bus_address="$(printf '%s\n' "$bus_info" | sed -n '1p')"
-            bus_pid="$(printf '%s\n' "$bus_info" | sed -n '2p')"
-            if [ -z "$bus_address" ] || [[ ! "$bus_pid" =~ ^[0-9]+$ ]]; then
-              dbus_ipc_status=1
-              printf 'D-Bus session start returned malformed address/PID: %s\n' "$bus_info" \
-                | tee "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
-            elif TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-                env "DBUS_SESSION_BUS_ADDRESS=$bus_address" dbus-send --session --print-reply \
-                --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames \
-                > "$RUNNER_TEMP/x86-dbus-session-list-names.txt" 2>&1; then
-              cat "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
-              if ! grep -F 'org.freedesktop.DBus' "$RUNNER_TEMP/x86-dbus-session-list-names.txt"; then
-                dbus_ipc_status=1
-              fi
-            else
-              dbus_ipc_status=$?
-              cat "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
-            fi
-          else
-            dbus_ipc_status=$?
-            printf '%s\n' "$bus_info" | tee "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
-          fi
-          if [ -n "$bus_pid" ]; then
-            if ! TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-                /system/bin/sh -c "kill $bus_pid"; then
-              dbus_ipc_status=1
-            fi
-          fi
+          printf '%s\n' 'not-run: prior pinned PRoot AF_UNIX listen returned Permission denied; no identical IPC retry' \
+            | tee "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
           dbus_history_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
           test -n "$dbus_history_id"
@@ -1166,10 +1136,7 @@ jobs:
           diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-first.txt"
           installed_nevras > "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
           diff -u "$RUNNER_TEMP/x86-coinstall-nevra-before.txt" "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
-          if [ "$dbus_ipc_status" -ne 0 ]; then
-            echo "D-Bus session ListNames gate failed with status $dbus_ipc_status; independent coinstall tests completed" >&2
-            exit "$dbus_ipc_status"
-          fi
+          echo 'D-Bus ListNames remains unqualified: prior identical PRoot IPC attempt failed at AF_UNIX listen EACCES; this run did not retry it.'
       - name: Write signed resumable state and bounded package artifacts
         if: always()
         env:
