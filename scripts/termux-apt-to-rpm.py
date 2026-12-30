@@ -841,6 +841,20 @@ def scriptlet_parts(
         )
         if dbus_count != 1:
             raise ConversionError("dbus postinst no longer matches the known Termux scriptlet")
+    if package_name == "netcat-openbsd" and filename in {"postinst", "prerm"}:
+        # Termux generates this scriptlet with an absolute existence check but
+        # invokes the command by its bare name. RPM runs scriptlets with a
+        # system PATH, so use the same package-prefix binary that the guard
+        # checked. The provider is staged separately from the signed dpkg DEB
+        # as the real update-alternatives implementation, not as a no-op shim.
+        alternatives_call = re.compile(r"(?m)^(    )update-alternatives(?=[ \t])")
+        body, alternatives_count = alternatives_call.subn(
+            rf'\1"{TERMUX_PREFIX}/bin/update-alternatives"', body
+        )
+        if alternatives_count != 1:
+            raise ConversionError(
+                f"{filename} no longer has the known Termux netcat alternatives invocation"
+            )
     if package_name in DPKG_ARCH_PACKAGES:
         body = body.replace("dpkg --print-architecture", "printf '%s\\n' aarch64")
     if re.search(r"\b(?:dpkg(?:-trigger|-maintscript-helper)?)\s+(?:--|[A-Za-z])", body):
@@ -1177,6 +1191,8 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
     for field, rpm_field in (("Provides", "Provides:"), ("Conflicts", "Conflicts:"), ("Breaks", "Conflicts:"), ("Replaces", "Obsoletes:")):
         for relation in rpm_relation_groups(control.get(field, ""), field, arch):
             spec.append(f"{rpm_field} {relation}")
+    if name == "netcat-openbsd":
+        spec.append("Requires: termux-update-alternatives")
     spec.extend(
         [
             "",
