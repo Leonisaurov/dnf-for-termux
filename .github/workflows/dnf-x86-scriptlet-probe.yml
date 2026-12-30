@@ -27,7 +27,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y rpm rpm2cpio gpg createrepo-c curl ca-certificates xz-utils unzip
+          sudo apt-get install -y rpm rpm2cpio gpg createrepo-c curl ca-certificates xz-utils unzip \
+            libtalloc-dev pkg-config
       - name: Build two signed fixture RPMs and repository
         run: |
           set -euo pipefail
