@@ -174,6 +174,7 @@ jobs:
           cp -a "$work/repo" "$RUNNER_TEMP/netcat-artifact/repo"
           printf 'ephemeral_signer_fingerprint=%s\n' "$fpr" > "$RUNNER_TEMP/netcat-artifact/signing.txt"
           (cd "$work/rpms" && sha256sum *.rpm) > "$RUNNER_TEMP/netcat-artifact/rpm-sha256.txt"
+          rpm -qpl "$libmd_rpm" > "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt"
 
       - name: Preserve signed candidate before runtime
         uses: actions/upload-artifact@v4
@@ -238,6 +239,30 @@ jobs:
               printf '%s\t%s\n' "$rel" "$(path_state "$prefix$rel")" >> "$destination"
             done
           }
+          guest_path_state() {
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+              p="$1"
+              if [ -L "$p" ]; then
+                printf "symlink:%s:%s" "$(stat -c "%a:%u:%g" -- "$p")" "$(readlink -- "$p")"
+              elif [ -f "$p" ]; then
+                printf "file:%s:%s" "$(stat -c "%a:%u:%g" -- "$p")" "$(sha256sum "$p" | cut -d" " -f1)"
+              elif [ -d "$p" ]; then
+                printf "directory:%s" "$(stat -c "%a:%u:%g" -- "$p")"
+              elif [ -e "$p" ]; then
+                printf "other:%s" "$(stat -c "%F:%a:%u:%g" -- "$p")"
+              else
+                printf absent
+              fi
+            ' sh "$1"
+          }
+          guest_snapshot_paths() {
+            local destination="$1" path
+            shift
+            : > "$destination"
+            for path in "$@"; do
+              printf '%s\t%s\n' "$path" "$(guest_path_state "$path")" >> "$destination"
+            done
+          }
           dangling_fixture="$RUNNER_TEMP/netcat-dangling-absence-fixture"
           ln -s "$prefix/tmp/nonexistent-fixture-target" "$dangling_fixture"
           if assert_absent "$dangling_fixture"; then
@@ -252,7 +277,7 @@ jobs:
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
           rm -f "$prefix/SYMLINKS.txt"
           source_helper="$RUNNER_TEMP/netcat-build/dpkg-control-extract/data/data/com.termux/files/usr/bin/update-alternatives"
-          for rel in /bin/update-alternatives /lib/libmd.so.0 /share/LICENSES/GPL-2.0.txt; do
+          for rel in /bin/update-alternatives /share/LICENSES/GPL-2.0.txt; do
             printf '%s\t%s\n' "$rel" "$(path_state "$prefix$rel")" \
               | tee -a "$RUNNER_TEMP/netcat-artifact/base-capability-paths.txt"
           done
@@ -311,12 +336,14 @@ jobs:
             /bin/update-alternatives /etc/alternatives/README
             /share/doc/dpkg/copyright /share/man/man1/update-alternatives.1.gz
             /share/doc/termux-update-alternatives/README
-            /lib/libmd.so.0
           )
           tracked_paths=("${link_paths[@]}" /var/lib/dpkg/alternatives/nc "${provider_payload_paths[@]}")
+          mapfile -t libmd_paths < "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt"
+          test "${#libmd_paths[@]}" -gt 0
           for rel in "${link_paths[@]}"; do assert_absent "$prefix$rel"; done
           assert_absent "$prefix/var/lib/dpkg/alternatives/nc"
           snapshot_paths "$RUNNER_TEMP/netcat-artifact/paths-before.txt"
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-before.txt" "${libmd_paths[@]}"
           set +e
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeno --exclude=termux-update-alternatives \
@@ -361,8 +388,16 @@ jobs:
               echo "provider payload missing after install: $rel" >&2; exit 1
             fi
           done
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            test -e /data/data/com.termux/files/usr/lib/libmd.so.0
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -ql libmd \
+            | sort > "$RUNNER_TEMP/netcat-artifact/libmd-rpm-installed-filelist.txt"
+          sort "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt" \
+            > "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.sorted.txt"
+          diff -u "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.sorted.txt" \
+            "$RUNNER_TEMP/netcat-artifact/libmd-rpm-installed-filelist.txt"
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-installed.txt" "${libmd_paths[@]}"
+          if grep -F $'\tabsent' "$RUNNER_TEMP/netcat-artifact/libmd-paths-installed.txt"; then
+            echo 'libmd RPM-owned guest path missing after install' >&2; exit 1
+          fi
           test -e "$prefix/share/doc/dpkg/copyright"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             /data/data/com.termux/files/usr/bin/update-alternatives --query nc \
@@ -401,6 +436,9 @@ jobs:
           snapshot_paths "$RUNNER_TEMP/netcat-artifact/paths-after-undo.txt"
           diff -u "$RUNNER_TEMP/netcat-artifact/paths-before.txt" \
             "$RUNNER_TEMP/netcat-artifact/paths-after-undo.txt"
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-after-undo.txt" "${libmd_paths[@]}"
+          diff -u "$RUNNER_TEMP/netcat-artifact/libmd-paths-before.txt" \
+            "$RUNNER_TEMP/netcat-artifact/libmd-paths-after-undo.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/netcat-artifact/nevra-after-undo.txt"
