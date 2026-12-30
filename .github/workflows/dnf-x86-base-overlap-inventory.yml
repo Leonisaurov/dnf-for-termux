@@ -170,59 +170,85 @@ jobs:
             --expected-prior-package-count 319 --output "$out/base-overlap-inventory.json" \
             | tee "$out/base-overlap-summary.txt"
 
-          # Exercise one second exact base DPKG identity with the already
-          # signed termux-licenses candidate RPM. This is a read-only planner
-          # run; it does not install or register package metadata.
-          license_rpm="$candidate_root/termux-licenses-2.2-0.noarch.rpm"
-          test -s "$license_rpm"
-          (cd "$candidate_root" && sha256sum --check rpm-sha256.txt) \
-            | tee "$out/candidate-rpm-checksums.txt"
-          test "$(gpg --show-keys --with-colons "$candidate_root/rpm-public.asc" \
-            | awk -F: '$1=="fpr" {print $10; exit}')" = "$CANDIDATE_SIGNER_FINGERPRINT"
+          # Rebuild exactly one current signed source identity when the
+          # historical candidate's Packages-index pin has moved. No other
+          # catalog package is fetched or rebuilt in this lane.
           trust_root="$prefix/tmp/dnf-x86-cold-trust"
           mkdir -p "$trust_root/repo"
           cp -a "$candidate_root/repo/." "$trust_root/repo/"
           cp "$candidate_root/rpm-public.asc" "$trust_root/repo/"
-          python3 - "$out/signed-source-indexes.json" "$candidate_root/verified-inputs.json" \
-            "$out/base-overlap-inventory.json" "$out/termux-licenses-source-inputs.json" <<'PY'
+          license_stage="$RUNNER_TEMP/termux-licenses-exact-current"
+          mkdir -p "$license_stage/debs" "$license_stage/rpms"
+          python3 - "$out/signed-source-indexes.json" "$license_stage" <<'PY'
+          import hashlib, importlib.machinery, json, sys
+          from pathlib import Path
+          root=Path.cwd(); current=json.load(open(sys.argv[1])); stage=Path(sys.argv[2])
+          source='termux-main'; name='termux-licenses'
+          sources=json.loads((root/'config/termux-apt-sources.json').read_text())['sources']
+          verified=[x for x in current['source_results'] if x['source']==source and x['state']=='verified']
+          if len(verified)!=1: raise SystemExit('termux-main signed source is not uniquely verified')
+          signed=verified[0]
+          rows=[p for p in signed['packages'] if p['name']==name and p['version']=='2.2' and p['architecture']=='all']
+          if len(rows)!=1: raise SystemExit('current signed source lacks one exact termux-licenses 2.2 all row')
+          p=rows[0]
+          if p['sha256']!='a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9':
+            raise SystemExit('termux-licenses source DEB digest changed; stop for a fresh reviewed identity')
+          canary=importlib.machinery.SourceFileLoader('canary',str(root/'scripts/termux-apt-source-canary.py')).load_module()
+          source_cfg=sources[source]
+          data=canary.fetch(source_cfg['base_url'].rstrip('/')+'/'+p['filename'])
+          if len(data)!=p['size'] or hashlib.sha256(data).hexdigest()!=p['sha256']:
+            raise SystemExit('fetched termux-licenses DEB differs from the current signed Packages row')
+          deb=stage/'debs'/Path(p['filename']).name; deb.write_bytes(data)
+          converter=importlib.machinery.SourceFileLoader('converter',str(root/'scripts/termux-apt-to-rpm.py')).load_module()
+          package={'Package':p['name'],'Version':p['version'],'Architecture':p['architecture'],
+                   'Filename':p['filename'],'SHA256':p['sha256'],'Size':str(p['size'])}
+          rpm=converter.write_rpm(package,deb,stage/'rpms',stage/'work','x86_64')
+          source_inputs={'source':source,'key_fingerprint':signed['key_fingerprint'],
+            'inrelease_sha256':signed['inrelease_sha256'],'index_sha256':signed['index_sha256'],
+            'index_size':signed['index_size'],'packages':{name:p}}
+          (stage/'verified-source-inputs.json').write_text(json.dumps(source_inputs,sort_keys=True,indent=2)+'\n')
+          (stage/'built-rpm-path.txt').write_text(str(rpm)+'\n')
+          print(f'fetched and converted exact signed DEB: {name} {p["version"]} {p["architecture"]} {p["sha256"]}; RPM {rpm.name}')
+          PY
+          license_rpm="$(cat "$license_stage/built-rpm-path.txt")"
+          license_deb_sha256=a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9
+          test "$(rpm -qp --qf '%{NAME}' "$license_rpm")" = termux-licenses
+          gpg --batch --passphrase '' --quick-generate-key \
+            'DNF x86 exact termux-licenses baseline qualification <qualification@invalid>' rsa2048 sign 1d
+          license_signer_fingerprint="$(gpg --batch --with-colons --list-secret-keys \
+            | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$license_signer_fingerprint"
+          gpg --batch --armor --export "$license_signer_fingerprint" > "$license_stage/rpm-public.asc"
+          gpg_bin="$(command -v gpg)"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$license_signer_fingerprint" "$gpg_bin" > "$HOME/.rpmmacros"
+          rpm --addsign "$license_rpm"
+          license_sign_db="$RUNNER_TEMP/termux-licenses-signature-db"
+          mkdir -p "$license_sign_db"
+          rpm --dbpath "$license_sign_db" --initdb
+          rpm --dbpath "$license_sign_db" --import "$license_stage/rpm-public.asc"
+          rpm --dbpath "$license_sign_db" -K "$license_rpm" | tee "$out/termux-licenses-rpm-signature.txt"
+          grep -F 'digests signatures OK' "$out/termux-licenses-rpm-signature.txt"
+          cp "$license_rpm" "$out/"
+          cp "$license_stage/debs/"*.deb "$out/"
+          cp "$license_stage/rpm-public.asc" "$out/termux-licenses-rpm-public.asc"
+          cp "$license_stage/verified-source-inputs.json" "$out/termux-licenses-source-inputs.json"
+          rpm -qp --scripts "$license_rpm" > "$out/termux-licenses-rpm-scriptlets.txt"
+          test ! -s "$out/termux-licenses-rpm-scriptlets.txt"
+          printf 'ephemeral_signer_fingerprint=%s\nrpm_sha256=%s\ndeb_sha256=%s\nconverter_sha256=%s\n' \
+            "$license_signer_fingerprint" "$(sha256sum "$license_rpm" | cut -d' ' -f1)" \
+            "$license_deb_sha256" "$(sha256sum scripts/termux-apt-to-rpm.py | cut -d' ' -f1)" \
+            > "$out/termux-licenses-build-provenance.txt"
+          python3 - "$out/signed-source-indexes.json" "$out/base-overlap-inventory.json" <<'PY'
           import json,sys
-          current=json.load(open(sys.argv[1])); candidate=json.load(open(sys.argv[2])); inventory=json.load(open(sys.argv[3]))
-          source='termux-main'; package='termux-licenses'
-          rows=[x for x in inventory['packages'] if x['name']==package and x['version']=='2.2' and x['architecture']=='all']
+          current=json.load(open(sys.argv[1])); inventory=json.load(open(sys.argv[2]))
+          rows=[x for x in inventory['packages'] if x['name']=='termux-licenses' and x['version']=='2.2' and x['architecture']=='all']
           if len(rows)!=1 or rows[0]['classification']!='candidate_for_exact_payload_validation':
             raise SystemExit('guest inventory did not identify one exact termux-licenses payload candidate')
           if rows[0]['payload_equivalence_verified']:
             raise SystemExit('inventory incorrectly claims payload equivalence before planner validation')
-          verified=[x for x in current['source_results'] if x['source']==source and x['state']=='verified']
-          if len(verified)!=1: raise SystemExit('termux-main signed source is not uniquely verified')
-          s=verified[0]
-          rows=[p for p in s['packages'] if p['name']==package and p['version']=='2.2' and p['architecture']=='all']
-          if len(rows)!=1: raise SystemExit('signed current index does not uniquely contain termux-licenses 2.2 all')
-          p=rows[0]
-          if p['sha256']!='a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9':
-            raise SystemExit('signed current termux-licenses DEB digest differs from the qualified candidate')
-          old=candidate['packages'][package]
-          for k,expected in [('version','2.2'),('architecture','all'),('sha256',p['sha256'])]:
-            if old.get(k)!=expected: raise SystemExit(f'candidate provenance {k} differs from current signed index')
-          if candidate.get('source')!=source or candidate.get('key_fingerprint','').upper()!=s['key_fingerprint'].upper():
-            raise SystemExit('candidate source/key provenance differs from current signed source')
-          if candidate.get('index_sha256')!=s['index_sha256'] or candidate.get('inrelease_sha256')!=s['inrelease_sha256']:
-            raise SystemExit('candidate signed source index identity differs from current live index')
-          out={'source':source,'key_fingerprint':s['key_fingerprint'],
-               'inrelease_sha256':s['inrelease_sha256'],'index_sha256':s['index_sha256'],
-               'index_size':s['index_size'],'packages':{package:p}}
-          json.dump(out,open(sys.argv[4],'w'),sort_keys=True,indent=2); open(sys.argv[4],'a').write('\n')
-          print(f'current signed identity and candidate provenance match: {package} {p["version"]} {p["architecture"]} {p["sha256"]}')
+          print('guest identity inventory selected exact termux-licenses 2.2 all; payload validation remains pending')
           PY
-          candidate_sign_db="$RUNNER_TEMP/termux-licenses-signature-db"
-          mkdir -p "$candidate_sign_db"
-          rpm --dbpath "$candidate_sign_db" --initdb
-          rpm --dbpath "$candidate_sign_db" --import "$candidate_root/rpm-public.asc"
-          rpm --dbpath "$candidate_sign_db" -K "$license_rpm" \
-            | tee "$out/termux-licenses-rpm-signature.txt"
-          grep -F 'digests signatures OK' "$out/termux-licenses-rpm-signature.txt"
-          rpm -qp --scripts "$license_rpm" > "$out/termux-licenses-rpm-scriptlets.txt"
-          test ! -s "$out/termux-licenses-rpm-scriptlets.txt"
           rpm -qpl "$license_rpm" | LC_ALL=C sort > "$out/termux-licenses-rpm-paths.txt"
           awk -F '\t' '$1=="termux-licenses" && $2=="2.2" && $3=="all" && $4=="install ok installed" {print; n++} END {if(n!=1) exit 1}' \
             "$out/dpkg-packages.tsv" > "$out/termux-licenses-dpkg-record.tsv"
@@ -252,7 +278,7 @@ jobs:
             --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/termux-licenses-installed-nevras.txt"
           set +e
-          RPM_DB_PATH="$candidate_sign_db" python3 scripts/plan-termux-rpm-baseline-registration.py \
+          RPM_DB_PATH="$license_sign_db" python3 scripts/plan-termux-rpm-baseline-registration.py \
             "$license_rpm" "$out/termux-licenses-path-snapshot.tsv" 10001 10001 \
             --source-inputs "$out/termux-licenses-source-inputs.json" \
             --source-name termux-main --source-key-fingerprint "$APT_MAIN_FINGERPRINT" \
@@ -263,7 +289,7 @@ jobs:
             --installed-nevras "$out/termux-licenses-installed-nevras.txt" \
             --rootfs "$rootfs" --scriptlets-report "$out/termux-licenses-rpm-scriptlets.txt" \
             --signature-report "$out/termux-licenses-rpm-signature.txt" \
-            --rpm-signer-fingerprint "$CANDIDATE_SIGNER_FINGERPRINT" \
+            --rpm-signer-fingerprint "$license_signer_fingerprint" \
             --report "$out/termux-licenses-baseline-plan.json" \
             > "$out/termux-licenses-baseline-preflight.txt" 2>&1
           plan_status="$?"
@@ -370,9 +396,13 @@ jobs:
           # Prove that the exact base package can be recorded in this
           # disposable RPMDB without touching any DPKG-owned bytes, then undo
           # only that RPMDB record and compare the entire package path set.
-          license_guest_rpm=/data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/repo/termux-licenses-2.2-0.noarch.rpm
+          registration_root="$prefix/tmp/dnf-x86-license-registration"
+          mkdir -p "$registration_root"
+          cp "$license_rpm" "$registration_root/"
+          cp "$license_stage/rpm-public.asc" "$registration_root/"
+          license_guest_rpm=/data/data/com.termux/files/usr/tmp/dnf-x86-license-registration/termux-licenses-2.2-0.noarch.rpm
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
-            /data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/repo/rpm-public.asc
+            /data/data/com.termux/files/usr/tmp/dnf-x86-license-registration/rpm-public.asc
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
             --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/termux-licenses-nevra-before-registration.txt"
