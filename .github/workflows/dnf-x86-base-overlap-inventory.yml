@@ -1,0 +1,269 @@
+name: DNF x86 base overlap inventory
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-base-overlap-inventory.yml
+      - scripts/collect-signed-termux-apt-indexes.py
+      - scripts/inventory-termux-base-overlap.py
+      - scripts/termux-apt-source-canary.py
+      - scripts/plan-termux-rpm-baseline-registration.py
+      - config/termux-apt-sources.json
+      - config/qualifications/x86-319-signed-identities/**
+      - tests/test_inventory_termux_base_overlap.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  inventory-and-cold-trust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_WRAPPER_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+      CANDIDATE_ARTIFACT_ID: "18225389051"
+      CANDIDATE_WRAPPER_SHA256: 6d259bddf5b9b5e20b4bbe444be72083713a822d37f99d092c4bd0686db96440
+      CANDIDATE_SIGNER_FINGERPRINT: D6C01EB630087434939BB01F5911392F0F9E236F
+      PRIOR_MANIFEST_SHA256: dce272dddb3797ceab6d5650b3a940f4b7f487f706914d3d7abbdcbb5bfb71c1
+      PRIOR_CATALOG_SIGNER_FINGERPRINT: A7D91AADCFCDAE25D636B997B05DAAA44F6431AA
+      APT_MAIN_FINGERPRINT: CC72CF8BA7DBFA0182877D045A897D96E57CF20C
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install read-only inventory and runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg jq sqlite3 unzip curl ca-certificates \
+            libtalloc-dev pkg-config libarchive-tools xz-utils python3
+
+      - name: Verify retained signed 319-row manifest and collect current signed APT indexes
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/base-overlap"
+          mkdir -p "$out/source-inrelease" "$out/prior-catalog"
+          cp config/qualifications/x86-319-signed-identities/manifest.json \
+            config/qualifications/x86-319-signed-identities/manifest.json.asc \
+            config/qualifications/x86-319-signed-identities/public-key.asc \
+            config/qualifications/x86-319-signed-identities/signer-fingerprint.txt \
+            "$out/prior-catalog/"
+          printf '%s  %s\n' "$PRIOR_MANIFEST_SHA256" "$out/prior-catalog/manifest.json" \
+            | sha256sum --check
+          test "$(cat "$out/prior-catalog/signer-fingerprint.txt")" = "$PRIOR_CATALOG_SIGNER_FINGERPRINT"
+          gnupghome="$RUNNER_TEMP/prior-catalog-gnupg"
+          install -d -m 700 "$gnupghome"
+          export GNUPGHOME="$gnupghome"
+          gpg --batch --import "$out/prior-catalog/public-key.asc"
+          key_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$key_fpr" = "$PRIOR_CATALOG_SIGNER_FINGERPRINT"
+          gpg --batch --verify "$out/prior-catalog/manifest.json.asc" "$out/prior-catalog/manifest.json" \
+            2>&1 | tee "$out/prior-catalog/signature-verification.txt"
+          python3 - "$out/prior-catalog/manifest.json" <<'PY'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          assert p['arch']=='x86_64' and p['package_count']==319 and len(p['packages'])==319
+          print(f"verified prior identity rows: {p['package_count']} x86_64 packages; source registry {p['source_registry']}")
+          PY
+          python3 scripts/collect-signed-termux-apt-indexes.py \
+            --arch x86_64 --output "$out/signed-source-indexes.json" \
+            --evidence-dir "$out/source-inrelease"
+          sha256sum "$out/signed-source-indexes.json" "$out/prior-catalog/manifest.json" \
+            "$out/prior-catalog/manifest.json.asc" > "$out/source-input-sha256.txt"
+
+      - name: Check out pinned PRoot runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Snapshot exact Bionic DPKG and RPM inventories; run signed trust probes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/base-overlap"
+          bootstrap_zip="$RUNNER_TEMP/base-overlap-bootstrap.zip"
+          candidate_zip="$RUNNER_TEMP/base-overlap-candidate.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap_zip"
+          printf '%s  %s\n' "$BOOTSTRAP_WRAPPER_SHA256" "$bootstrap_zip" | sha256sum --check
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${CANDIDATE_ARTIFACT_ID}/zip" > "$candidate_zip"
+          printf '%s  %s\n' "$CANDIDATE_WRAPPER_SHA256" "$candidate_zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/base-overlap-bootstrap" "$RUNNER_TEMP/base-overlap-candidate"
+          unzip -q "$bootstrap_zip" -d "$RUNNER_TEMP/base-overlap-bootstrap"
+          unzip -q "$candidate_zip" -d "$RUNNER_TEMP/base-overlap-candidate"
+          archive="$(find "$RUNNER_TEMP/base-overlap-bootstrap" -name bootstrap-x86_64.zip -print -quit)"
+          candidate_root="$(find "$RUNNER_TEMP/base-overlap-candidate" -name repo -type d -print -quit | xargs -r dirname)"
+          test -n "$archive" && test -n "$candidate_root"
+          printf '%s  %s\n' "$BOOTSTRAP_INNER_SHA256" "$archive" | sha256sum --check
+          test "$(sed -n 's/^ephemeral_signer_fingerprint=//p' "$candidate_root/signing.txt")" = "$CANDIDATE_SIGNER_FINGERPRINT"
+          test "$(gpg --show-keys --with-colons "$candidate_root/rpm-public.asc" | awk -F: '$1=="fpr" {print $10; exit}')" = "$CANDIDATE_SIGNER_FINGERPRINT"
+          verify_home="$RUNNER_TEMP/candidate-signature-gnupg"
+          install -d -m 700 "$verify_home"
+          GNUPGHOME="$verify_home" gpg --batch --import "$candidate_root/rpm-public.asc"
+          GNUPGHOME="$verify_home" gpg --batch --verify \
+            "$candidate_root/repo/repodata/repomd.xml.asc" \
+            "$candidate_root/repo/repodata/repomd.xml" \
+            2>&1 | tee "$out/test-repomd-signature-verification.txt"
+
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/base-overlap-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          printf '%s  %s\n' "$BOOTSTRAP_RPMDB_SHA256" "$prefix/var/lib/rpm/rpmdb.sqlite" \
+            | sha256sum --check
+
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' \
+            > "$out/dpkg-packages.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            dpkg-query -W -f="${Package}\t${Version}\t${Architecture}\t${Status}\n" |
+            while IFS="$(printf "\t")" read -r name version arch status; do
+              [ "$status" = "install ok installed" ] || continue
+              dpkg-query -L "$name" | while IFS= read -r path; do
+                [ -n "$path" ] || continue
+                if [ -L "$path" ]; then kind=symlink
+                elif [ -d "$path" ]; then kind=directory
+                elif [ -f "$path" ]; then kind=regular
+                elif [ -e "$path" ]; then kind=other
+                else kind=absent
+                fi
+                printf "%s\t%s\t%s\t%s\t%s\n" "$name" "$version" "$arch" "$path" "$kind"
+              done
+            done
+          ' > "$out/dpkg-files.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n' \
+            | awk -F '\t' '$1!="gpg-pubkey"' > "$out/rpm-packages.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            rpm -qa --qf "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n" |
+            while IFS= read -r nevra; do
+              case "$nevra" in gpg-pubkey-*) continue ;; esac
+              rpm -ql "$nevra" | while IFS= read -r path; do
+                [ -n "$path" ] && printf "%s\t%s\n" "$nevra" "$path"
+              done
+            done
+          ' > "$out/rpm-files.tsv"
+          python3 scripts/inventory-termux-base-overlap.py \
+            --dpkg-packages "$out/dpkg-packages.tsv" --dpkg-files "$out/dpkg-files.tsv" \
+            --rpm-packages "$out/rpm-packages.tsv" --rpm-files "$out/rpm-files.tsv" \
+            --signed-indexes "$out/signed-source-indexes.json" \
+            --prior-manifest "$out/prior-catalog/manifest.json" \
+            --prior-manifest-sha256 "$PRIOR_MANIFEST_SHA256" \
+            --expected-prior-package-count 319 --output "$out/base-overlap-inventory.json" \
+            | tee "$out/base-overlap-summary.txt"
+
+          # The next commands use the existing DNF5/librepo documented
+          # repo_gpgcheck auto-import path (patch 0015) in a fresh DNF cache.
+          trust_root="$prefix/tmp/dnf-x86-cold-trust"
+          mkdir -p "$trust_root/repo"
+          cp -a "$candidate_root/repo/." "$trust_root/repo/"
+          cp "$candidate_root/rpm-public.asc" "$trust_root/repo/"
+          cat > "$prefix/etc/yum.repos.d/dnf-x86-cold-trust.repo" <<EOF
+          [dnf-x86-cold-trust]
+          name=DNF x86 cold-key qualification
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/repo
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/repo/rpm-public.asc
+          EOF
+          cold_cache=/data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/cache-first
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --setopt="cachedir=$cold_cache" --disablerepo='*' \
+            --enablerepo=dnf-x86-cold-trust makecache \
+            2>&1 | tee "$out/cold-key-first-contact.txt"
+          grep -F 'Bad GPG signature' "$out/cold-key-first-contact.txt"
+          grep -F "$CANDIDATE_SIGNER_FINGERPRINT" "$out/cold-key-first-contact.txt"
+          grep -F 'The key was successfully imported.' "$out/cold-key-first-contact.txt"
+          grep -F 'Metadata cache created.' "$out/cold-key-first-contact.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --setopt="cachedir=$cold_cache" --disablerepo='*' \
+            --enablerepo=dnf-x86-cold-trust clean metadata \
+            2>&1 | tee "$out/cold-key-clean-metadata.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --setopt="cachedir=$cold_cache" --disablerepo='*' \
+            --enablerepo=dnf-x86-cold-trust makecache \
+            2>&1 | tee "$out/cold-key-followup-refresh.txt"
+          if grep -F 'Bad GPG signature' "$out/cold-key-followup-refresh.txt"; then
+            echo 'follow-up DNF repo_gpgcheck failed after exact key import' >&2; exit 1
+          fi
+          grep -F 'Metadata cache created.' "$out/cold-key-followup-refresh.txt"
+
+          mkdir -p "$trust_root/tampered-repo"
+          cp -a "$candidate_root/repo/." "$trust_root/tampered-repo/"
+          cp "$candidate_root/rpm-public.asc" "$trust_root/tampered-repo/"
+          printf '\n<!-- controlled metadata tamper -->\n' >> "$trust_root/tampered-repo/repodata/repomd.xml"
+          cat > "$prefix/etc/yum.repos.d/dnf-x86-tampered.repo" <<EOF
+          [dnf-x86-tampered]
+          name=DNF x86 tampered metadata negative
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/tampered-repo
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/tampered-repo/rpm-public.asc
+          EOF
+          set +e
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --setopt="cachedir=/data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/cache-tampered" \
+            --disablerepo='*' --enablerepo=dnf-x86-tampered makecache \
+            > "$out/tampered-repomd-negative.txt" 2>&1
+          tampered_status=$?
+          set -e
+          test "$tampered_status" -ne 0
+          grep -F 'Bad GPG signature' "$out/tampered-repomd-negative.txt"
+
+          wrong_home="$RUNNER_TEMP/unrelated-key-gnupg"
+          install -d -m 700 "$wrong_home"
+          GNUPGHOME="$wrong_home" gpg --batch --import config/termux-autobuilds.gpg
+          wrong_fpr="$(GNUPGHOME="$wrong_home" gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$wrong_fpr" = "$APT_MAIN_FINGERPRINT"
+          GNUPGHOME="$wrong_home" gpg --batch --armor --export "$wrong_fpr" > "$trust_root/unrelated-key.asc"
+          cat > "$prefix/etc/yum.repos.d/dnf-x86-unrelated-key.repo" <<EOF
+          [dnf-x86-unrelated-key]
+          name=DNF x86 unrelated key negative
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/repo
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/unrelated-key.asc
+          EOF
+          set +e
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --setopt="cachedir=/data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/cache-unrelated" \
+            --disablerepo='*' --enablerepo=dnf-x86-unrelated-key makecache \
+            > "$out/unrelated-key-negative.txt" 2>&1
+          unrelated_status=$?
+          set -e
+          test "$unrelated_status" -ne 0
+          grep -F 'Bad GPG signature' "$out/unrelated-key-negative.txt"
+          printf 'first_contact=auto_imported_pinned_key_after_bad-signature_trigger\nfollowup_refresh=pass\ntampered_metadata=reject_exit_%s\nunrelated_key=%s_reject_exit_%s\n' \
+            "$tampered_status" "$wrong_fpr" "$unrelated_status" > "$out/cold-trust-result.txt"
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+
+      - name: Preserve inventory and trust evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-base-overlap-inventory-${{ github.run_id }}
+          path: ${{ runner.temp }}/base-overlap
+          if-no-files-found: warn
+          retention-days: 14

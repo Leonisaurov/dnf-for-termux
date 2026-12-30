@@ -90,6 +90,23 @@ class PlannerTests(unittest.TestCase):
         self.assertTrue(result["registration_allowed"])
         self.assertEqual(result["action"], "rpm --justdb --noscripts")
 
+    def test_apt_all_maps_only_to_rpm_noarch_and_dpkg_all(self):
+        entry = ENTRY("/share/licenses/example.txt", 0o100644,
+                      hashlib.sha256(b"all arch").hexdigest(), 8, "", "root", "root")
+        observed = {entry.path: f"file:644:10001:10001:{entry.digest}"}
+        source = dict(self.source)
+        source["packages"] = {"termux-licenses": {
+            "version": "2.2", "architecture": "all", "sha256": "d" * 64,
+            "filename": "pool/main/t/termux-licenses.deb",
+        }}
+        result = self.plan(
+            package_label="termux-licenses-0:2.2-0.noarch", entries=[entry], observed=observed,
+            source_inputs=source, expected_deb_sha256="d" * 64, expected_release="0",
+            dpkg_record_text="termux-licenses\t2.2\tall\tinstall ok installed\n",
+            dpkg_paths={entry.path}, owners={entry.path: "unowned"},
+        )
+        self.assertEqual(result["status"], "eligible")
+
     def test_exact_signed_package_with_no_base_overlap_is_not_registered(self):
         result = self.plan(
             dpkg_record_text="absent\n",

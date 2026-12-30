@@ -102,9 +102,10 @@ def source_checks(inputs: dict[str, Any], package: dict[str, str], source_name: 
     if not isinstance(row, dict):
         errors.append(f"signed source manifest has no package {package['name']}")
     else:
+        rpm_source_arch = "all" if package["arch"] == "noarch" else package["arch"]
         if str(row.get("version")) != package["version"]:
             errors.append("RPM version does not match signed APT package version")
-        if str(row.get("architecture")) != package["arch"]:
+        if str(row.get("architecture")) != rpm_source_arch:
             errors.append("RPM architecture does not match signed APT package architecture")
         if str(row.get("sha256", "")).lower() != expected_deb_sha256.lower():
             errors.append("signed APT DEB digest differs from the pinned expected digest")
@@ -172,7 +173,8 @@ def build_plan(*, rpm_path: Path, package_label: str, entries: list[Any], observ
             errors.append("installed DPKG package name mismatch")
         if record["version"] != package["version"]:
             errors.append("installed DPKG package version mismatch")
-        if record["architecture"] != package["arch"]:
+        expected_source_arch = "all" if package["arch"] == "noarch" else package["arch"]
+        if record["architecture"] != expected_source_arch:
             errors.append("installed DPKG package architecture mismatch")
         if record["status"] != "install ok installed":
             errors.append("DPKG package is not fully installed")
