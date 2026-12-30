@@ -94,6 +94,30 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn("TERMUX_PKG_REVISION=2", (ROOT / "packages/dnf5/build.sh").read_text())
         self.assertIn("verify-project-stack-nevra.py", workflow)
 
+    def test_x86_signed_staging_bundle_upload_precedes_runtime_gates(self):
+        workflow = (ROOT / ".github/workflows/dnf-x86_64-catalog-qualification.yml").read_text()
+        staging = workflow.split("- name: Prepare immutable x86 staging bundle before runtime gates", 1)[1]
+        staging = staging.split("- name: Download exact qualified x86 bootstrap artifact", 1)[0]
+        self.assertLess(
+            workflow.index("- name: Upload immutable signed x86 staging bundle"),
+            workflow.index("- name: Build PRoot runtime and overlay the pinned bootstrap"),
+        )
+        for required in (
+            "source-manifest-signed.json", "x86-catalog-public.asc",
+            "unsigned-cache", "checkpoints", "qualification-status.json",
+            "'runtime_status':'not_yet_run'", "'release_status':'not_released'",
+        ):
+            self.assertIn(required, staging)
+        self.assertNotIn("x86-fixture-gpg", staging)
+
+    def test_dbus_ipc_failure_does_not_skip_undo_or_coinstall_and_remains_red(self):
+        workflow = (ROOT / ".github/workflows/dnf-x86_64-catalog-qualification.yml").read_text()
+        dbus = workflow.split("dbus_ipc_status=0", 1)[1]
+        self.assertIn("history undo \"$dbus_history_id\"", dbus)
+        self.assertIn("dnf_coinstall install libx11-glibc", dbus)
+        self.assertIn("if [ \"$dbus_ipc_status\" -ne 0 ]; then", dbus)
+        self.assertIn("independent coinstall tests completed", dbus)
+
     def test_staged_stack_verifier_rejects_revision_one_artifact(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

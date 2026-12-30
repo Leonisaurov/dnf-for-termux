@@ -613,6 +613,62 @@ jobs:
           gpg --batch --verify "$work/source-manifest-signed.json.asc" "$work/source-manifest-signed.json"
           gpg --batch --armor --export "$key_fpr" > "$work/x86-catalog-public.asc"
           echo "$key_fpr" > "$work/x86-catalog-signer.txt"
+      - name: Prepare immutable x86 staging bundle before runtime gates
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-catalog"
+          bundle="$RUNNER_TEMP/x86-catalog-staging"
+          mkdir -p "$bundle/signed" "$bundle/unsigned-cache" "$bundle/checkpoints" "$bundle/state"
+          cp -a "$work/out-x86_64/." "$bundle/signed/"
+          mapfile -t lane_ids < <(python3 - "$work/lane-selection.json" <<'PY'
+          import json,sys
+          print('\n'.join(json.load(open(sys.argv[1]))['all_lane_ids']))
+          PY
+          )
+          for lane_id in "${lane_ids[@]}"; do
+            cache="$work/work-x86_64/$lane_id/rpm-cache"
+            test -d "$cache"
+            mkdir -p "$bundle/unsigned-cache/$lane_id"
+            cp -a "$cache/." "$bundle/unsigned-cache/$lane_id/"
+            cp "$work/checkpoints-x86_64/$lane_id.json" "$bundle/checkpoints/"
+          done
+          cp "$work/source-manifest-signed.json" "$work/source-manifest-signed.json.asc" \
+            "$work/x86-catalog-public.asc" "$work/x86-catalog-signer.txt" \
+            "$work/failures.json" "$work/stale-prior-identities.json" "$bundle/state/"
+          cp config/termux-bootstrap-target-policy.json \
+            config/termux-bootstrap-owned-directories-x86_64.txt \
+            config/termux-bootstrap-shared-directories-x86_64.tsv \
+            config/termux-x86-coinstall-directory-conflicts.json "$bundle/state/"
+          for file in lane-selection.json selected-lane-manifest.json \
+                      current-prior-closure-rebind.json source-directory-conflict-scan.json; do
+            cp "$work/$file" "$bundle/state/"
+          done
+          python3 - "$bundle" "$work/source-manifest-signed.json" "$work/selected-lane-manifest.json" <<'PY'
+          import json,sys
+          from pathlib import Path
+          bundle,manifest_path,plan_path=map(Path,sys.argv[1:])
+          manifest=json.load(open(manifest_path)); plan=json.load(open(plan_path))
+          expected=plan['totals']['globally_unique_conversion_keys']
+          if manifest.get('arch')!='x86_64' or manifest.get('package_count')!=expected:
+              raise SystemExit('signed staging manifest does not match selected lane identity count')
+          signed=list((bundle/'signed').rglob('*.rpm'))
+          cached=list((bundle/'unsigned-cache').rglob('*.rpm'))
+          if len(signed)!=expected or len(cached)!=expected:
+              raise SystemExit(f'staging RPM/cache count differs from manifest: {expected}/{len(signed)}/{len(cached)}')
+          (bundle/'state'/'qualification-status.json').write_text(json.dumps({
+              'schema':1,'architecture':'x86_64','signed_manifest_rows':expected,
+              'staging_integrity':'validated','runtime_status':'not_yet_run',
+              'release_status':'not_released','production_signing':'not_used'},indent=2,sort_keys=True)+'\n')
+          PY
+          (cd "$bundle" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Upload immutable signed x86 staging bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-catalog-staging-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-catalog-staging/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - name: Download exact qualified x86 bootstrap artifact
         env:
           GH_TOKEN: ${{ github.token }}
@@ -912,20 +968,40 @@ jobs:
             | tee "$RUNNER_TEMP/x86-dbus-execution.txt"
           grep -Fx 'D-Bus Message Bus Daemon 1.16.6' "$RUNNER_TEMP/x86-dbus-execution.txt"
           test -x "$prefix/bin/dbus-send"
-          bus_info="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            dbus-daemon --session --fork \
-            --address="unix:abstract=dnf-x86-qualification-$GITHUB_RUN_ID" \
-            --print-address=1 --print-pid=1)"
-          bus_address="$(printf '%s\n' "$bus_info" | sed -n '1p')"
-          bus_pid="$(printf '%s\n' "$bus_info" | sed -n '2p')"
-          test -n "$bus_address" && [[ "$bus_pid" =~ ^[0-9]+$ ]]
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            env "DBUS_SESSION_BUS_ADDRESS=$bus_address" dbus-send --session --print-reply \
-            --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames \
-            | tee "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
-          grep -F 'org.freedesktop.DBus' "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            /system/bin/sh -c "kill $bus_pid"
+          dbus_ipc_status=0
+          bus_pid=""
+          if bus_info="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dbus-daemon --session --fork \
+              --address="unix:abstract=dnf-x86-qualification-$GITHUB_RUN_ID" \
+              --print-address=1 --print-pid=1 2>&1)"; then
+            bus_address="$(printf '%s\n' "$bus_info" | sed -n '1p')"
+            bus_pid="$(printf '%s\n' "$bus_info" | sed -n '2p')"
+            if [ -z "$bus_address" ] || [[ ! "$bus_pid" =~ ^[0-9]+$ ]]; then
+              dbus_ipc_status=1
+              printf 'D-Bus session start returned malformed address/PID: %s\n' "$bus_info" \
+                | tee "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
+            elif TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+                env "DBUS_SESSION_BUS_ADDRESS=$bus_address" dbus-send --session --print-reply \
+                --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames \
+                > "$RUNNER_TEMP/x86-dbus-session-list-names.txt" 2>&1; then
+              cat "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
+              if ! grep -F 'org.freedesktop.DBus' "$RUNNER_TEMP/x86-dbus-session-list-names.txt"; then
+                dbus_ipc_status=1
+              fi
+            else
+              dbus_ipc_status=$?
+              cat "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
+            fi
+          else
+            dbus_ipc_status=$?
+            printf '%s\n' "$bus_info" | tee "$RUNNER_TEMP/x86-dbus-session-list-names.txt"
+          fi
+          if [ -n "$bus_pid" ]; then
+            if ! TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+                /system/bin/sh -c "kill $bus_pid"; then
+              dbus_ipc_status=1
+            fi
+          fi
           dbus_history_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
           test -n "$dbus_history_id"
@@ -1017,6 +1093,10 @@ jobs:
           diff -u "$RUNNER_TEMP/x86-coinstall-dirs-before.txt" "$RUNNER_TEMP/x86-coinstall-dirs-after-undo-static-first.txt"
           installed_nevras > "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
           diff -u "$RUNNER_TEMP/x86-coinstall-nevra-before.txt" "$RUNNER_TEMP/x86-coinstall-nevra-after-reverse-undo.txt"
+          if [ "$dbus_ipc_status" -ne 0 ]; then
+            echo "D-Bus session ListNames gate failed with status $dbus_ipc_status; independent coinstall tests completed" >&2
+            exit "$dbus_ipc_status"
+          fi
       - name: Write signed resumable state and bounded package artifacts
         if: always()
         run: |
