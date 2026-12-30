@@ -117,9 +117,12 @@ jobs:
           test -n "$key_fpr"
           public_new="$work/public.asc"
           gpg --batch --armor --export "$key_fpr" > "$public_new"
-          hostdb="$RUNNER_TEMP/supertux-host-rpmdb"
+          # check-rpm-file-conflicts.py reads signatures through python-rpm
+          # with its isolated dbpath fixed to Path.home()/rpmdb.
+          hostdb="$HOME/rpmdb"
           install -d -m 700 "$hostdb"
           rpm --dbpath "$hostdb" --initdb
+          rpm --dbpath "$hostdb" --import "$public"
           rpm --dbpath "$hostdb" --import "$public_new"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
