@@ -117,8 +117,8 @@ jobs:
             | LC_ALL=C sort > "$out/nevra-before.txt"
           "${runtime_cmd[@]}" rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | LC_ALL=C sort | sha256sum | awk '{print $1}' > "$out/nevra-before.sha256"
-          "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
-            > "$out/files-before.tsv"
+          find "$prefix" -xdev -path "$prefix/var/lib/rpm" -prune -o \
+            -printf '%P\t%y\t%m\t%u\t%g\t%s\t%l\n' | LC_ALL=C sort > "$out/payload-before.tsv"
           sqlite3 "$prefix/var/lib/rpm/rpmdb.sqlite" 'PRAGMA integrity_check;' \
             > "$out/rpmdb-before-integrity.txt"
           grep -Fx ok "$out/rpmdb-before-integrity.txt"
@@ -135,17 +135,17 @@ jobs:
             2>&1 | tee "$out/register.txt"
           "${runtime_cmd[@]}" rpm -q gpgv xxhash --qf '%{NAME}\t%{VERSION}\t%{ARCH}\n' \
             | LC_ALL=C sort > "$out/registered-identities.txt"
-          "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
-            > "$out/files-after-register.tsv"
-          cmp "$out/files-before.tsv" "$out/files-after-register.tsv"
+          find "$prefix" -xdev -path "$prefix/var/lib/rpm" -prune -o \
+            -printf '%P\t%y\t%m\t%u\t%g\t%s\t%l\n' | LC_ALL=C sort > "$out/payload-after-register.tsv"
+          diff -u "$out/payload-before.tsv" "$out/payload-after-register.tsv"
           "${runtime_cmd[@]}" rpm -e --justdb --noscripts gpgv xxhash \
             2>&1 | tee "$out/erase.txt"
           "${runtime_cmd[@]}" rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | LC_ALL=C sort > "$out/nevra-after.txt"
           diff -u "$out/nevra-before.txt" "$out/nevra-after.txt"
-          "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
-            > "$out/files-after-erase.tsv"
-          cmp "$out/files-before.tsv" "$out/files-after-erase.tsv"
+          find "$prefix" -xdev -path "$prefix/var/lib/rpm" -prune -o \
+            -printf '%P\t%y\t%m\t%u\t%g\t%s\t%l\n' | LC_ALL=C sort > "$out/payload-after-erase.tsv"
+          diff -u "$out/payload-before.tsv" "$out/payload-after-erase.tsv"
           sqlite3 "$prefix/var/lib/rpm/rpmdb.sqlite" 'PRAGMA integrity_check;' \
             > "$out/rpmdb-after-integrity.txt"
           grep -Fx ok "$out/rpmdb-after-integrity.txt"
