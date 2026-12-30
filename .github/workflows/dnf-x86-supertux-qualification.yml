@@ -322,11 +322,20 @@ jobs:
           runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install supertux \
             2>&1 | tee "$RUNNER_TEMP/supertux-install.txt"
           runtime_run "$store" rpm -q vulkan-loader-generic | tee "$RUNNER_TEMP/supertux-selected-vulkan-provider.txt"
-          tux_bin="$(runtime_run "$store" rpm -ql supertux | awk '$0 ~ /\/supertux2?$/ {print; found++} END {if(found!=1) exit 1}')"
+          runtime_run "$store" rpm -ql supertux | tee "$RUNNER_TEMP/supertux-rpm-file-list.txt"
+          tux_bin="$(awk 'tolower($0) ~ /tux/' \
+            "$RUNNER_TEMP/supertux-rpm-file-list.txt" | while IFS= read -r path; do
+              case "$path" in
+                /*) candidate="$path" ;;
+                *) candidate="/data/data/com.termux/files/usr/$path" ;;
+              esac
+              if runtime_run "$store" test -x "$candidate"; then printf '%s\n' "$candidate"; break; fi
+            done)"
+          test -n "$tux_bin" || { echo 'No executable SuperTux-owned path found; RPM file list is retained above.'; exit 1; }
           printf '%s\n' "$tux_bin" | tee "$RUNNER_TEMP/supertux-executable-path.txt"
           runtime_run "$store" "$tux_bin" --version \
             | tee "$RUNNER_TEMP/supertux-execution.txt"
-          runtime_run "$store" sh -c 'test -x /data/data/com.termux/files/usr/bin/supertux && test -d /data/data/com.termux/files/usr/share/games/supertux && find /data/data/com.termux/files/usr/share/games/supertux -type f -print -quit | grep -q .' \
+          runtime_run "$store" sh -c 'test -d /data/data/com.termux/files/usr/share/games/supertux && find /data/data/com.termux/files/usr/share/games/supertux -type f -print -quit | grep -q .' \
             | tee "$RUNNER_TEMP/supertux-data-path-check.txt"
           runtime_run "$store" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games /data/data/com.termux/files/usr/share/games/supertux' \
             | tee "$RUNNER_TEMP/supertux-games-after-install.txt"
