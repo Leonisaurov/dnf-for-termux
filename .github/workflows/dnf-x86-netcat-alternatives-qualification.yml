@@ -127,24 +127,18 @@ jobs:
           gpg_bin="$(command -v gpg)"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$fpr" "$gpg_bin" > "$HOME/.rpmmacros"
           while IFS= read -r -d '' rpm_file; do rpm --addsign "$rpm_file"; done < <(find "$work/rpms" -type f -name '*.rpm' -print0)
-          mkdir -p "$RUNNER_TEMP/netcat-sign-db" "$work/repo" "$work/repo-no-provider"
+          mkdir -p "$RUNNER_TEMP/netcat-sign-db" "$work/repo"
           rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" --initdb
           rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" --import "$work/rpm-public.asc"
           find "$work/rpms" -type f -name '*.rpm' -print0 | while IFS= read -r -d '' f; do rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" -K "$f"; done
           cp "$work/rpms/"*.rpm "$work/repo/"
-          while IFS= read -r -d '' rpm_file; do
-            [ "$rpm_file" = "$helper_rpm" ] || cp "$rpm_file" "$work/repo-no-provider/"
-          done < <(find "$work/rpms" -type f -name '*.rpm' -print0)
+          # The same signed repository is used for the negative solve; DNF's
+          # --exclude option hides only the provider from that transaction.
           createrepo_c "$work/repo"
-          createrepo_c "$work/repo-no-provider"
           gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
             --output "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
-          gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
-            --output "$work/repo-no-provider/repodata/repomd.xml.asc" "$work/repo-no-provider/repodata/repomd.xml"
           gpg --batch --verify "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
-          gpg --batch --verify "$work/repo-no-provider/repodata/repomd.xml.asc" "$work/repo-no-provider/repodata/repomd.xml"
           cp "$work/rpm-public.asc" "$work/repo/"
-          cp "$work/rpm-public.asc" "$work/repo-no-provider/"
           cp "$work/verified-inputs.json" "$work/repo/"
           python3 - "$work" "$fpr" <<'PY'
           import hashlib, json, subprocess, sys
@@ -181,7 +175,6 @@ jobs:
           cp "$work/provider-companion-manifest.json" "$work/provider-companion-manifest.json.asc" "$RUNNER_TEMP/netcat-artifact/"
           cp "$work/rpms/termux-update-alternatives-"*.provenance.json "$RUNNER_TEMP/netcat-artifact/"
           cp -a "$work/repo" "$RUNNER_TEMP/netcat-artifact/repo"
-          cp -a "$work/repo-no-provider" "$RUNNER_TEMP/netcat-artifact/repo-no-provider"
           printf 'ephemeral_signer_fingerprint=%s\n' "$fpr" > "$RUNNER_TEMP/netcat-artifact/signing.txt"
           (cd "$work/rpms" && sha256sum *.rpm) > "$RUNNER_TEMP/netcat-artifact/rpm-sha256.txt"
 
@@ -242,20 +235,6 @@ jobs:
           skip_if_unavailable=0
           gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
           EOF
-          repo_without_provider="$prefix/tmp/dnf-netcat-no-provider"
-          mkdir -p "$repo_without_provider"
-          cp -a "$RUNNER_TEMP/netcat-artifact/repo-no-provider/". "$repo_without_provider/"
-          cat > "$prefix/etc/yum.repos.d/netcat-no-provider.repo" <<EOF
-          [netcat-no-provider]
-          name=signed netcat repo with provider deliberately excluded from solver
-          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives
-          enabled=1
-          gpgcheck=1
-          repo_gpgcheck=1
-          skip_if_unavailable=0
-          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
-          exclude=termux-update-alternatives
-          EOF
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
             /data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
           # Prime libdnf's repo-key trust state through the actual DNF entry point
@@ -282,7 +261,8 @@ jobs:
           test ! -e "$prefix/var/lib/dpkg/alternatives/nc"
           set +e
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
-            --assumeno --disablerepo='*' --enablerepo=netcat-no-provider install netcat-openbsd \
+            --assumeno --exclude=termux-update-alternatives \
+            --disablerepo='*' --enablerepo=netcat-qualification install netcat-openbsd \
             > "$RUNNER_TEMP/netcat-artifact/missing-provider-solve.txt" 2>&1
           missing_provider_status=$?
           set -e
