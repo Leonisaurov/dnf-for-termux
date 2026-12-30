@@ -117,13 +117,16 @@ jobs:
 
       - name: Query download install execute and undo glibc TUR and X11 packages
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
           out="$RUNNER_TEMP/x86-cross-source"
           stage="$out/stage"
           manifest="$stage/state/source-manifest-signed.json"
           store="$RUNNER_TEMP/x86-cross-runtime"
           runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
           prefix="$store/rootfs/data/data/com.termux/files/usr"
+          source=none
+          name=none
+          trap 'status=$?; printf "cross-source failure source=%s name=%s status=%s command=%q\n" "$source" "$name" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
           snapshotter="$RUNNER_TEMP/snapshot-baseline.py"
           cat > "$snapshotter" <<'PY'
           import hashlib,json,os,stat,sys
@@ -160,6 +163,7 @@ jobs:
             rpm_name="$(jq -r '.rpm_filename' <<< "$row")"
             rpm_sha="$(jq -r '.rpm_sha256_signed' <<< "$row")"
             rpm_file="$stage/signed/$lane/$source/$rpm_name"
+            printf 'starting cross-source identity=%s/%s rpm=%s sha256=%s\n' "$source" "$name" "$rpm_file" "$rpm_sha"
             test -s "$rpm_file"
             printf '%s  %s\n' "$rpm_sha" "$rpm_file" | sha256sum --check
             rpm --dbpath "$RUNNER_TEMP/x86-cross-host-rpmdb" -K "$rpm_file" | tee "$out/$name-host-signature.txt"
