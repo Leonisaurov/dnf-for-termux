@@ -23,6 +23,7 @@ on:
       - scripts/run-apt-source-lane.py
       - scripts/select-apt-source-manifest-closures.py
       - scripts/verify-apt-coinstall-directory-policy.py
+      - scripts/termux-apt-source-canary.py
       - scripts/seed-verified-x86-resume.py
       - scripts/extend-apt-source-inventory.py
       - scripts/select-apt-source-root-expansion.py
@@ -33,6 +34,7 @@ on:
       - tests/test_seed_verified_x86_resume.py
       - tests/test_select_current_prior_x86_closures.py
       - tests/test_apt_source_directory_conflict_scan.py
+      - tests/test_apt_source_canary.py
       - tests/test_termux_bootstrap_directory_policy.py
       - tests/test_rpm_bootstrap_directory_modes.py
       - tests/test_apt_source_lanes.py
