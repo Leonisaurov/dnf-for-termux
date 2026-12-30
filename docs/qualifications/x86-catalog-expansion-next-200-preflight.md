@@ -103,3 +103,25 @@ Run `52847403135`, head `d986459e152df362420690f6f1a269df4b6ef857`, completed wi
 The post-install diagnostic printed `scriptlet probe PATH=/data/data/com.termux/files/usr/bin`; all seven checked helpers (`glib-compile-schemas`, `gdk-pixbuf-query-loaders`, `update-mime-database`, `update-desktop-database`, `gtk-update-icon-cache`, `gtk-query-immodules-3.0`, and `cpan`) resolved there and were listed by their expected installed RPMs. This probe ran after the transaction, so it does not prove those commands were available in the environment of each earlier scriptlet. Earlier install-time output contains `command not found` for those helpers, including `cpan`. The evidence narrows the issue to execution-time availability/order or scriptlet environment, but does not yet distinguish the exact cause. No network access or CPAN invocation was added.
 
 The job stopped before history undo or either Fortune order probe: `rpm -V supertux supertux-data` emitted `.....UG..` verification records, and the strict empty-output check failed. This records user/group metadata differences in the PRoot filesystem; it is not proof of payload-byte corruption, and rollback was not tested in this run. The failed job still uploaded the exact converted and signed fixture outputs as artifact `18281510625`, size `467,981,371` bytes, ZIP SHA-256 `bf38573c93eab9d623cc5610a4c87a87c11b9b3f488408bb8b9d70bfcd9ca42f`. The initial archive/metadata/repository checks passed; overall SuperTux runtime qualification remains red because scriptlets failed and rollback/order tests were not reached.
+
+## Focused RPM scriptlet and rootless ownership probe
+
+The first focused fixture run (`52849234381`) built two fixture RPMs but did not reach Bionic: the pinned PRoot native build reported `ERROR: libtalloc headers/library are missing`. The next run (`52849422063`) added that prerequisite and stopped at the same PRoot build boundary because the runner was missing `libtalloc-dev`/`pkg-config`. After adding both packages, focused run `52849691556` completed successfully on the exact pinned `proot-termux` commit `0317fa618432d7350f2f2d7a4bc941144cde5643`, using native x86_64 Bionic PRoot with `--isolated=net`. Both tiny fixture RPMs and `repomd.xml` were signed with an ephemeral test key; RPM and repository signature checks passed.
+
+The fixture printed the real scriptlet child environment from inside `%post`:
+
+```text
+_install_script_path: /sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin
+scriptlet-path=/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin
+scriptlet-id=uid=10001(u0_a1) gid=10001(u0_a1) ...
+bare-helper=not-found
+helper-executed
+absolute-helper-status=0
+scriptlet-owner=10001:10001:640:/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
+```
+
+That directly confirms the missing helper cause: RPM uses `_install_script_path`, which omits Termux `PREFIX/bin`; the provider package was installed first and the helper was physically present, since its absolute invocation succeeded. The after-transaction SuperTux probe saw helper paths in ordinary shell `PATH`, but did not measure this scriptlet child environment. The runtime RPM macro search path includes `$PREFIX/lib/rpm/macros.d/macros.*`, so the narrow fix is a Termux-owned `%_install_script_path` macro that prepends `$PREFIX/bin` and keeps the existing system paths. The project RPM recipe was updated to install that macro as RPM revision 5; a local regression test verifies the staged macro content. This recipe change has **not** been rebuilt or run in Bionic yet, and it does not establish that the SuperTux closure scriptlets are now clean.
+
+The same fixture gives the rootless ownership result. Its RPM header explicitly requested `root:root` with modes 0755 and 0640, while Bionic PRoot ran as Android application identity `u0_a1` (UID:GID `10001:10001`). Actual files were UID:GID `10001:10001` with the requested modes. `rpm -V` printed only `.....UG..` for those files; size, mode, digest, device, symlink and timestamp checks matched. This is the pinned rootless runtime mapping, not evidence of a file-content mismatch. We have not changed package owners or hidden the `UG` result. Normal release verification must report the root-header-to-current-app-UID mapping separately and continue checking payload bytes and modes; it must not call the stock `rpm -V` output clean.
+
+The two-RPM DNF install and `history undo` completed, removed both fixture package rows, and `rpm --verifydb` passed. Probe artifact `18281661553` is 19,617 bytes with wrapper SHA-256 `6ee4b2817f29fd3fcb15dc1f5221232025b7a0f7fa0585627af7d6e4400634a3`. No full SuperTux transaction was repeated after this focused result. Therefore the rich-dependency fix is verified, the scriptlet PATH root cause is verified and its package-recipe remedy is implemented but not runtime-qualified, and SuperTux rollback plus Fortune-order behavior remain unverified on the fixed scriptlet environment. No graphical launch or physical Android device was tested.
