@@ -361,7 +361,8 @@ jobs:
               echo "provider payload missing after install: $rel" >&2; exit 1
             fi
           done
-          test -e "$prefix/lib/libmd.so.0"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            test -e /data/data/com.termux/files/usr/lib/libmd.so.0
           test -e "$prefix/share/doc/dpkg/copyright"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             /data/data/com.termux/files/usr/bin/update-alternatives --query nc \
