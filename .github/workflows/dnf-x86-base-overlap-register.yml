@@ -113,6 +113,12 @@ jobs:
           # and imported before the package transaction; checks remain enabled.
           cp "$stage/rpm-public.asc" "$prefix/tmp/overlap-batch-public.asc"
           "${runtime_cmd[@]}" rpm --import /data/data/com.termux/files/usr/tmp/overlap-batch-public.asc
+          guest_rpms=()
+          for name in gpgv xxhash; do
+            rpm_file="$(find "$stage/rpms" -maxdepth 1 -name "$name-*.rpm" -print -quit)"
+            cp "$rpm_file" "$prefix/tmp/"
+            guest_rpms+=("/data/data/com.termux/files/usr/tmp/$(basename "$rpm_file")")
+          done
           "${runtime_cmd[@]}" rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | LC_ALL=C sort > "$out/nevra-before.txt"
           "${runtime_cmd[@]}" rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
@@ -123,12 +129,6 @@ jobs:
             > "$out/rpmdb-before-integrity.txt"
           grep -Fx ok "$out/rpmdb-before-integrity.txt"
 
-          guest_rpms=()
-          for name in gpgv xxhash; do
-            rpm_file="$(find "$stage/rpms" -maxdepth 1 -name "$name-*.rpm" -print -quit)"
-            cp "$rpm_file" "$prefix/tmp/"
-            guest_rpms+=("/data/data/com.termux/files/usr/tmp/$(basename "$rpm_file")")
-          done
           "${runtime_cmd[@]}" rpm -ivh --test --justdb --noscripts "${guest_rpms[@]}" \
             2>&1 | tee "$out/transaction-test.txt"
           "${runtime_cmd[@]}" rpm -ivh --justdb --noscripts "${guest_rpms[@]}" \
