@@ -88,6 +88,7 @@ jobs:
             tests.test_apt_source_canary tests.test_apt_source_global_schedule tests.test_apt_source_lanes \
             tests.test_stage_apt_source_job tests.test_bootstrap_project_stack -v
           python3 -m unittest tests.test_dbus_scriptlet_translation tests.test_apt_source_root_expansion -v
+          python3 -m unittest tests.test_netcat_alternatives_translation -v
       - name: Prove the immutable legacy Wakatime RPM fails the new baseline gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -214,7 +215,10 @@ jobs:
           if len(prior['packages']) != 327 or source_matches != 325 or len(stale) != 2:
             raise SystemExit(f'prior/source identity accounting changed: prior={len(prior["packages"])}, '
                              f'current={source_matches}, stale={len(stale)}')
-          if changed != ['pipeline', 'source_verifier']:
+          # The converter identity also changed for the narrowly tested D-Bus
+          # and netcat scriptlet translations. Never rebind old RPM bytes to
+          # this identity; the selected current source rows are rebuilt below.
+          if changed != ['apt_converter', 'pipeline', 'source_verifier']:
             raise SystemExit(f'unexpected converter identity changes; refuse cache rebinding: {changed}')
           if count != 0:
             raise SystemExit(f'converter identity changed but {count} prior cache rows were marked reusable')
