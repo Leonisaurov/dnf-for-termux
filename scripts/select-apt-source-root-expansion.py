@@ -49,54 +49,9 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
     )
     added: list[dict] = []
     selected_names: list[dict] = []
-    total_new_bytes = 0
     too_large_roots = 0
     byte_budget_skips = 0
     duplicate_roots = 0
-
-    candidates_by_selector: dict[str, list[dict]] = {}
-    for closure in candidates:
-        root = closure.get("root", {})
-        if root.get("source") and root.get("name"):
-            candidates_by_selector.setdefault(f"{root['source']}/{root['name']}", []).append(closure)
-    required_report: list[str] = []
-    for selector in required_roots or []:
-        matches = candidates_by_selector.get(selector, [])
-        if len(matches) != 1:
-            raise ValueError(f"required root does not resolve uniquely in signed inventory: {selector}")
-        closure = matches[0]
-        root = closure["root"]
-        root_key = root["conversion_key"]
-        if root_key in root_keys:
-            required_report.append(selector)
-            continue
-        packages = closure["package_identities"]
-        if root.get("architecture") not in {"x86_64", "all"} or any(
-                package.get("architecture") not in {"x86_64", "all"}
-                for package in packages):
-            raise ValueError(f"required root has an incompatible architecture: {selector}")
-        if any(package.get("deb_size", 0) > max_single_deb_bytes for package in packages):
-            raise ValueError(f"required root exceeds the exact single-DEB cap: {selector}")
-        delta = {package["conversion_key"]: package for package in packages
-                 if package["conversion_key"] not in selected_keys}
-        delta_bytes = sum(package["deb_size"] for package in delta.values())
-        if total_new_bytes + delta_bytes > max_new_deb_bytes:
-            raise ValueError(f"required root exceeds the selected DEB byte budget: {selector}")
-        if len(added) >= max_root_additions:
-            raise ValueError("required roots exceed the root-addition limit")
-        added.append(closure)
-        root_keys.add(root_key)
-        selected_keys.update(delta)
-        total_new_bytes += delta_bytes
-        selected_names.append({
-            "source": root["source"], "name": root["name"],
-            "version": root["version"], "architecture": root["architecture"],
-            "root_conversion_key": root_key,
-            "new_unique_conversion_count": len(delta),
-            "new_deb_bytes": delta_bytes,
-            "required": True,
-        })
-        required_report.append(selector)
 
     eligible: list[dict] = []
     budget_skipped_root_keys: set[str] = set()
@@ -145,6 +100,53 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         int(package.get("deb_size", 0)) for key, package in base_packages.items()
         if key not in base_keys
     )
+    if total_new_bytes > max_new_deb_bytes:
+        raise ValueError("current baseline closures exceed the exact selected DEB byte budget")
+
+    candidates_by_selector: dict[str, list[dict]] = {}
+    for closure in candidates:
+        root = closure.get("root", {})
+        if root.get("source") and root.get("name"):
+            candidates_by_selector.setdefault(f"{root['source']}/{root['name']}", []).append(closure)
+    required_report: list[str] = []
+    for selector in required_roots or []:
+        matches = candidates_by_selector.get(selector, [])
+        if len(matches) != 1:
+            raise ValueError(f"required root does not resolve uniquely in signed inventory: {selector}")
+        closure = matches[0]
+        root = closure["root"]
+        root_key = root["conversion_key"]
+        if root_key in root_keys:
+            required_report.append(selector)
+            continue
+        packages = closure["package_identities"]
+        if root.get("architecture") not in {"x86_64", "all"} or any(
+                package.get("architecture") not in {"x86_64", "all"}
+                for package in packages):
+            raise ValueError(f"required root has an incompatible architecture: {selector}")
+        if any(package.get("deb_size", 0) > max_single_deb_bytes for package in packages):
+            raise ValueError(f"required root exceeds the exact single-DEB cap: {selector}")
+        delta = {package["conversion_key"]: package for package in packages
+                 if package["conversion_key"] not in selected_keys}
+        new_delta = {key: package for key, package in delta.items() if key not in base_keys}
+        delta_bytes = sum(package["deb_size"] for package in new_delta.values())
+        if total_new_bytes + delta_bytes > max_new_deb_bytes:
+            raise ValueError(f"required root exceeds the selected DEB byte budget: {selector}")
+        if len(added) >= max_root_additions:
+            raise ValueError("required roots exceed the root-addition limit")
+        added.append(closure)
+        root_keys.add(root_key)
+        selected_keys.update(delta)
+        total_new_bytes += delta_bytes
+        selected_names.append({
+            "source": root["source"], "name": root["name"],
+            "version": root["version"], "architecture": root["architecture"],
+            "root_conversion_key": root_key,
+            "new_unique_conversion_count": len(new_delta),
+            "new_deb_bytes": delta_bytes,
+            "required": True,
+        })
+        required_report.append(selector)
     while eligible and len(added) < max_root_additions and len(selected_keys - base_keys) < target_new_conversions:
         ranked = []
         for closure in eligible:
@@ -156,18 +158,22 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
                      if package["conversion_key"] not in selected_keys}
             if not delta:
                 continue
-            delta_bytes = sum(package["deb_size"] for package in delta.values())
+            new_delta = {key: package for key, package in delta.items() if key not in base_keys}
+            delta_bytes = sum(package["deb_size"] for package in new_delta.values())
             if total_new_bytes + delta_bytes > max_new_deb_bytes:
                 budget_skipped_root_keys.add(root_key)
                 continue
+            if not new_delta:
+                continue
             # Prefer the most new conversion identities per marginal signed-DEB byte;
             # tie-break by byte cost, then the exact signed root identity.
-            ratio = Fraction(len(delta), max(delta_bytes, 1))
+            ratio = Fraction(len(new_delta), max(delta_bytes, 1))
             tie = (root["source"], root["name"], root["version"], root_key)
             ranked.append((-ratio, delta_bytes, tie, closure, delta))
         if not ranked:
             break
         _, delta_bytes, _, closure, delta = min(ranked, key=lambda item: item[:3])
+        new_delta = {key: package for key, package in delta.items() if key not in base_keys}
         root = closure["root"]
         root_key = root["conversion_key"]
         added.append(closure)
@@ -179,7 +185,7 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
             "source": root["source"], "name": root["name"],
             "version": root["version"], "architecture": root["architecture"],
             "root_conversion_key": root_key,
-            "new_unique_conversion_count": len(delta),
+            "new_unique_conversion_count": len(new_delta),
             "new_deb_bytes": delta_bytes,
             "required": False,
         })

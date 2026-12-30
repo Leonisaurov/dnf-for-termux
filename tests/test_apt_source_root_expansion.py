@@ -131,6 +131,41 @@ class RootExpansionTests(unittest.TestCase):
         self.assertEqual(report["new_deb_bytes"], new_dependency["deb_size"])
         self.assertEqual(expanded["root_closures"], [current_closure])
 
+    def test_required_root_and_baseline_dependency_share_one_hard_byte_budget(self) -> None:
+        base_root = package("termux-main", "cached", 10)
+        baseline_dependency = package("termux-main", "new-dep", 70)
+        required = closure(package("termux-main", "required", 40))
+        base = {"arch": "x86_64", "root_closures": [closure(base_root, baseline_dependency)]}
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": [base_root["conversion_key"]],
+                     "root_closures": [required]}
+        with self.assertRaisesRegex(ValueError, "required root exceeds the selected DEB byte budget"):
+            expand(base, inventory, 2, 100, 100, 10, ["termux-main/required"])
+
+    def test_required_root_exactly_fills_remaining_budget(self) -> None:
+        base_root = package("termux-main", "cached", 10)
+        baseline_dependency = package("termux-main", "new-dep", 70)
+        required = closure(package("termux-main", "required", 30))
+        base = {"arch": "x86_64", "root_closures": [closure(base_root, baseline_dependency)]}
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": [base_root["conversion_key"]],
+                     "root_closures": [required]}
+        expanded, report = expand(base, inventory, 2, 100, 100, 10,
+                                  ["termux-main/required"])
+        self.assertEqual(report["new_unique_conversion_count"], 2)
+        self.assertEqual(report["new_deb_bytes"], 100)
+        self.assertEqual(len(expanded["root_closures"]), 2)
+
+    def test_required_closure_does_not_charge_verified_dependency_twice(self) -> None:
+        cached = package("termux-main", "cached", 70)
+        base = {"arch": "x86_64", "root_closures": [closure(cached)]}
+        required = closure(package("termux-main", "required", 40), cached)
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": [cached["conversion_key"]],
+                     "root_closures": [required]}
+        expanded, report = expand(base, inventory, 1, 40, 100, 10,
+                                  ["termux-main/required"])
+        self.assertEqual(report["new_unique_conversion_count"], 1)
+        self.assertEqual(report["new_deb_bytes"], 40)
+        self.assertEqual(len(expanded["root_closures"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

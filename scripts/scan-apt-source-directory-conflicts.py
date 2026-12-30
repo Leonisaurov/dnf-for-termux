@@ -72,13 +72,12 @@ def baseline_modes(path: Path) -> dict[str, int]:
 
 def validate_conflict_coverage(conflicts: list[dict], baseline: set[str], policy: set[str]) -> dict:
     observed = {row["path"] for row in conflicts if row["path"] not in baseline}
+    differences = {"missing": sorted(observed - policy), "stale": sorted(policy - observed)}
     if observed != policy:
-        missing = sorted(observed - policy)
-        stale = sorted(policy - observed)
-        raise ValueError(f"source conflict policy coverage mismatch: missing={missing}, stale={stale}")
+        raise ValueError(f"source conflict policy coverage mismatch: missing={differences['missing']}, stale={differences['stale']}")
     return {"source_conflict_paths": len(conflicts), "baseline_paths": len(baseline),
             "baseline_conflict_paths": len(conflicts) - len(observed),
-            "excluded_conflict_paths": len(observed)}
+            "excluded_conflict_paths": len(observed), **differences}
 
 
 def find_file_conflicts(file_claims_by_path: dict[str, list[dict]]) -> list[dict]:
@@ -194,9 +193,18 @@ def main() -> int:
     config = json.loads(args.sources.read_text())
     active = json.loads(args.active_policy.read_text())
     report = scan(selected, config, args.out.resolve().parent)
-    coverage = validate_conflict_coverage(
-        report["conflicts"], set(baseline_modes(args.baseline)),
-        {row["path"] for row in active.get("paths", [])})
+    baseline = set(baseline_modes(args.baseline))
+    active_paths = {row["path"] for row in active.get("paths", [])}
+    try:
+        coverage = validate_conflict_coverage(report["conflicts"], baseline, active_paths)
+    except ValueError as error:
+        observed = {row["path"] for row in report["conflicts"] if row["path"] not in baseline}
+        report["coverage"] = {"missing": sorted(observed - active_paths),
+                              "stale": sorted(active_paths - observed)}
+        report["coverage_error"] = str(error)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        raise
     report["coverage"] = coverage
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
