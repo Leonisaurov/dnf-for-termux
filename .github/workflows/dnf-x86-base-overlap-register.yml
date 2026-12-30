@@ -1,0 +1,163 @@
+name: DNF x86 base overlap registration check
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-base-overlap-register.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  register-erase-exact-safe-subset:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      STAGE_ARTIFACT_ID: "18230995852"
+      STAGE_WRAPPER_SHA256: f0c2e4f63481d504e2beb3886e88fc018483afd77538ca6608c3beab9e2dce2d
+      STAGE_SIGNER: 7D96EAF05577E0A3AB9DA798611A537CC42A2ADF
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_WRAPPER_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg jq sqlite3 unzip curl ca-certificates \
+            libtalloc-dev pkg-config libarchive-tools xz-utils python3 python3-rpm
+
+      - name: Retrieve and verify immutable signed batch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/base-overlap-register"
+          stage_zip="$RUNNER_TEMP/base-overlap-stage.zip"
+          mkdir -p "$out/stage"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${STAGE_ARTIFACT_ID}/zip" > "$stage_zip"
+          printf '%s  %s\n' "$STAGE_WRAPPER_SHA256" "$stage_zip" | sha256sum --check
+          unzip -q "$stage_zip" -d "$out/stage"
+          (cd "$out/stage" && sha256sum --check STAGE_SHA256SUMS)
+          test "$(cat "$out/stage/rpm-signer-fingerprint.txt")" = "$STAGE_SIGNER"
+          jq -e '[.[] | select(.name=="gpgv" or .name=="xxhash")] | length==2' \
+            "$out/stage/built-rpm-identities.json" >/dev/null
+          for name in gpgv xxhash; do
+            jq -e --arg n "$name" '[.[] | select(.name==$n and .rpm_signer_fingerprint==env.STAGE_SIGNER)] | length==1' \
+              "$out/stage/built-rpm-identities.json" >/dev/null
+            jq -e '.status=="eligible" and .registration_allowed==true and .writes_performed==false' \
+              "$out/stage/$name.plan.json" >/dev/null
+          done
+          printf 'reused immutable stage artifact=%s wrapper_sha256=%s signer=%s candidates=gpgv,xxhash\n' \
+            "$STAGE_ARTIFACT_ID" "$STAGE_WRAPPER_SHA256" "$STAGE_SIGNER" | tee "$out/stage-input.txt"
+
+      - name: Provision pinned x86 Bionic runtime and baseline
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Verify RPM trust and register then erase only verified identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/base-overlap-register"
+          stage="$out/stage"
+          bootstrap_outer="$RUNNER_TEMP/bootstrap-x86-overlap.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap_outer"
+          printf '%s  %s\n' "$BOOTSTRAP_WRAPPER_SHA256" "$bootstrap_outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bootstrap-x86-overlap"
+          unzip -q "$bootstrap_outer" -d "$RUNNER_TEMP/bootstrap-x86-overlap"
+          bootstrap_archive="$(find "$RUNNER_TEMP/bootstrap-x86-overlap" -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$bootstrap_archive"
+          printf '%s  %s\n' "$BOOTSTRAP_INNER_SHA256" "$bootstrap_archive" | sha256sum --check
+
+          sigdb="$RUNNER_TEMP/stage-signature-db"
+          mkdir -p "$sigdb"
+          rpm --dbpath "$sigdb" --initdb
+          rpm --dbpath "$sigdb" --import "$stage/rpm-public.asc"
+          for name in gpgv xxhash; do
+            rpm_file="$(find "$stage/rpms" -maxdepth 1 -name "$name-*.rpm" -print -quit)"
+            test -n "$rpm_file"
+            rpm --dbpath "$sigdb" -K "$rpm_file" | tee "$out/$name-signature-check.txt"
+            grep -F 'digests signatures OK' "$out/$name-signature-check.txt" >/dev/null
+            rpm --dbpath "$sigdb" -qp --qf '%{NAME}|%{VERSION}|%{ARCH}\n' "$rpm_file" > "$out/$name-rpm-header.txt"
+          done
+
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/base-overlap-runtime"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$bootstrap_archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          printf '%s  %s\n' "$BOOTSTRAP_RPMDB_SHA256" "$prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+
+          runtime_cmd=(env TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net --)
+          # The verified ephemeral public key is copied into the disposable guest
+          # and imported before the package transaction; checks remain enabled.
+          cp "$stage/rpm-public.asc" "$prefix/tmp/overlap-batch-public.asc"
+          "${runtime_cmd[@]}" rpm --import /data/data/com.termux/files/usr/tmp/overlap-batch-public.asc
+          "${runtime_cmd[@]}" rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | LC_ALL=C sort > "$out/nevra-before.txt"
+          "${runtime_cmd[@]}" rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | LC_ALL=C sort | sha256sum | awk '{print $1}' > "$out/nevra-before.sha256"
+          "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
+            > "$out/files-before.tsv"
+          "${runtime_cmd[@]}" sqlite3 /data/data/com.termux/files/usr/var/lib/rpm/rpmdb.sqlite 'PRAGMA integrity_check;' \
+            > "$out/rpmdb-before-integrity.txt"
+          grep -Fx ok "$out/rpmdb-before-integrity.txt"
+
+          guest_rpms=()
+          for name in gpgv xxhash; do
+            rpm_file="$(find "$stage/rpms" -maxdepth 1 -name "$name-*.rpm" -print -quit)"
+            cp "$rpm_file" "$prefix/tmp/"
+            guest_rpms+=("/data/data/com.termux/files/usr/tmp/$(basename "$rpm_file")")
+          done
+          "${runtime_cmd[@]}" rpm -ivh --test --justdb --noscripts "${guest_rpms[@]}" \
+            2>&1 | tee "$out/transaction-test.txt"
+          "${runtime_cmd[@]}" rpm -ivh --justdb --noscripts "${guest_rpms[@]}" \
+            2>&1 | tee "$out/register.txt"
+          "${runtime_cmd[@]}" rpm -q gpgv xxhash --qf '%{NAME}\t%{VERSION}\t%{ARCH}\n' \
+            | LC_ALL=C sort > "$out/registered-identities.txt"
+          "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
+            > "$out/files-after-register.tsv"
+          cmp "$out/files-before.tsv" "$out/files-after-register.tsv"
+          "${runtime_cmd[@]}" rpm -e --justdb --noscripts gpgv xxhash \
+            2>&1 | tee "$out/erase.txt"
+          "${runtime_cmd[@]}" rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | LC_ALL=C sort > "$out/nevra-after.txt"
+          diff -u "$out/nevra-before.txt" "$out/nevra-after.txt"
+          "${runtime_cmd[@]}" sh -c 'find /data/data/com.termux/files/usr -xdev -printf "%P\t%y\t%m\t%u\t%g\t%s\t%l\n" | LC_ALL=C sort' \
+            > "$out/files-after-erase.tsv"
+          cmp "$out/files-before.tsv" "$out/files-after-erase.tsv"
+          "${runtime_cmd[@]}" sqlite3 /data/data/com.termux/files/usr/var/lib/rpm/rpmdb.sqlite 'PRAGMA integrity_check;' \
+            > "$out/rpmdb-after-integrity.txt"
+          grep -Fx ok "$out/rpmdb-after-integrity.txt"
+          printf 'register/erase verified; normalized NEVRA hash before=' | tee "$out/summary.txt"
+          cat "$out/nevra-before.sha256" | tee -a "$out/summary.txt"
+          printf 'candidate paths unchanged before/register/erase; rpmdb integrity=ok\n' | tee -a "$out/summary.txt"
+
+      - name: Retain transaction evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-base-overlap-register-${{ github.run_id }}
+          path: ${{ runner.temp }}/base-overlap-register
+          if-no-files-found: warn
+          retention-days: 14
