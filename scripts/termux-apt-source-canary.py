@@ -135,14 +135,27 @@ def verified_release(source_id: str, source: dict, arch: str,
 
 def source_packages(source_id: str, source: dict, arch: str,
                     config_dir: Path) -> tuple[list[dict], dict]:
-    verified = verified_release(source_id, source, arch, config_dir)
-    index_url = (
-        f"{source['base_url'].rstrip('/')}/dists/{source['distribution']}/"
-        f"{verified['index_relative_path']}"
-    )
-    index = fetch(index_url)
-    if len(index) != verified["index_size"] or sha256_bytes(index) != verified["index_sha256"]:
-        raise CanaryError(f"{source_id}: Packages does not match signed InRelease")
+    # Repositories can publish a new signed InRelease and Packages object while
+    # these two HTTP requests are in flight. Retry the complete authenticated
+    # pair a small number of times; every accepted index still has to match the
+    # digest and size from its own pinned-key-verified InRelease.
+    mismatch = False
+    for _attempt in range(3):
+        verified = verified_release(source_id, source, arch, config_dir)
+        index_url = (
+            f"{source['base_url'].rstrip('/')}/dists/{source['distribution']}/"
+            f"{verified['index_relative_path']}"
+        )
+        index = fetch(index_url)
+        if len(index) == verified["index_size"] and sha256_bytes(index) == verified["index_sha256"]:
+            break
+        mismatch = True
+    else:
+        if mismatch:
+            raise CanaryError(
+                f"{source_id}: Packages does not match signed InRelease after 3 fresh pairs"
+            )
+        raise CanaryError(f"{source_id}: cannot obtain signed Packages index")
     try:
         records = APT.parse_deb822(index.decode("utf-8", errors="strict"))
     except (UnicodeError, APT.ConversionError) as error:
