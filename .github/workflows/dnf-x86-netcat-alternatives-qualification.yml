@@ -127,21 +127,61 @@ jobs:
           gpg_bin="$(command -v gpg)"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$fpr" "$gpg_bin" > "$HOME/.rpmmacros"
           while IFS= read -r -d '' rpm_file; do rpm --addsign "$rpm_file"; done < <(find "$work/rpms" -type f -name '*.rpm' -print0)
-          mkdir -p "$RUNNER_TEMP/netcat-sign-db" "$work/repo"
+          mkdir -p "$RUNNER_TEMP/netcat-sign-db" "$work/repo" "$work/repo-no-provider"
           rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" --initdb
           rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" --import "$work/rpm-public.asc"
           find "$work/rpms" -type f -name '*.rpm' -print0 | while IFS= read -r -d '' f; do rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" -K "$f"; done
           cp "$work/rpms/"*.rpm "$work/repo/"
+          while IFS= read -r -d '' rpm_file; do
+            [ "$rpm_file" = "$helper_rpm" ] || cp "$rpm_file" "$work/repo-no-provider/"
+          done < <(find "$work/rpms" -type f -name '*.rpm' -print0)
           createrepo_c "$work/repo"
+          createrepo_c "$work/repo-no-provider"
           gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
             --output "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
+            --output "$work/repo-no-provider/repodata/repomd.xml.asc" "$work/repo-no-provider/repodata/repomd.xml"
           gpg --batch --verify "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
+          gpg --batch --verify "$work/repo-no-provider/repodata/repomd.xml.asc" "$work/repo-no-provider/repodata/repomd.xml"
           cp "$work/rpm-public.asc" "$work/repo/"
+          cp "$work/rpm-public.asc" "$work/repo-no-provider/"
           cp "$work/verified-inputs.json" "$work/repo/"
+          python3 - "$work" "$fpr" <<'PY'
+          import hashlib, json, subprocess, sys
+          from pathlib import Path
+          work=Path(sys.argv[1]); signer=sys.argv[2]
+          inputs=json.loads((work/'verified-inputs.json').read_text())
+          rpms=work/'rpms'
+          def row(name):
+            files=list(rpms.glob(name+'-*.rpm'))
+            if len(files)!=1: raise SystemExit(f'{name}: expected exactly one staged RPM')
+            rpm=files[0]
+            nevra=subprocess.check_output(['rpm','-qp','--qf','%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}',str(rpm)],text=True)
+            requires=sorted(subprocess.check_output(['rpm','-qpR',str(rpm)],text=True).splitlines())
+            return {'nevra':nevra,'rpm_filename':rpm.name,'rpm_sha256':hashlib.sha256(rpm.read_bytes()).hexdigest(),'requires':requires}
+          source_rows=[{'package':name,'version':p['version'],'architecture':p['architecture'],'deb_sha256':p['sha256'],'filename':p['filename']} for name,p in sorted(inputs['packages'].items())]
+          manifest={'schema':1,'kind':'synthetic-source-derived-provider-lane','architecture':'x86_64',
+            'artifact_state':'candidate-rpms-signed','signer_fingerprint':signer,
+            'source_repository':inputs['source'],'source_key_fingerprint':inputs['key_fingerprint'],
+            'signed_inrelease_sha256':inputs['inrelease_sha256'],'signed_packages_index_sha256':inputs['index_sha256'],
+            'converter_sha256':hashlib.sha256((Path.cwd()/'scripts/termux-apt-to-rpm.py').read_bytes()).hexdigest(),
+            'provider_builder_sha256':hashlib.sha256((Path.cwd()/'scripts/build-termux-update-alternatives-rpm.py').read_bytes()).hexdigest(),
+            'provider':row('termux-update-alternatives'),'provider_kind':'synthetic-source-derived',
+            'source_rows':source_rows,'trigger_package':row('netcat-openbsd'),
+            'runtime_dependencies':[row('libbsd'),row('libmd'),row('termux-licenses')],
+            'dependency_contract':'netcat-openbsd Requires termux-update-alternatives; helper Requires libmd and termux-licenses'}
+          (work/'provider-companion-manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
+          PY
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
+            --output "$work/provider-companion-manifest.json.asc" "$work/provider-companion-manifest.json"
+          gpg --batch --verify "$work/provider-companion-manifest.json.asc" "$work/provider-companion-manifest.json"
+          cp "$work/provider-companion-manifest.json" "$work/provider-companion-manifest.json.asc" "$work/repo/"
           cp "$work/rpms/"*.rpm "$RUNNER_TEMP/netcat-artifact/"
           cp "$work/verified-inputs.json" "$work/rpm-public.asc" "$RUNNER_TEMP/netcat-artifact/"
+          cp "$work/provider-companion-manifest.json" "$work/provider-companion-manifest.json.asc" "$RUNNER_TEMP/netcat-artifact/"
           cp "$work/rpms/termux-update-alternatives-"*.provenance.json "$RUNNER_TEMP/netcat-artifact/"
           cp -a "$work/repo" "$RUNNER_TEMP/netcat-artifact/repo"
+          cp -a "$work/repo-no-provider" "$RUNNER_TEMP/netcat-artifact/repo-no-provider"
           printf 'ephemeral_signer_fingerprint=%s\n' "$fpr" > "$RUNNER_TEMP/netcat-artifact/signing.txt"
           (cd "$work/rpms" && sha256sum *.rpm) > "$RUNNER_TEMP/netcat-artifact/rpm-sha256.txt"
 
@@ -202,6 +242,19 @@ jobs:
           skip_if_unavailable=0
           gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
           EOF
+          repo_without_provider="$prefix/tmp/dnf-netcat-no-provider"
+          mkdir -p "$repo_without_provider"
+          cp -a "$RUNNER_TEMP/netcat-artifact/repo-no-provider/". "$repo_without_provider/"
+          cat > "$prefix/etc/yum.repos.d/netcat-no-provider.repo" <<EOF
+          [netcat-no-provider]
+          name=signed netcat closure with declared provider deliberately absent
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-no-provider
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-no-provider/rpm-public.asc
+          EOF
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
             /data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
           inv="$RUNNER_TEMP/netcat-artifact/nevra-before.txt"
@@ -221,6 +274,18 @@ jobs:
             test ! -e "$prefix/$link"
           done
           test ! -e "$prefix/var/lib/dpkg/alternatives/nc"
+          set +e
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeno --disablerepo='*' --enablerepo=netcat-no-provider install netcat-openbsd \
+            > "$RUNNER_TEMP/netcat-artifact/missing-provider-solve.txt" 2>&1
+          missing_provider_status=$?
+          set -e
+          test "$missing_provider_status" -ne 0
+          grep -F 'nothing provides termux-update-alternatives' \
+            "$RUNNER_TEMP/netcat-artifact/missing-provider-solve.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q netcat-openbsd; then
+            echo 'missing-provider preflight unexpectedly installed netcat' >&2; exit 1
+          fi
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeyes --disablerepo='*' --enablerepo=netcat-qualification install netcat-openbsd \
             2>&1 | tee "$RUNNER_TEMP/netcat-artifact/dnf-install.txt"
