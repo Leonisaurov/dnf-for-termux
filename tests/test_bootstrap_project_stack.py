@@ -127,6 +127,8 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn("selected_current_prior", workflow)
         self.assertIn("len(selected_current_prior)!=len(included_selected_prior)", workflow)
         self.assertNotIn("current_source_prior.issubset(staged_identities)", workflow)
+        self.assertIn("'historical_identities_included':len(prior_expected)", workflow)
+        self.assertNotIn("'historical_identities_included':len(expected)", workflow)
         self.assertIn("stale_historical_count", workflow)
         self.assertNotIn("exact prior 519 RPM identities missing from staged outputs", workflow)
 

@@ -670,7 +670,7 @@ jobs:
             'converter_identity':saved['converter_sha256'],'source_snapshots':saved['source_snapshots'],
             'package_count':len(rows),'packages':sorted(rows,key=lambda x:(x['source'],x['name'],x['version']))}
           destination.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'package_count':len(rows),'historical_identities_included':len(expected),
+          print(json.dumps({'package_count':len(rows),'historical_identities_included':len(prior_expected),
             'current_source_identity_matches':len(current_source_prior),
             'exact_converter_cache_reuse':len(exact_cached_keys),
             'actual_net_new_conversions':len(net_new_keys),
