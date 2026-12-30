@@ -1,0 +1,248 @@
+name: DNF x86 local socket diagnostic
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-directory-policy-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-socket-diagnostic.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  socket-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      STAGING_ARTIFACT_ID: "18205487206"
+      STAGING_ARTIFACT_SHA256: f6ca2ed5f1c34d5dca2d4135a008abb40b7cffb2badf84a2384d30a28280eb2e
+      STAGING_SIGNER_FINGERPRINT: A7D91AADCFCDAE25D636B997B05DAAA44F6431AA
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install runtime and verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential libtalloc-dev pkg-config libarchive-tools \
+            rpm gpg unzip curl ca-certificates xz-utils file sqlite3
+
+      - name: Download and verify immutable staging and bootstrap artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          staging_zip="$RUNNER_TEMP/x86-staging.zip"
+          bootstrap_zip="$RUNNER_TEMP/x86-bootstrap.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${STAGING_ARTIFACT_ID}/zip" > "$staging_zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap_zip"
+          echo "$STAGING_ARTIFACT_SHA256  $staging_zip" | sha256sum --check
+          echo "$BOOTSTRAP_ARTIFACT_SHA256  $bootstrap_zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/x86-staging" "$RUNNER_TEMP/x86-bootstrap"
+          unzip -q "$staging_zip" -d "$RUNNER_TEMP/x86-staging"
+          unzip -q "$bootstrap_zip" -d "$RUNNER_TEMP/x86-bootstrap"
+          staging_root="$(find "$RUNNER_TEMP/x86-staging" -name SHA256SUMS -printf '%h\n' -quit)"
+          test -n "$staging_root"
+          (cd "$staging_root" && sha256sum --check SHA256SUMS)
+          manifest="$staging_root/state/source-manifest-signed.json"
+          signature="$manifest.asc"
+          public="$staging_root/state/x86-catalog-public.asc"
+          test -s "$manifest" && test -s "$signature" && test -s "$public"
+          gpg_home="$RUNNER_TEMP/x86-stage-gpg"
+          install -d -m 700 "$gpg_home"
+          GNUPGHOME="$gpg_home" gpg --batch --import "$public"
+          GNUPGHOME="$gpg_home" gpg --batch --verify "$signature" "$manifest"
+          actual_fpr="$(GNUPGHOME="$gpg_home" gpg --batch --with-colons --show-keys "$public" \
+            | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$actual_fpr" = "$STAGING_SIGNER_FINGERPRINT"
+          test "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["package_count"])' "$manifest")" = 319
+          rpm_db="$RUNNER_TEMP/x86-staging-rpmdb"
+          rpm --dbpath "$rpm_db" --initdb
+          rpm --dbpath "$rpm_db" --import "$public"
+          rpm_count=0
+          while IFS= read -r -d '' rpm_file; do
+            rpm --dbpath "$rpm_db" -K "$rpm_file" | tee -a "$RUNNER_TEMP/x86-stage-rpm-signatures.txt"
+            rpm_count=$((rpm_count + 1))
+          done < <(find "$staging_root/signed" -type f -name '*.rpm' -print0 | sort -z)
+          test "$rpm_count" -eq 319
+          grep -v 'signatures OK' "$RUNNER_TEMP/x86-stage-rpm-signatures.txt" && exit 1 || true
+          archive="$(find "$RUNNER_TEMP/x86-bootstrap" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/x86-socket-evidence"
+          printf 'staging_artifact_id=%s\nstaging_wrapper_sha256=%s\nmanifest_rows=319\nsigner=%s\nbootstrap_inner_sha256=%s\n' \
+            "$STAGING_ARTIFACT_ID" "$STAGING_ARTIFACT_SHA256" "$actual_fpr" "$BOOTSTRAP_INNER_SHA256" \
+            > "$RUNNER_TEMP/x86-socket-evidence/input-provenance.txt"
+          cp "$manifest" "$signature" "$public" "$RUNNER_TEMP/x86-socket-evidence/"
+          cp "$RUNNER_TEMP/x86-stage-rpm-signatures.txt" "$RUNNER_TEMP/x86-socket-evidence/"
+
+      - name: Build pinned native x86_64 Bionic runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Provision exact bootstrap and run isolated AF_UNIX probes
+        run: |
+          set -euo pipefail
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/x86-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          test -e "$rootfs/system/bin/linker64"
+          archive="$(find "$RUNNER_TEMP/x86-bootstrap" -type f -name bootstrap-x86_64.zip -print -quit)"
+          unzip -oq "$archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$RUNNER_TEMP/x86-socket-evidence/restored-symlinks.txt"
+          rm -f "$prefix/SYMLINKS.txt"
+          echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$RUNNER_TEMP/x86-socket-evidence/dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/x86-socket-evidence/dnf5-version.txt"
+
+          stage="$RUNNER_TEMP/x86-staging"
+          prefix_repo="$prefix/tmp/dnf-x86-socket-diagnostic"
+          mkdir -p "$prefix_repo"
+          public="$stage/state/x86-catalog-public.asc"
+          cp "$public" "$prefix_repo/public.asc"
+          : > "$RUNNER_TEMP/x86-socket-evidence/repo-ids.txt"
+          while IFS= read -r repomd; do
+            src="${repomd%/repodata/repomd.xml}"
+            lane="$(basename "$(dirname "$src")")"
+            source="$(basename "$src")"
+            id="${lane}-${source}"
+            dest="$prefix_repo/$id"
+            mkdir -p "$dest"
+            cp -a "$src/." "$dest/"
+            cat > "$prefix/etc/yum.repos.d/$id.repo" <<EOF
+          [$id]
+          name=$id exact immutable x86 qualification staging
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-socket-diagnostic/$id
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-socket-diagnostic/public.asc
+          EOF
+            printf '%s\n' "$id" >> "$RUNNER_TEMP/x86-socket-evidence/repo-ids.txt"
+          done < <(find "$stage/signed" -type f -path '*/repodata/repomd.xml' -print | sort)
+          test -s "$RUNNER_TEMP/x86-socket-evidence/repo-ids.txt"
+          repo_ids="$(paste -sd, "$RUNNER_TEMP/x86-socket-evidence/repo-ids.txt")"
+          before="$RUNNER_TEMP/x86-socket-evidence/nevra-before.txt"
+          after="$RUNNER_TEMP/x86-socket-evidence/nevra-after-undo.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$before"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q dbus; then
+            echo 'dbus unexpectedly preinstalled in pinned bootstrap' >&2
+            exit 1
+          fi
+          machine_id="$prefix/var/lib/dbus/machine-id"
+          snapshot_machine_id() {
+            if [ -f "$machine_id" ]; then
+              sha256sum "$machine_id"
+            else
+              echo absent
+            fi
+          }
+          snapshot_machine_id > "$RUNNER_TEMP/x86-socket-evidence/machine-id-before-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install dbus \
+            2>&1 | tee "$RUNNER_TEMP/x86-socket-evidence/dbus-install.txt"
+          if grep -F 'dbus-uuidgen: not found' "$RUNNER_TEMP/x86-socket-evidence/dbus-install.txt"; then
+            echo 'dbus post-install scriptlet failed to locate its helper' >&2
+            exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/dbus-daemon --version \
+            | tee "$RUNNER_TEMP/x86-socket-evidence/dbus-version.txt"
+          snapshot_machine_id > "$RUNNER_TEMP/x86-socket-evidence/machine-id-after-install.txt"
+
+          probe_one() {
+            label="$1"; address="$2"
+            output="$RUNNER_TEMP/x86-socket-evidence/$label.txt"
+            set +e
+            info="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dbus-daemon --session --fork --address="$address" --print-address=1 --print-pid=1 2>&1)"
+            status=$?
+            set -e
+            {
+              printf 'backend=proot isolated=net probe=%s\ncommand=dbus-daemon --session --fork --address=%s --print-address=1 --print-pid=1\n' "$label" "$address"
+              printf 'listen_start_exit=%s\n' "$status"
+              printf '%s\n' "$info"
+            } | tee "$output"
+            if [ "$status" -eq 0 ]; then
+              bus_address="$(printf '%s\n' "$info" | sed -n '1p')"
+              bus_pid="$(printf '%s\n' "$info" | sed -n '2p')"
+              if [ -z "$bus_address" ] || [[ ! "$bus_pid" =~ ^[0-9]+$ ]]; then
+                printf 'connect_stage=not-run reason=malformed-listener-output\n' | tee -a "$output"
+                return 1
+              fi
+              set +e
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+                env "DBUS_SESSION_BUS_ADDRESS=$bus_address" dbus-send --session --print-reply \
+                --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames \
+                >> "$output" 2>&1
+              connect_status=$?
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+                /system/bin/sh -c "kill $bus_pid" >/dev/null 2>&1
+              set -e
+              if [ "$connect_status" -eq 0 ] && ! grep -F 'org.freedesktop.DBus' "$output"; then
+                connect_status=1
+              fi
+              printf 'list_names_exit=%s\n' "$connect_status" | tee -a "$output"
+              return "$connect_status"
+            fi
+            printf 'connect_stage=not-reached listen_failed_before_client\n' | tee -a "$output"
+            return 1
+          }
+          socket_status=0
+          probe_one pathname "unix:path=/data/data/com.termux/files/usr/tmp/dnf-x86-path-$GITHUB_RUN_ID.sock" || socket_status=1
+          probe_one abstract "unix:abstract=dnf-x86-socket-probe-$GITHUB_RUN_ID" || socket_status=1
+          printf 'socket_probe_status=%s\nmeaning=%s\n' "$socket_status" \
+            "$([ "$socket_status" -eq 0 ] && echo listeners-and-ListNames-work || echo socket-or-session-gate-blocked)" \
+            > "$RUNNER_TEMP/x86-socket-evidence/result.txt"
+
+          history_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$history_id"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$history_id" \
+            2>&1 | tee "$RUNNER_TEMP/x86-socket-evidence/dbus-undo.txt"
+          snapshot_machine_id > "$RUNNER_TEMP/x86-socket-evidence/machine-id-after-undo.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$after"
+          diff -u "$before" "$after"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q dbus; then
+            echo 'dbus remains installed after history undo' >&2
+            exit 1
+          fi
+          printf 'package_gate=pass\nnevra_restored=true\nmachine_id_before_install=%s\nmachine_id_after_install=%s\nmachine_id_after_undo=%s\n' \
+            "$(cat "$RUNNER_TEMP/x86-socket-evidence/machine-id-before-install.txt")" \
+            "$(cat "$RUNNER_TEMP/x86-socket-evidence/machine-id-after-install.txt")" \
+            "$(cat "$RUNNER_TEMP/x86-socket-evidence/machine-id-after-undo.txt")" \
+            >> "$RUNNER_TEMP/x86-socket-evidence/result.txt"
+          echo "Socket diagnostic recorded; socket_probe_status=$socket_status (nonzero is an observed backend limitation, not a pass)."
+
+      - name: Upload socket diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-socket-diagnostic-${{ github.run_id }}
+          path: ${{ runner.temp }}/x86-socket-evidence/
+          if-no-files-found: error
+          retention-days: 14
