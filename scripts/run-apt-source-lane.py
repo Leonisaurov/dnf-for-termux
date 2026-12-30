@@ -94,10 +94,18 @@ def execute_resumable(manifest_path: Path, lane_id: str, arch: str, work_root: P
     original = PIPELINE.CANARY.source_packages
     verified = {}
 
-    def verified_once(source_id, source, target_arch, config_dir):
-        key = (source_id, target_arch, str(Path(config_dir).resolve()))
+    def verified_once(source_id, source, target_arch, config_dir,
+                      snapshot_dir=None, require_existing_snapshot=False):
+        key = (source_id, target_arch, str(Path(config_dir).resolve()),
+               str(Path(snapshot_dir).resolve()) if snapshot_dir is not None else None,
+               require_existing_snapshot)
         if key not in verified:
-            verified[key] = original(source_id, source, target_arch, config_dir)
+            if snapshot_dir is None:
+                verified[key] = original(source_id, source, target_arch, config_dir)
+            else:
+                verified[key] = original(source_id, source, target_arch, config_dir,
+                    snapshot_dir=snapshot_dir,
+                    require_existing_snapshot=require_existing_snapshot)
         return verified[key]
 
     PIPELINE.CANARY.source_packages = verified_once
