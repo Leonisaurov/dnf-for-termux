@@ -1,0 +1,292 @@
+name: DNF x86 netcat alternatives qualification
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-netcat-alternatives-qualification.yml
+      - scripts/build-termux-update-alternatives-rpm.py
+      - scripts/termux-apt-to-rpm.py
+      - tests/test_netcat_alternatives_translation.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  signed-package-and-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_WRAPPER_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+      NETCAT_DEB_SHA256: f2ac677be5721030b2f4538e551dfb41d875943f948a481a0db1e4f45aa461ca
+      DPKG_DEB_SHA256: 6a1476e19b6a76f9d093c34ef53d528948a867cbf919dbedf233d7eeb360fea9
+      LICENSES_DEB_SHA256: a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install scoped build and runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm rpm2cpio cpio gpg dpkg-dev file createrepo-c \
+            libtalloc-dev pkg-config libarchive-tools unzip curl ca-certificates \
+            xz-utils sqlite3 python3-rpm
+
+      - name: Verify signed APT inputs and build only the two candidate RPMs
+        id: build
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/netcat-build"
+          mkdir -p "$work/debs" "$work/rpms" "$RUNNER_TEMP/netcat-artifact"
+          python3 - "$work" <<'PY'
+          import hashlib, importlib.machinery, json, sys
+          from pathlib import Path
+          root=Path.cwd(); work=Path(sys.argv[1])
+          canary=importlib.machinery.SourceFileLoader('canary',str(root/'scripts/termux-apt-source-canary.py')).load_module()
+          cfg=json.loads((root/'config/termux-apt-sources.json').read_text())['sources']
+          rows,verified=canary.source_packages('termux-main',cfg['termux-main'],'x86_64',root/'config',work/'signed-snapshot')
+          wanted={
+            'netcat-openbsd':('1.239-1-0','x86_64', 'f2ac677be5721030b2f4538e551dfb41d875943f948a481a0db1e4f45aa461ca'),
+            'dpkg':('1.22.6-5','x86_64', '6a1476e19b6a76f9d093c34ef53d528948a867cbf919dbedf233d7eeb360fea9'),
+            'termux-licenses':('2.2','all', 'a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9'),
+          }
+          chosen={}
+          for name,(version,arch,digest) in wanted.items():
+            match=[r for r in rows if r.get('Package')==name and r.get('Version')==version and r.get('Architecture')==arch and r.get('SHA256')==digest]
+            if len(match)!=1: raise SystemExit(f'{name}: signed current index does not contain exactly the pinned identity')
+            row=match[0]; data=canary.fetch(cfg['termux-main']['base_url'].rstrip('/')+'/'+row['Filename'])
+            if len(data)!=int(row['Size']) or hashlib.sha256(data).hexdigest()!=digest: raise SystemExit(f'{name}: fetched DEB differs from signed index')
+            target=work/'debs'/Path(row['Filename']).name; target.write_bytes(data); chosen[name]={'record':row,'path':str(target)}
+          out={'source':'termux-main','key_fingerprint':cfg['termux-main']['key_fingerprint'],
+            'inrelease_sha256':verified['inrelease_sha256'],'index_sha256':verified['index_sha256'],
+            'index_size':verified['index_size'], 'packages':{n:{'version':x['record']['Version'],'architecture':x['record']['Architecture'],'sha256':x['record']['SHA256'],'filename':x['record']['Filename']} for n,x in chosen.items()}}
+          (work/'verified-inputs.json').write_text(json.dumps(out,sort_keys=True,indent=2)+'\n')
+          (work/'chosen.json').write_text(json.dumps(chosen))
+          PY
+          python3 - "$work" <<'PY'
+          import importlib.machinery, json, sys
+          from pathlib import Path
+          root=Path.cwd(); work=Path(sys.argv[1]); chosen=json.loads((work/'chosen.json').read_text())
+          apt=importlib.machinery.SourceFileLoader('converter',str(root/'scripts/termux-apt-to-rpm.py')).load_module()
+          package=chosen['netcat-openbsd']['record']; deb=Path(chosen['netcat-openbsd']['path'])
+          rpm=apt.write_rpm(package,deb,work/'rpms',work/'netcat-convert','x86_64')
+          license_package=chosen['termux-licenses']['record']; license_deb=Path(chosen['termux-licenses']['path'])
+          license_rpm=apt.write_rpm(license_package,license_deb,work/'rpms',work/'licenses-convert','x86_64')
+          (work/'netcat-rpm-path.txt').write_text(str(rpm)+'\n')
+          (work/'license-rpm-path.txt').write_text(str(license_rpm)+'\n')
+          PY
+          chosen="$work/chosen.json"
+          dpkg_deb_path="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dpkg"]["path"])' "$chosen")"
+          license_deb_path="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["termux-licenses"]["path"])' "$chosen")"
+          python3 scripts/build-termux-update-alternatives-rpm.py \
+            --source-deb "$dpkg_deb_path" --expected-sha256 "$DPKG_DEB_SHA256" \
+            --expected-version 1.22.6-5 --licenses-deb "$license_deb_path" \
+            --licenses-sha256 "$LICENSES_DEB_SHA256" --licenses-version 2.2 \
+            --arch x86_64 --output "$work/rpms" --work "$work/helper-build"
+          netcat_rpm="$(cat "$work/netcat-rpm-path.txt")"
+          license_rpm="$(cat "$work/license-rpm-path.txt")"
+          helper_rpm="$(find "$work/rpms" -type f -name 'termux-update-alternatives-*.rpm' -print -quit)"
+          test -n "$netcat_rpm" && test -n "$license_rpm" && test -s "$helper_rpm"
+          test "$(rpm -qp --qf '%{NAME}' "$netcat_rpm")" = netcat-openbsd
+          test "$(rpm -qp --qf '%{NAME}' "$helper_rpm")" = termux-update-alternatives
+          test "$(rpm -qp --qf '%{NAME}' "$license_rpm")" = termux-licenses
+          rpm -qpR "$netcat_rpm" | grep -Fx termux-update-alternatives
+          rpm -qpR "$helper_rpm" | grep -Fx libmd
+          rpm -qpR "$helper_rpm" | grep -Fx termux-licenses
+          helper_files="$(rpm -qpl "$helper_rpm" | sort)"
+          expected_files="$(printf '%s\n' \
+            /data/data/com.termux/files/usr/bin/update-alternatives \
+            /data/data/com.termux/files/usr/etc/alternatives/README \
+            /data/data/com.termux/files/usr/share/doc/dpkg/copyright \
+            /data/data/com.termux/files/usr/share/man/man1/update-alternatives.1.gz | sort)"
+          test "$helper_files" = "$expected_files"
+          ! rpm -qpl "$helper_rpm" | grep -E '/bin/dpkg$'
+          mkdir -p "$work/helper-extract"
+          (cd "$work/helper-extract" && rpm2cpio "$helper_rpm" | cpio -idm --quiet)
+          dpkg_extract="$work/dpkg-control-extract"
+          mkdir -p "$dpkg_extract"
+          dpkg-deb --extract "$dpkg_deb_path" "$dpkg_extract"
+          cmp "$work/helper-extract/data/data/com.termux/files/usr/bin/update-alternatives" \
+            "$dpkg_extract/data/data/com.termux/files/usr/bin/update-alternatives"
+          test "$(sha256sum "$work/helper-extract/data/data/com.termux/files/usr/bin/update-alternatives" | cut -d' ' -f1)" = \
+            "$(sha256sum "$dpkg_extract/data/data/com.termux/files/usr/bin/update-alternatives" | cut -d' ' -f1)"
+          gpg --batch --passphrase '' --quick-generate-key 'DNF x86 netcat qualification <qualification@invalid>' rsa2048 sign 1d
+          fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$fpr"
+          gpg --batch --armor --export "$fpr" > "$work/rpm-public.asc"
+          gpg_bin="$(command -v gpg)"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$fpr" "$gpg_bin" > "$HOME/.rpmmacros"
+          while IFS= read -r -d '' rpm_file; do rpm --addsign "$rpm_file"; done < <(find "$work/rpms" -type f -name '*.rpm' -print0)
+          mkdir -p "$RUNNER_TEMP/netcat-sign-db" "$work/repo"
+          rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" --initdb
+          rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" --import "$work/rpm-public.asc"
+          find "$work/rpms" -type f -name '*.rpm' -print0 | while IFS= read -r -d '' f; do rpm --dbpath "$RUNNER_TEMP/netcat-sign-db" -K "$f"; done
+          cp "$work/rpms/"*.rpm "$work/repo/"
+          createrepo_c "$work/repo"
+          gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
+            --output "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
+          gpg --batch --verify "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
+          cp "$work/rpm-public.asc" "$work/repo/"
+          cp "$work/verified-inputs.json" "$work/repo/"
+          cp "$work/rpms/"*.rpm "$RUNNER_TEMP/netcat-artifact/"
+          cp "$work/verified-inputs.json" "$work/rpm-public.asc" "$RUNNER_TEMP/netcat-artifact/"
+          cp "$work/rpms/termux-update-alternatives-"*.provenance.json "$RUNNER_TEMP/netcat-artifact/"
+          cp -a "$work/repo" "$RUNNER_TEMP/netcat-artifact/repo"
+          printf 'ephemeral_signer_fingerprint=%s\n' "$fpr" > "$RUNNER_TEMP/netcat-artifact/signing.txt"
+          printf 'netcat_rpm_sha256=%s\nhelper_rpm_sha256=%s\n' \
+            "$(sha256sum "$netcat_rpm" | cut -d' ' -f1)" \
+            "$(sha256sum "$helper_rpm" | cut -d' ' -f1)" \
+            > "$RUNNER_TEMP/netcat-artifact/rpm-sha256.txt"
+
+      - name: Preserve signed candidate before runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-netcat-alternatives-signed-candidate-${{ github.run_id }}
+          path: ${{ runner.temp }}/netcat-artifact
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Check out pinned PRoot runtime
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Provision pinned Bionic runtime and qualify DNF transaction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bootstrap_zip="$RUNNER_TEMP/netcat-bootstrap.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap_zip"
+          echo "$BOOTSTRAP_WRAPPER_SHA256  $bootstrap_zip" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/netcat-bootstrap"
+          unzip -q "$bootstrap_zip" -d "$RUNNER_TEMP/netcat-bootstrap"
+          archive="$(find "$RUNNER_TEMP/netcat-bootstrap" -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/netcat-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          test -e "$rootfs/system/bin/linker64"
+          unzip -oq "$archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$RUNNER_TEMP/netcat-artifact/dnf5-version.txt"
+          repo_src="$RUNNER_TEMP/netcat-artifact/repo"
+          repo_dest="$prefix/tmp/dnf-netcat-alternatives"
+          mkdir -p "$repo_dest"
+          cp -a "$repo_src/". "$repo_dest/"
+          cat > "$prefix/etc/yum.repos.d/netcat-qualification.repo" <<EOF
+          [netcat-qualification]
+          name=exact signed netcat alternatives test
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
+          EOF
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
+          inv="$RUNNER_TEMP/netcat-artifact/nevra-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$inv"
+          for p in netcat-openbsd termux-update-alternatives; do
+            if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$p"; then
+              echo "$p unexpectedly present before transaction" >&2; exit 1
+            fi
+          done
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q termux-licenses; then
+            echo present > "$RUNNER_TEMP/netcat-artifact/termux-licenses-before.txt"
+          else
+            echo absent > "$RUNNER_TEMP/netcat-artifact/termux-licenses-before.txt"
+          fi
+          for link in bin/nc bin/ncat bin/netcat share/man/man1/nc.1.gz share/man/man1/ncat.1.gz share/man/man1/netcat.1.gz; do
+            test ! -e "$prefix/$link"
+          done
+          test ! -e "$prefix/var/lib/dpkg/alternatives/nc"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo=netcat-qualification install netcat-openbsd \
+            2>&1 | tee "$RUNNER_TEMP/netcat-artifact/dnf-install.txt"
+          for link in bin/nc bin/ncat bin/netcat share/man/man1/nc.1.gz share/man/man1/ncat.1.gz share/man/man1/netcat.1.gz; do
+            path="$prefix/$link"
+            test -L "$path"
+            readlink "$path" | tee -a "$RUNNER_TEMP/netcat-artifact/alternatives-links.txt"
+          done
+          assert_link() {
+            actual="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- readlink "$1")"
+            if [ "$actual" != "$2" ]; then
+              printf 'wrong symlink: %s -> %s (wanted %s)\n' "$1" "$actual" "$2" >&2
+              return 1
+            fi
+          }
+          assert_link /data/data/com.termux/files/usr/bin/nc /data/data/com.termux/files/usr/etc/alternatives/nc
+          assert_link /data/data/com.termux/files/usr/etc/alternatives/nc /data/data/com.termux/files/usr/bin/netcat-openbsd
+          assert_link /data/data/com.termux/files/usr/bin/ncat /data/data/com.termux/files/usr/etc/alternatives/ncat
+          assert_link /data/data/com.termux/files/usr/etc/alternatives/ncat /data/data/com.termux/files/usr/bin/netcat-openbsd
+          assert_link /data/data/com.termux/files/usr/bin/netcat /data/data/com.termux/files/usr/etc/alternatives/netcat
+          assert_link /data/data/com.termux/files/usr/etc/alternatives/netcat /data/data/com.termux/files/usr/bin/netcat-openbsd
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/update-alternatives --query nc \
+            | tee "$RUNNER_TEMP/netcat-artifact/alternatives-query.txt"
+          grep -F '/data/data/com.termux/files/usr/bin/netcat-openbsd' \
+            "$RUNNER_TEMP/netcat-artifact/alternatives-query.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/netcat-openbsd -h \
+            > "$RUNNER_TEMP/netcat-artifact/netcat-help.txt" 2>&1 || help_status=$?
+          grep -i -E 'usage|netcat|nc' "$RUNNER_TEMP/netcat-artifact/netcat-help.txt"
+          printf '%s\n' "${help_status:-0}" > "$RUNNER_TEMP/netcat-artifact/netcat-help-exit.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
+          grep '^termux-update-alternatives-' "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
+          grep '^netcat-openbsd-' "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
+          grep '^termux-licenses-' "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+            --assumeyes --disablerepo='*' --enablerepo=netcat-qualification history undo 1 \
+            2>&1 | tee "$RUNNER_TEMP/netcat-artifact/dnf-undo.txt"
+          for p in netcat-openbsd termux-update-alternatives; do
+            if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$p"; then
+              echo "$p remained installed after undo" >&2; exit 1
+            fi
+          done
+          if grep -Fx absent "$RUNNER_TEMP/netcat-artifact/termux-licenses-before.txt"; then
+            if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q termux-licenses; then
+              echo 'termux-licenses unexpectedly remained installed after undo' >&2; exit 1
+            fi
+          else
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q termux-licenses
+          fi
+          for link in bin/nc bin/ncat bin/netcat share/man/man1/nc.1.gz share/man/man1/ncat.1.gz share/man/man1/netcat.1.gz; do
+            test ! -e "$prefix/$link"
+          done
+          test ! -e "$prefix/var/lib/dpkg/alternatives/nc"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
+            > "$RUNNER_TEMP/netcat-artifact/nevra-after-undo.txt"
+          diff -u "$inv" "$RUNNER_TEMP/netcat-artifact/nevra-after-undo.txt"
+          echo 'netcat install/alternatives/help/undo=pass' > "$RUNNER_TEMP/netcat-artifact/runtime-result.txt"
+
+      - name: Preserve runtime evidence even if qualification fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-netcat-alternatives-runtime-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/netcat-artifact
+          if-no-files-found: warn
+          retention-days: 14
