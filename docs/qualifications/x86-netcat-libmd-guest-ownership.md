@@ -33,6 +33,12 @@ because the guest filesystem assertion correctly stopped the job.
 - Latest commit: `1830e14fc03fbacdd28781214d25c0c5a1cc1fcb`.
 - Run 1 signed candidate artifact `18223386559`, ZIP digest
   `sha256:c7b76f2beb2e0848b90aad8f362aef30e289f741a894903571eebf61ec6a9625`.
+- Follow-up signed candidate artifact `18223504237`, ZIP digest
+  `sha256:ba0d9ed3ec82144fc62020b4250670531d1670e65c46f2f46495b8cf79f88c26`;
+  ephemeral signer fingerprint
+  `53C1D9628734AFF27E36542CC288AB040395B786`.
+- Follow-up `libmd-1.3.0-0.x86_64.rpm` SHA-256:
+  `7c8271ba9d1a8c57d219831b21f53a8ab108bef281b60153df54ec1aeaed4690`.
 - Run 1 runtime evidence artifact `18223891553`, ZIP digest
   `sha256:4b59c01603941c688d7320064cb8d7e9df8dbb736aa03b46394f55cca50c8496`.
 - Follow-up runtime evidence artifact `18224376310`, ZIP digest
