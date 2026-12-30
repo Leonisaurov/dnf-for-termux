@@ -335,9 +335,15 @@ jobs:
           printf '%s\n' "$tux_bin" | tee "$RUNNER_TEMP/supertux-executable-path.txt"
           runtime_run "$store" "$tux_bin" --version \
             | tee "$RUNNER_TEMP/supertux-execution.txt"
-          runtime_run "$store" sh -c 'test -d /data/data/com.termux/files/usr/share/games/supertux && find /data/data/com.termux/files/usr/share/games/supertux -type f -print -quit | grep -q .' \
-            | tee "$RUNNER_TEMP/supertux-data-path-check.txt"
-          runtime_run "$store" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games /data/data/com.termux/files/usr/share/games/supertux' \
+          runtime_run "$store" rpm -ql supertux-data | tee "$RUNNER_TEMP/supertux-data-rpm-file-list.txt"
+          data_file="$(awk 'index($0,"/share/games/") && $0 !~ /\/$/ {print; exit}' \
+            "$RUNNER_TEMP/supertux-data-rpm-file-list.txt")"
+          test -n "$data_file"
+          runtime_run "$store" test -f "$data_file"
+          runtime_run "$store" rpm -V supertux supertux-data \
+            | tee "$RUNNER_TEMP/supertux-rpm-verify.txt"
+          test ! -s "$RUNNER_TEMP/supertux-rpm-verify.txt"
+          runtime_run "$store" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
             | tee "$RUNNER_TEMP/supertux-games-after-install.txt"
           tux_history="$(runtime_run "$store" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
           test -n "$tux_history"
