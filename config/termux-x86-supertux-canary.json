@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "arch": "x86_64",
-  "max_packages": 32,
-  "max_deb_bytes": 104857600,
+  "max_packages": 160,
+  "max_deb_bytes": 268435456,
   "packages": {
     "termux-x11": ["supertux"]
   },
