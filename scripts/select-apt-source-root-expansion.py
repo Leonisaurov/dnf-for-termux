@@ -17,7 +17,8 @@ class RootExpansionShortfall(ValueError):
 
 def expand(base: dict, inventory: dict, target_new_conversions: int,
            max_new_deb_bytes: int, max_single_deb_bytes: int,
-           max_root_additions: int, required_roots: list[str] | None = None) -> tuple[dict, dict]:
+           max_root_additions: int, required_roots: list[str] | None = None,
+           excluded_packages: list[dict] | None = None) -> tuple[dict, dict]:
     if base.get("arch") != "x86_64" or inventory.get("arch") != "x86_64":
         raise ValueError("root expansion requires x86_64 base and inventory")
     if target_new_conversions < 1 or max_new_deb_bytes < 1 or max_single_deb_bytes < 1:
@@ -38,8 +39,36 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
     if None in selected_keys:
         raise ValueError("base closure has a package without conversion identity")
 
+    excluded_rows = excluded_packages or []
+    excluded_keys = set()
+    for item in excluded_rows:
+        fields = (item.get("source"), item.get("name"), item.get("version"),
+                  item.get("architecture"), item.get("sha256"))
+        if any(not isinstance(value, str) or not value for value in fields):
+            raise ValueError("tranche exclusion is missing an exact signed source identity")
+        excluded_keys.add(fields)
+    indexed_keys = {
+        (package.get("source"), package.get("name"), package.get("version"),
+         package.get("architecture"), package.get("sha256"))
+        for closure in inventory.get("root_closures", [])
+        for package in closure.get("package_identities", [])
+    }
+    missing_exclusions = excluded_keys - indexed_keys
+    if missing_exclusions:
+        raise ValueError(f"tranche exclusions do not match exact current signed identities: {len(missing_exclusions)}")
+    base_identity_keys = {
+        (package.get("source"), package.get("name"), package.get("version"),
+         package.get("architecture"), package.get("sha256"))
+        for row in rows for package in row.get("package_identities", [])
+    }
+    if base_identity_keys & excluded_keys:
+        raise ValueError("tranche exclusion overlaps a previously qualified baseline closure")
+    all_candidates = inventory.get("root_closures", [])
     candidates = sorted(
-        inventory.get("root_closures", []),
+        [row for row in all_candidates if not any(
+            (package.get("source"), package.get("name"), package.get("version"),
+             package.get("architecture"), package.get("sha256")) in excluded_keys
+            for package in row.get("package_identities", []))],
         key=lambda row: (
             row.get("root", {}).get("source", ""),
             row.get("root", {}).get("name", ""),
@@ -114,6 +143,10 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         if len(matches) != 1:
             raise ValueError(f"required root does not resolve uniquely in signed inventory: {selector}")
         closure = matches[0]
+        if any((package.get("source"), package.get("name"), package.get("version"),
+                package.get("architecture"), package.get("sha256")) in excluded_keys
+               for package in closure.get("package_identities", [])):
+            raise ValueError(f"required root intersects an exact tranche conflict exclusion: {selector}")
         root = closure["root"]
         root_key = root["conversion_key"]
         if root_key in root_keys:
@@ -197,6 +230,7 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
     # is used only as the exact selected-root/key baseline.
     result = dict(inventory)
     result["root_closures"] = rows + added
+    result["tranche_exclusions"] = excluded_rows
     report = {
         "schema": 1, "architecture": "x86_64",
         "target_new_conversion_count": target_new_conversions,
@@ -215,6 +249,8 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         "duplicate_root_count": duplicate_roots,
         "required_roots": required_report,
         "selected_roots": selected_names,
+        "excluded_package_identities": excluded_rows,
+        "excluded_candidate_root_count": len(all_candidates) - len(candidates),
     }
     if new_unique < target_new_conversions:
         raise RootExpansionShortfall(
@@ -234,6 +270,7 @@ def main() -> int:
     parser.add_argument("--max-single-deb-bytes", type=int, default=32 * 1024 * 1024)
     parser.add_argument("--max-root-additions", type=int, default=300)
     parser.add_argument("--required-root", action="append", default=[])
+    parser.add_argument("--exclusions", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
@@ -242,6 +279,8 @@ def main() -> int:
             json.loads(args.base.read_text()), json.loads(args.inventory.read_text()),
             args.target_new_conversions, args.max_new_deb_bytes,
             args.max_single_deb_bytes, args.max_root_additions, args.required_root,
+            (json.loads(args.exclusions.read_text()).get("packages", [])
+             if args.exclusions else None),
         )
     except RootExpansionShortfall as error:
         args.out.parent.mkdir(parents=True, exist_ok=True)

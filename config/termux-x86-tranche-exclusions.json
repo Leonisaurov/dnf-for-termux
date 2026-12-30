@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "arch": "x86_64",
+  "purpose": "Keep this qualification tranche co-installable under the unchanged converter identity. These exact source identities were excluded after authenticated DEB scans found incompatible shared directory modes or non-directory payload collisions.",
+  "packages": [
+    {
+      "source": "termux-main",
+      "name": "pulseaudio-glib",
+      "version": "17.0-5",
+      "architecture": "x86_64",
+      "sha256": "f1165e1b75a351dc460ed1f8a4c3c71137ba3967fce565d0fac4bdde098e1f08",
+      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/include/pulse and /data/data/com.termux/files/usr/share/vala{,/vapi} (0755 versus 0700)."
+    },
+    {
+      "source": "termux-main",
+      "name": "thunk-gen-cross",
+      "version": "1.11",
+      "architecture": "x86_64",
+      "sha256": "dc56caef1d033247038ab1ef15f1865854d59c2402a018d6b15a5c849aa08b36",
+      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/opt (0755 versus 0700)."
+    },
+    {
+      "source": "termux-x11",
+      "name": "supertux-data",
+      "version": "0.7.0.2+really0.7.0.1",
+      "architecture": "all",
+      "sha256": "93f3f550fc41905bce304be0c58cd075861419d36e20aa64c634a712ecd4eb4c",
+      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/share/games with previously qualified fortune (0755 versus 0700); SuperTux data is held from this co-installable tranche."
+    },
+    {
+      "source": "termux-main",
+      "name": "vulkan-loader-android",
+      "version": "30",
+      "architecture": "x86_64",
+      "sha256": "02e37f844dc6bc4404bc8adcd479de6f1789742ac9bf447cb7c790a536a29ec8",
+      "reason": "Non-identical shared Vulkan library and pkg-config payload conflicts with vulkan-loader-generic."
+    },
+    {
+      "source": "termux-main",
+      "name": "vulkan-loader-generic",
+      "version": "1.4.372",
+      "architecture": "x86_64",
+      "sha256": "a3b5269a6f7298cad8e526ff952ab265c70e35934d1190fddaf15cde5b5c7cad",
+      "reason": "Non-identical shared Vulkan library and pkg-config payload conflicts with vulkan-loader-android."
+    }
+  ]
+}

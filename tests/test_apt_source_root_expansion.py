@@ -166,6 +166,24 @@ class RootExpansionTests(unittest.TestCase):
         self.assertEqual(report["new_deb_bytes"], 40)
         self.assertEqual(len(expanded["root_closures"]), 2)
 
+    def test_exact_source_conflict_exclusions_remove_only_matching_closures(self) -> None:
+        blocked = package("termux-x11", "supertux-data", 271)
+        blocked["sha256"] = "a" * 64
+        safe = package("termux-main", "safe-root", 100)
+        base = {"arch": "x86_64", "root_closures": [closure(package("termux-main", "cached"))]}
+        cached = base["root_closures"][0]["root"]["conversion_key"]
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": [cached],
+                     "root_closures": [closure(blocked), closure(safe)]}
+        exclusion = {"source": "termux-x11", "name": "supertux-data", "version": "1",
+                     "architecture": "x86_64", "sha256": "a" * 64,
+                     "reason": "fixture exact conflict"}
+        expanded, report = expand(base, inventory, 1, 200, 200, 10,
+                                  excluded_packages=[exclusion])
+        self.assertEqual([row["root"]["name"] for row in expanded["root_closures"]],
+                         ["cached", "safe-root"])
+        self.assertEqual(report["excluded_candidate_root_count"], 1)
+        self.assertEqual(report["excluded_package_identities"], [exclusion])
+
 
 if __name__ == "__main__":
     unittest.main()

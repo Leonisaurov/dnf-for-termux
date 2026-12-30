@@ -14,6 +14,7 @@ on:
       - config/termux-bootstrap-shared-directories-x86_64.tsv
       - config/termux-x86-coinstall-directory-conflicts.json
       - config/termux-x86-qualification-extra-roots.json
+      - config/termux-x86-tranche-exclusions.json
       - scripts/check-rpm-file-conflicts.py
       - scripts/termux-apt-to-rpm.py
       - scripts/check-rpm-bootstrap-directory-modes.py
@@ -257,7 +258,7 @@ jobs:
             --max-single-deb-bytes 536870912 \
             --max-root-additions 300 \
             --required-root termux-main/dbus \
-            --required-root termux-x11/supertux \
+            --exclusions config/termux-x86-tranche-exclusions.json \
             --out "$work/scaled-current-closures.json" \
             --report "$work/scaled-root-selection.json"
           python3 scripts/verify-apt-coinstall-directory-policy.py \
@@ -346,15 +347,26 @@ jobs:
             if matches:
               if len(matches)!=1: raise SystemExit('supertux appears more than once in its lane')
               supertux_selected.append((tux_lane,matches[0]))
-          if len(supertux_selected)!=1: raise SystemExit('signed supertux root is not selected in one lane')
-          supertux_lane,supertux_candidate=supertux_selected[0]
-          supertux_closure=roots_by_key[next(key for key in supertux_lane['root_keys']
-            if roots_by_key[key][1]['source']=='termux-x11'
-            and roots_by_key[key][1]['name']=='supertux')][0]
-          supertux_rows=supertux_closure['package_identities']
-          supertux_data=[p for p in supertux_rows if p['source']=='termux-x11'
-            and p['name']=='supertux-data']
-          if len(supertux_data)!=1: raise SystemExit('supertux closure lacks exactly one matching supertux-data')
+          if len(supertux_selected)>1: raise SystemExit('supertux appears more than once in selected lanes')
+          if supertux_selected:
+            supertux_lane,supertux_candidate=supertux_selected[0]
+            supertux_closure=roots_by_key[next(key for key in supertux_lane['root_keys']
+              if roots_by_key[key][1]['source']=='termux-x11'
+              and roots_by_key[key][1]['name']=='supertux')][0]
+            supertux_rows=supertux_closure['package_identities']
+            supertux_data=[p for p in supertux_rows if p['source']=='termux-x11'
+              and p['name']=='supertux-data']
+            if len(supertux_data)!=1: raise SystemExit('supertux closure lacks exactly one matching supertux-data')
+            supertux_status='selected-for-runtime-canary'
+            supertux_lane_id=supertux_lane['id']
+            supertux_root_version=supertux_candidate['version']
+            supertux_data_version=supertux_data[0]['version']
+          else:
+            supertux_lane_id=''
+            supertux_rows=[]
+            supertux_root_version=None
+            supertux_data_version=None
+            supertux_status='held: exact source mode conflict between supertux-data and previously qualified fortune at share/games'
           choice={'lane_id':lane['id'],'target_arch':'x86_64',
             'all_lane_ids':[item['id'] for item in manifest['lanes']],
             'install_sources':sorted({p['source'] for p in closure_rows}),
@@ -369,12 +381,13 @@ jobs:
             'dbus_install_sources':sorted({p['source'] for p in dbus_rows}),
             'dbus_install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
               'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in dbus_rows],
-            'supertux_lane_id':supertux_lane['id'],
+            'supertux_lane_id':supertux_lane_id,
+            'supertux_status':supertux_status,
             'supertux_install_sources':sorted({p['source'] for p in supertux_rows}),
             'supertux_install_closure':[{'source':p['source'],'name':p['name'],'version':p['version'],
               'architecture':p['architecture'],'deb_sha256':p['sha256']} for p in supertux_rows],
-            'supertux_root_version':supertux_candidate['version'],
-            'supertux_data_version':supertux_data[0]['version'],
+            'supertux_root_version':supertux_root_version,
+            'supertux_data_version':supertux_data_version,
             'historical_roots':108,'curated_additional_roots':extras['extra_roots'],
             'prior_qualified_root_count':len(prior['root_closures']),
             'prior_qualified_unique_keys':len({p['conversion_key'] for c in prior['root_closures']
@@ -795,76 +808,10 @@ jobs:
             --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
             > "$RUNNER_TEMP/x86-htop-nevra-after-undo.txt"
           diff -u "$RUNNER_TEMP/x86-htop-nevra-before.txt" "$RUNNER_TEMP/x86-htop-nevra-after-undo.txt"
-          supertux_lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["supertux_lane_id"])' "$choice")"
-          supertux_out="$work/out-x86_64/$supertux_lane_id"
-          supertux_repo="$prefix/tmp/dnf-x86-supertux"
-          mkdir -p "$supertux_repo"
-          for source in "$supertux_out"/termux-*; do [ ! -d "$source" ] || cp -a "$source" "$supertux_repo/"; done
-          supertux_repo_ids=""
-          while IFS= read -r source_id; do
-            [ -n "$source_id" ] || continue
-            name="x86-supertux-$source_id"
-            source_dir="$supertux_repo/$source_id"
-            test -d "$source_dir"
-            cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
-          [$name]
-          name=$name exact signed X11 canary closure
-          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-supertux/$source_id
-          enabled=1
-          gpgcheck=1
-          repo_gpgcheck=1
-          skip_if_unavailable=0
-          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-source-catalog/public.asc
-          EOF
-            supertux_repo_ids="${supertux_repo_ids:+$supertux_repo_ids,}$name"
-          done < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["supertux_install_sources"]))' "$choice")
-          test -n "$supertux_repo_ids"
-          supertux_rpm="$(find "$supertux_out/termux-x11" -maxdepth 1 -type f -name 'supertux-[0-9]*.rpm' -print -quit)"
-          supertux_data_rpm="$(find "$supertux_out/termux-x11" -maxdepth 1 -type f -name 'supertux-data-*.rpm' -print -quit)"
-          test -n "$supertux_rpm" && test -n "$supertux_data_rpm"
-          test "$(rpm -qp --qf '%{NAME}' "$supertux_rpm")" = supertux
-          test "$(rpm -qp --qf '%{NAME}' "$supertux_data_rpm")" = supertux-data
-          rpm --dbpath "$RUNNER_TEMP/x86-host-rpmdb" -K "$supertux_rpm" "$supertux_data_rpm" \
-            | tee "$RUNNER_TEMP/x86-supertux-rpm-signature.txt"
-          grep -F 'signatures OK' "$RUNNER_TEMP/x86-supertux-rpm-signature.txt"
-          expected_supertux="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$supertux_rpm")"
-          expected_supertux_data="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$supertux_data_rpm")"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
-            --assumeyes --disablerepo='*' --enablerepo="$supertux_repo_ids" \
-            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' supertux supertux-data \
-            | sort | tee "$RUNNER_TEMP/x86-supertux-dnf-query.txt"
-          printf '%s\n%s\n' "$expected_supertux" "$expected_supertux_data" | sort \
-            > "$RUNNER_TEMP/x86-supertux-expected-nevra.txt"
-          diff -u "$RUNNER_TEMP/x86-supertux-expected-nevra.txt" \
-            "$RUNNER_TEMP/x86-supertux-dnf-query.txt"
-          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q supertux supertux-data; then
-            echo 'SuperTux canary packages unexpectedly exist in the qualified bootstrap' >&2; exit 1
-          fi
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
-            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
-            > "$RUNNER_TEMP/x86-supertux-nevra-before.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
-            --assumeyes --disablerepo='*' --enablerepo="$supertux_repo_ids" install supertux \
-            2>&1 | tee "$RUNNER_TEMP/x86-supertux-install.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q \
-            supertux supertux-data | tee "$RUNNER_TEMP/x86-supertux-installed.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- supertux --version \
-            | tee "$RUNNER_TEMP/x86-supertux-execution.txt"
-          grep -i -F 'supertux' "$RUNNER_TEMP/x86-supertux-execution.txt"
-          supertux_history_id="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
-          test -n "$supertux_history_id"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
-            --assumeyes --disablerepo='*' --enablerepo="$supertux_repo_ids" \
-            history undo "$supertux_history_id" 2>&1 | tee "$RUNNER_TEMP/x86-supertux-undo.txt"
-          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q supertux supertux-data; then
-            echo 'SuperTux canary packages remain after history undo' >&2; exit 1
-          fi
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
-            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort \
-            > "$RUNNER_TEMP/x86-supertux-nevra-after-undo.txt"
-          diff -u "$RUNNER_TEMP/x86-supertux-nevra-before.txt" \
-            "$RUNNER_TEMP/x86-supertux-nevra-after-undo.txt"
+          supertux_status="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["supertux_status"])' "$choice")"
+          case "$supertux_status" in held:*) printf '%s\n' "$supertux_status" | tee "$RUNNER_TEMP/x86-supertux-status.txt" ;; *)
+            echo 'SuperTux is not selected; refusing to claim its runtime gate passed' >&2; exit 1 ;;
+          esac
           dbus_lane_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dbus_lane_id"])' "$choice")"
           dbus_out="$work/out-x86_64/$dbus_lane_id"
           dbus_repo="$prefix/tmp/dnf-x86-dbus-scriptlet"
@@ -1055,6 +1002,7 @@ jobs:
             cp config/termux-bootstrap-target-policy.json config/termux-bootstrap-owned-directories-x86_64.txt \
               "$export/state/"
             cp config/termux-x86-qualification-extra-roots.json "$export/state/"
+            cp config/termux-x86-tranche-exclusions.json "$export/state/"
             cp config/termux-x86-coinstall-directory-conflicts.json \
               docs/qualifications/x86-coinstall-directory-metadata.md "$export/state/"
             [ ! -d "$work/lanes" ] || cp -a "$work/lanes" "$export/state/selected-lanes"
@@ -1141,11 +1089,7 @@ jobs:
             'x86-coinstall-dirs-after-undo-static-first.txt','x86-coinstall-undo-static-first.txt',
             'x86-extra-hello-install.txt','x86-extra-hello-execution.txt','x86-extra-hello-undo.txt',
             'x86-extra-hello-nevra-before.txt','x86-extra-hello-nevra-after-undo.txt',
-            'x86-supertux-rpm-signature.txt','x86-supertux-dnf-query.txt',
-            'x86-supertux-expected-nevra.txt','x86-supertux-install.txt',
-            'x86-supertux-installed.txt','x86-supertux-execution.txt',
-            'x86-supertux-undo.txt','x86-supertux-nevra-before.txt',
-            'x86-supertux-nevra-after-undo.txt',
+            'x86-supertux-status.txt',
             'x86-coinstall-nevra-before.txt',
             'x86-coinstall-nevra-after-undo.txt','x86-coinstall-nevra-after-reverse-undo.txt',
             'x86-dbus-dnf-query.txt','x86-dbus-install.txt','x86-dbus-execution.txt',
@@ -1174,13 +1118,8 @@ jobs:
             and (runner_temp/'x86-coinstall-nevra-before.txt').read_bytes()==
                 (runner_temp/'x86-coinstall-nevra-after-reverse-undo.txt').read_bytes())
           runtime_verified=(runtime_verified
-            and (runner_temp/'x86-supertux-execution.txt').is_file()
-            and b'supertux' in (runner_temp/'x86-supertux-execution.txt').read_bytes().lower()
-            and (runner_temp/'x86-supertux-rpm-signature.txt').is_file()
-            and (runner_temp/'x86-supertux-nevra-before.txt').is_file()
-            and (runner_temp/'x86-supertux-nevra-after-undo.txt').is_file()
-            and (runner_temp/'x86-supertux-nevra-before.txt').read_bytes()==
-                (runner_temp/'x86-supertux-nevra-after-undo.txt').read_bytes()
+            and (runner_temp/'x86-supertux-status.txt').is_file()
+            and (runner_temp/'x86-supertux-status.txt').read_text().startswith('held:')
             and (runner_temp/'x86-dbus-dnf-query.txt').is_file()
             and (runner_temp/'x86-dbus-rpm-signature.txt').is_file()
             and (runner_temp/'x86-dbus-execution.txt').is_file()
