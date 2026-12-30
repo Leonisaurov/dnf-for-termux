@@ -4,7 +4,6 @@
   "max_packages": 160,
   "max_deb_bytes": 536870912,
   "packages": {
-    "termux-main": ["vulkan-loader-generic"],
     "termux-x11": ["supertux"]
   },
   "inventory_sources": ["termux-main"]
