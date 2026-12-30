@@ -1,0 +1,188 @@
+name: DNF x86 Bionic scriptlet and ownership probe
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-scriptlet-probe.yml
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install RPM fixture and runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm rpm2cpio gpg createrepo-c curl ca-certificates xz-utils unzip
+      - name: Build two signed fixture RPMs and repository
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/probe"
+          top="$work/rpmbuild"
+          mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$work/repo"
+          export GNUPGHOME="$work/gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'DNF x86 scriptlet probe <probe@invalid>' rsa3072 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$work/public.asc"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          cat > "$top/SPECS/scriptlet-provider.spec" <<'EOF'
+          Name: dnf-scriptlet-probe-provider
+          Version: 1
+          Release: 1
+          Summary: Disposable scriptlet probe helper
+          License: MIT
+          BuildArch: noarch
+          %description
+          Disposable qualification fixture.
+          %install
+          install -D -m 0755 %{_sourcedir}/probe-helper %{buildroot}/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper
+          install -D -m 0640 %{_sourcedir}/owner-check %{buildroot}/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
+          %files
+          %attr(0755,root,root) /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper
+          %attr(0640,root,root) /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
+          EOF
+          cat > "$top/SPECS/scriptlet-consumer.spec" <<'EOF'
+          Name: dnf-scriptlet-probe-consumer
+          Version: 1
+          Release: 1
+          Summary: Disposable scriptlet environment probe
+          License: MIT
+          BuildArch: noarch
+          Requires: dnf-scriptlet-probe-provider = 1-1
+          %description
+          Disposable qualification fixture.
+          %post -p /system/bin/sh
+          {
+            echo "scriptlet-path=$PATH"
+            echo "scriptlet-id=$(id)"
+            echo "scriptlet-groups=$(id -G)"
+            if command -v dnf-scriptlet-probe-helper >/dev/null 2>&1; then
+              echo "bare-helper=$(command -v dnf-scriptlet-probe-helper)"
+              dnf-scriptlet-probe-helper
+              echo "bare-helper-status=$?"
+            else
+              echo "bare-helper=not-found"
+            fi
+            /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper
+            echo "absolute-helper-status=$?"
+            stat -c 'scriptlet-owner=%u:%g:%a:%n' /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
+          } > /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report 2>&1
+          %files
+          EOF
+          printf '#!/system/bin/sh\necho helper-executed\n' > "$top/SOURCES/probe-helper"
+          printf 'fixture\n' > "$top/SOURCES/owner-check"
+          chmod 0755 "$top/SOURCES/probe-helper"
+          rpmbuild --define "_topdir $top" --define '_buildhost qualification' -bb "$top/SPECS/scriptlet-provider.spec"
+          rpmbuild --define "_topdir $top" --define '_buildhost qualification' -bb "$top/SPECS/scriptlet-consumer.spec"
+          find "$top/RPMS" -type f -name '*.rpm' -exec cp {} "$work/repo/" \;
+          for rpm_file in "$work/repo"/*.rpm; do rpm --addsign "$rpm_file"; rpm -K "$rpm_file"; done
+          cp "$work/public.asc" "$work/repo/"
+          createrepo_c "$work/repo"
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
+          gpg --batch --verify "$work/repo/repodata/repomd.xml.asc" "$work/repo/repodata/repomd.xml"
+          printf '%s\n' "$key_fpr" > "$work/signer-fingerprint.txt"
+          sha256sum "$work/repo"/*.rpm "$work/repo/repodata/repomd.xml" "$work/repo/repodata/repomd.xml.asc" \
+            | tee "$work/fixture-sha256.txt"
+      - name: Run the signed fixture in pinned native x86 Bionic PRoot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/probe"
+          outer="$RUNNER_TEMP/bootstrap-x86_64-artifact.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$outer"
+          echo "$BOOTSTRAP_ARTIFACT_SHA256  $outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bootstrap-artifact"
+          unzip -q "$outer" -d "$RUNNER_TEMP/bootstrap-artifact"
+          archive="$(find "$RUNNER_TEMP/bootstrap-artifact" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          runtime_dir="$RUNNER_TEMP/proot-termux"
+          git clone --no-checkout https://github.com/Leonisaurov/proot-termux.git "$runtime_dir"
+          git -C "$runtime_dir" checkout --detach 0317fa618432d7350f2f2d7a4bc941144cde5643
+          TMPDIR="$RUNNER_TEMP" bash "$runtime_dir/proot/scripts/build-native.sh" --skip-package
+          bash "$runtime_dir/termux-runtime/build.sh"
+          store="$RUNNER_TEMP/probe-runtime-store"
+          runtime="$runtime_dir/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          mkdir -p "$prefix/tmp/dnf-scriptlet-probe"
+          cp -a "$work/repo/." "$prefix/tmp/dnf-scriptlet-probe/"
+          cp "$work/public.asc" "$prefix/tmp/dnf-scriptlet-probe/public.asc"
+          runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "${@:1}"; }
+          runtime_run rpm --import /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
+          cat > "$prefix/etc/yum.repos.d/dnf-scriptlet-probe.repo" <<'EOF'
+          [dnf-scriptlet-probe]
+          name=Signed isolated scriptlet fixture
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
+          EOF
+          {
+            echo '### runtime identity and RPM scriptlet-related configuration'
+            runtime_run id
+            runtime_run sh -c 'stat -c "%u:%g:%a:%n" /data/data/com.termux/files/usr /data/data/com.termux/files/usr/bin /data/data/com.termux/files/usr/tmp'
+            runtime_run sh -c 'rpm --showrc | grep -Ei "scriptlet|install_script|\bpath" || true'
+            runtime_run rpm --eval '%{__scriptlet_shell}|%{_install_script_path}|%{_buildshell}'
+          } | tee "$RUNNER_TEMP/runtime-config.txt"
+          runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe install dnf-scriptlet-probe-consumer \
+            2>&1 | tee "$RUNNER_TEMP/dnf-fixture-install.txt"
+          report="$prefix/tmp/dnf-scriptlet-probe-report"
+          test -s "$report"
+          cp "$report" "$RUNNER_TEMP/scriptlet-report.txt"
+          cat "$RUNNER_TEMP/scriptlet-report.txt"
+          runtime_run rpm -q --qf '[%{NAME} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILEMODES:perms}\n]' dnf-scriptlet-probe-provider \
+            | tee "$RUNNER_TEMP/provider-header-owner.txt"
+          runtime_run sh -c 'stat -c "actual-owner=%u:%g:%a:%n" /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check'
+          runtime_run rpm -V dnf-scriptlet-probe-provider | tee "$RUNNER_TEMP/provider-rpm-verify.txt" || true
+          history_id="$(runtime_run dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$history_id"
+          runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe history undo "$history_id" \
+            2>&1 | tee "$RUNNER_TEMP/dnf-fixture-undo.txt"
+          if runtime_run rpm -q dnf-scriptlet-probe-consumer dnf-scriptlet-probe-provider; then
+            echo 'fixture RPMs remain installed after history undo'; exit 1
+          fi
+          runtime_run rpm --verifydb
+          echo 'PASS: native Bionic PRoot fixture install and DNF history undo completed'
+      - name: Upload focused probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-scriptlet-probe-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/probe/repo/*.rpm
+            ${{ runner.temp }}/probe/signer-fingerprint.txt
+            ${{ runner.temp }}/probe/fixture-sha256.txt
+            ${{ runner.temp }}/*scriptlet*.txt
+            ${{ runner.temp }}/runtime-config.txt
+            ${{ runner.temp }}/dnf-fixture-*.txt
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 90
