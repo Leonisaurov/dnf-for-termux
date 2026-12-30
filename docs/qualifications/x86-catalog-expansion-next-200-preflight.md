@@ -120,8 +120,60 @@ absolute-helper-status=0
 scriptlet-owner=10001:10001:640:/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
 ```
 
-That directly confirms the missing helper cause: RPM uses `_install_script_path`, which omits Termux `PREFIX/bin`; the provider package was installed first and the helper was physically present, since its absolute invocation succeeded. The after-transaction SuperTux probe saw helper paths in ordinary shell `PATH`, but did not measure this scriptlet child environment. The runtime RPM macro search path includes `$PREFIX/lib/rpm/macros.d/macros.*`, so the narrow fix is a Termux-owned `%_install_script_path` macro that prepends `$PREFIX/bin` and keeps the existing system paths. The project RPM recipe was updated to install that macro as RPM revision 5; a local regression test verifies the staged macro content. This recipe change has **not** been rebuilt or run in Bionic yet, and it does not establish that the SuperTux closure scriptlets are now clean.
+That directly confirms the missing helper cause: RPM uses `_install_script_path`, which omits Termux `PREFIX/bin`; the provider package was installed first and the helper was physically present, since its absolute invocation succeeded. The after-transaction SuperTux probe saw helper paths in ordinary shell `PATH`, but did not measure this scriptlet child environment. The runtime RPM macro search path includes `$PREFIX/lib/rpm/macros.d/macros.*`, so the narrow fix is a Termux-owned `%_install_script_path` macro that prepends `$PREFIX/bin` and keeps the existing system paths. The project RPM recipe was updated to install that macro as RPM revision 5; a local regression test verified its staged macro content. The subsequent guest macro probe and package build are documented below; neither establishes that the SuperTux closure scriptlets are now clean.
 
 The same fixture gives the rootless ownership result. Its RPM header explicitly requested `root:root` with modes 0755 and 0640, while Bionic PRoot ran as Android application identity `u0_a1` (UID:GID `10001:10001`). Actual files were UID:GID `10001:10001` with the requested modes. `rpm -V` printed only `.....UG..` for those files; size, mode, digest, device, symlink and timestamp checks matched. This is the pinned rootless runtime mapping, not evidence of a file-content mismatch. We have not changed package owners or hidden the `UG` result. Normal release verification must report the root-header-to-current-app-UID mapping separately and continue checking payload bytes and modes; it must not call the stock `rpm -V` output clean.
 
 The two-RPM DNF install and `history undo` completed, removed both fixture package rows, and `rpm --verifydb` passed. Probe artifact `18281661553` is 19,617 bytes with wrapper SHA-256 `6ee4b2817f29fd3fcb15dc1f5221232025b7a0f7fa0585627af7d6e4400634a3`. No full SuperTux transaction was repeated after this focused result. Therefore the rich-dependency fix is verified, the scriptlet PATH root cause is verified and its package-recipe remedy is implemented but not runtime-qualified, and SuperTux rollback plus Fortune-order behavior remain unverified on the fixed scriptlet environment. No graphical launch or physical Android device was tested.
+
+### Revision-5 RPM scriptlet macro qualification
+
+At commit `0a3bfd4cea9f7140e8bb2759412e1419a331cefc`, focused CI run
+`52851280678` passed on the exact pinned native x86_64 Bionic Termux Runtime
+PRoot backend (`proot-termux` `0317fa618432d7350f2f2d7a4bc941144cde5643`,
+network isolated). The guest's stock RPM evaluated `_install_script_path` as
+`/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin`. After writing the candidate
+macro in the disposable guest, `rpm --eval` returned
+`/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin`.
+The signed fixture's actual `%post` saw that exact child PATH, resolved
+`dnf-scriptlet-probe-helper` by bare name, and ran it; the absolute invocation
+also ran. Both package signatures and the signed repository metadata verified.
+The DNF transaction and `history undo` completed; both fixture RPM rows were
+removed and `rpm --verifydb` passed. Evidence artifact `18282960397` has ZIP
+SHA-256 `d229ce8b59d140bd60b3d775510518e9fd893951a6a6d7fe616b440ef3bf47d2`.
+
+The fixture deliberately requested `root:root`, modes 0755 and 0640. Under
+rootless PRoot it ran as UID:GID `10001:10001`; actual installed payload hashes,
+sizes and modes matched the fixture. `rpm -V` printed `.....UG..` for each file,
+which is the root-header owner/group projection, not a clean `rpm -V` result.
+The test separately asserted those two fields equal the current runtime UID/GID
+and did not mask the verifier output.
+
+The actual x86_64 native Termux package build for recipe RPM `4.18.1-5` passed
+in run `52851863324`, at branch head `96d8025`. It used the normal Termux
+`build-package.sh -I -C -a x86_64 rpm` path against pinned
+`termux-packages` commit `14b4cf094b98f44f4c012102c31660788d268760`. The package
+SHA-256 is
+`00472bedc21b61477270c3a73c0084e3a6f9b4fb6b196e1e6ea13e86daeefadc`; the
+qualification artifact `18282144842` has ZIP SHA-256
+`d7aee6272d351ddccf95ddc86f5dbd11fe374229782683efa0434d4b1c01e7f3`. The build
+extracted the actual x86_64 package and asserted that it contains the exact
+macro line above. This is an unsigned native Termux `.pkg.tar.xz` build
+artifact: it has not been converted into the project's signed RPM repository
+format, installed as an RPM in Bionic, or used to qualify a refreshed bootstrap.
+An attempted supported CLI download of this newly generated artifact was
+denied by the artifact blob endpoint (`403 Forbidden`); it was not retried.
+
+The first build attempt, run `52851742270`, stopped before build because
+installing Ubuntu `docker.io` conflicted with the runner's existing
+`containerd.io`. The follow-up reused the hosted Docker daemon and passed. No
+production key, publish job, or release path was involved.
+
+The xdg-utils issue remains an independent SuperTux blocker. The exact signed
+Termux x11 package `xdg-utils 1.2.1-2` has SHA-256
+`1387044bea3f354a9ff04c1c3455cc9bbba67a6f575b880cc7c9b3bf5658fd0c`; its
+postinst executes `cpan -Ti File::MimeInfo`. The signed main/x11 package indexes
+checked for this qualification did not contain a `perl-file-mimeinfo` provider.
+Network access must remain isolated, so this scriptlet is not counted as
+successful. SuperTux's full scriptlet and undo gate remains unqualified until
+that source-side dependency/postinstall behavior is resolved.
