@@ -913,7 +913,9 @@ jobs:
           grep -Fx 'D-Bus Message Bus Daemon 1.16.6' "$RUNNER_TEMP/x86-dbus-execution.txt"
           test -x "$prefix/bin/dbus-send"
           bus_info="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            dbus-daemon --session --fork --print-address=1 --print-pid=1)"
+            dbus-daemon --session --fork \
+            --address="unix:abstract=dnf-x86-qualification-$GITHUB_RUN_ID" \
+            --print-address=1 --print-pid=1)"
           bus_address="$(printf '%s\n' "$bus_info" | sed -n '1p')"
           bus_pid="$(printf '%s\n' "$bus_info" | sed -n '2p')"
           test -n "$bus_address" && [[ "$bus_pid" =~ ^[0-9]+$ ]]
