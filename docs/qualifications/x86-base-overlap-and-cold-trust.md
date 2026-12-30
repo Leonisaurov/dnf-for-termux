@@ -131,3 +131,19 @@ above; it did not weaken the provenance check or rebuild any other catalog rows.
 The DNF runtime here was native x86_64 Termux Runtime PRoot Bionic, not a
 physical Android device or an SELinux-enforcing MicroVM. No production key,
 release, or repository publication was used.
+
+## No-write negative control
+
+The earlier source-derived planner/runtime run on this branch, commit
+`a66d99e627ce26e21e05493aac11866ba634ec3b`, workflow `52716885901`, job
+`163152660896`, artifact `18225923553` (wrapper SHA256
+`c900262fda8b3d1ea6d1dd71b0c534bf68d3e25df2117c8bb2b3dc67393475c9`), supplies
+the negative control. The exact signed `libbsd 0.12.2-0 x86_64` candidate's 269
+payload paths were all absent from DPKG and RPM ownership. The planner returned
+`no_base_overlap`, `registration_allowed=false`, and `writes_performed=false`;
+the workflow asserted that no `rpm --justdb` registration was run. In that same
+run, distinct `libmd 1.3.0 x86_64` matched 132 paths and was separately eligible.
+Together with the `termux-licenses` overlap above, this demonstrates distinct
+exact-overlap, absent-package no-write, and exact-registration cases. The
+`no_base_overlap` result is not proof that absent payload bytes are equivalent
+or safe to install; it only blocks a baseline registration.
