@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "arch": "x86_64",
+  "max_packages": 32,
+  "max_deb_bytes": 104857600,
+  "packages": {
+    "termux-x11": ["supertux"]
+  },
+  "inventory_sources": ["termux-main"]
+}

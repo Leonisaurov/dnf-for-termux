@@ -1,0 +1,310 @@
+name: DNF x86_64 SuperTux isolated qualification
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-supertux-qualification.yml
+      - config/termux-x86-supertux-canary.json
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  supertux-isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+      FORTUNE_ARTIFACT_ID: "18273539295"
+      FORTUNE_ARTIFACT_SHA256: c21fcad15330866e17c6624d6c1d5675d556f1006796253bff66d6ac980414d5
+      FORTUNE_MANIFEST_SHA256: 0f3da46a7a39b7b023b3cded892d3cd4d5a3721915172c7fe2e5a2cccc44b6f5
+      FORTUNE_SIGNER_FINGERPRINT: D1CCFC8F15ECB7341B3106004E56351CC55DEA67
+      SUPERTUX_DATA_DEB_SHA256: 93f3f550fc41905bce304be0c58cd075861419d36e20aa64c634a712ecd4eb4c
+      SUPERTUX_DATA_VERSION: 0.7.0.2+really0.7.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install conversion, RPM, and runtime build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip unzip jq curl ca-certificates \
+            python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools \
+            createrepo-c
+      - name: Convert the exact signed SuperTux dependency closure
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/supertux"
+          mkdir -p "$work/out"
+          python3 scripts/termux-apt-source-canary.py --config config/termux-apt-sources.json \
+            --plan config/termux-x86-supertux-canary.json --arch x86_64 \
+            --work "$work/work" --out "$work/out" | tee "$work/conversion-result.txt"
+          python3 - "$work/out/source-manifest.json" <<'PY'
+          import json,sys
+          manifest=json.load(open(sys.argv[1]))
+          rows=[p for p in manifest['packages'] if p['source']=='termux-x11' and p['name']=='supertux-data']
+          if len(rows)!=1: raise SystemExit(f'expected one exact SuperTux data package, found {len(rows)}')
+          row=rows[0]
+          if row['version']!='0.7.0.2+really0.7.0.1' or row['architecture']!='all':
+            raise SystemExit(f'current signed SuperTux data identity changed: {row}')
+          if row['deb_sha256']!='93f3f550fc41905bce304be0c58cd075861419d36e20aa64c634a712ecd4eb4c':
+            raise SystemExit('current signed SuperTux data DEB hash differs from the pinned request')
+          roots=[p for p in manifest['packages'] if p['source']=='termux-x11' and p['name']=='supertux']
+          if len(roots)!=1: raise SystemExit(f'expected one SuperTux executable package, found {len(roots)}')
+          print(json.dumps({'package_count':manifest['package_count'],'supertux':roots[0],
+            'supertux_data':row,'verified_source_fingerprints':{
+              name:proof['key_fingerprint'] for name,proof in manifest['verified_sources'].items()}},sort_keys=True))
+          PY
+      - name: Verify staged Fortune and build a local signed fixture repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/supertux"
+          fortune_zip="$RUNNER_TEMP/fortune-catalog.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${FORTUNE_ARTIFACT_ID}/zip" > "$fortune_zip"
+          echo "$FORTUNE_ARTIFACT_SHA256  $fortune_zip" | sha256sum --check
+          mkdir -p "$work/fortune"
+          unzip -q "$fortune_zip" -d "$work/fortune"
+          manifest="$work/fortune/source-manifest-signed.json"
+          signature="$work/fortune/source-manifest-signed.json.asc"
+          public="$work/fortune/x86-catalog-public.asc"
+          test -s "$manifest" && test -s "$signature" && test -s "$public"
+          echo "$FORTUNE_MANIFEST_SHA256  $manifest" | sha256sum --check
+          gpg_home="$RUNNER_TEMP/fortune-gpg"
+          install -d -m 700 "$gpg_home"
+          GNUPGHOME="$gpg_home" gpg --batch --import "$public"
+          GNUPGHOME="$gpg_home" gpg --batch --with-colons --show-keys "$public" \
+            | awk -F: '$1=="fpr" {print $10; exit}' | grep -Fx "$FORTUNE_SIGNER_FINGERPRINT"
+          GNUPGHOME="$gpg_home" gpg --batch --verify "$signature" "$manifest"
+          fortune_rpm="$(find "$work/fortune" -type f -name 'fortune-1.2-2.x86_64.rpm' -print -quit)"
+          test -n "$fortune_rpm"
+          row="$(python3 - "$manifest" <<'PY'
+          import json,sys
+          rows=[p for p in json.load(open(sys.argv[1]))['packages']
+                if p['source']=='termux-main' and p['name']=='fortune' and p['version']=='1.2-2'
+                and p['architecture']=='x86_64']
+          if len(rows)!=1: raise SystemExit('exact signed Fortune row absent or ambiguous')
+          print(rows[0]['rpm_sha256_signed'])
+          PY
+          )"
+          echo "$row  $fortune_rpm" | sha256sum --check
+          olddb="$RUNNER_TEMP/fortune-rpmdb"
+          install -d -m 700 "$olddb"
+          rpm --dbpath "$olddb" --initdb
+          rpm --dbpath "$olddb" --import "$public"
+          rpm --dbpath "$olddb" -K "$fortune_rpm"
+          data_rpm="$(find "$work/out/termux-x11" -type f -name 'supertux-data-*.rpm' -print -quit)"
+          test -n "$data_rpm"
+          { rpm -qp --qf '[%{FILEMODES} %{FILENAMES}\n]' "$data_rpm"; \
+            rpm -qp --qf '[%{FILEMODES} %{FILENAMES}\n]' "$fortune_rpm"; } \
+            | awk '$2=="/data/data/com.termux/files/usr/share/games" {print}' \
+            | tee "$work/share-games-mode-preflight.txt"
+          grep -Fx '16877 /data/data/com.termux/files/usr/share/games' "$work/share-games-mode-preflight.txt"
+          grep -Fx '16832 /data/data/com.termux/files/usr/share/games' "$work/share-games-mode-preflight.txt"
+          export GNUPGHOME="$RUNNER_TEMP/supertux-test-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'DNF x86 SuperTux isolated qualification <fixture@invalid>' rsa3072 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          public_new="$work/public.asc"
+          gpg --batch --armor --export "$key_fpr" > "$public_new"
+          hostdb="$RUNNER_TEMP/supertux-host-rpmdb"
+          install -d -m 700 "$hostdb"
+          rpm --dbpath "$hostdb" --initdb
+          rpm --dbpath "$hostdb" --import "$public_new"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          cp "$fortune_rpm" "$work/out/termux-main/fortune-1.2-2.x86_64.rpm"
+          mapfile -d '' rpms < <(find "$work/out" -type f -name '*.rpm' -print0)
+          test "${#rpms[@]}" -gt 1
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+          printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --resign
+          for file in "${rpms[@]}"; do rpm --dbpath "$hostdb" -K "$file"; done
+          mkdir -p "$work/repo"
+          for source in "$work/out"/termux-*; do
+            [ -d "$source" ] || continue
+            cp -a "$source" "$work/repo/"
+            bash scripts/mkrepo.sh "$work/repo/$(basename "$source")"
+            gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+              --output "$work/repo/$(basename "$source")/repodata/repomd.xml.asc" \
+              "$work/repo/$(basename "$source")/repodata/repomd.xml"
+            gpg --batch --verify "$work/repo/$(basename "$source")/repodata/repomd.xml.asc" \
+              "$work/repo/$(basename "$source")/repodata/repomd.xml"
+          done
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$work/source-manifest.json.asc" "$work/out/source-manifest.json"
+          gpg --batch --verify "$work/source-manifest.json.asc" "$work/out/source-manifest.json"
+          echo "$key_fpr" > "$work/signer.txt"
+      - name: Download and verify the immutable x86 bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          outer="$RUNNER_TEMP/bootstrap-x86_64-artifact.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$outer"
+          echo "$BOOTSTRAP_ARTIFACT_SHA256  $outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bootstrap-x86_64-artifact"
+          unzip -q "$outer" -d "$RUNNER_TEMP/bootstrap-x86_64-artifact"
+          archive="$(find "$RUNNER_TEMP/bootstrap-x86_64-artifact" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          cp "$archive" "$RUNNER_TEMP/bootstrap-x86_64.zip"
+      - name: Provision pinned native x86 Bionic PRoot
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Run SuperTux install, execution, undo, and both Fortune orders
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/supertux"
+          store="$RUNNER_TEMP/supertux-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"; prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$RUNNER_TEMP/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$RUNNER_TEMP/supertux-symlink-restore.txt"
+          rm -f "$prefix/SYMLINKS.txt"
+          test -L "$prefix/lib/liblua5.4.so.5.4"
+          test -s "$prefix/var/lib/rpm/rpmdb.sqlite"
+          echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+          mkdir -p "$prefix/tmp/dnf-x86-supertux"
+          cp -a "$work/repo/." "$prefix/tmp/dnf-x86-supertux/"
+          cp "$work/public.asc" "$prefix/tmp/dnf-x86-supertux/public.asc"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm \
+            --import /data/data/com.termux/files/usr/tmp/dnf-x86-supertux/public.asc
+          repo_ids=""
+          for source in "$work/repo"/termux-*; do
+            [ -d "$source" ] || continue
+            name="supertux-$(basename "$source")"
+            cat > "$prefix/etc/yum.repos.d/$name.repo" <<EOF
+          [$name]
+          name=$name signed isolated fixture
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-supertux/$(basename "$source")
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-supertux/public.asc
+          EOF
+            repo_ids="${repo_ids:+$repo_ids,}$name"
+          done
+          test -n "$repo_ids"
+          runtime_run() { TERMUX_RUNTIME_STORE="$1" "$runtime" run --backend proot --isolated=net -- "${@:2}"; }
+          cp -a "$store" "$RUNNER_TEMP/supertux-base"
+          runtime_run "$store" dnf5 --version | tee "$RUNNER_TEMP/supertux-dnf5-version.txt"
+          expected_supertux="$(find "$work/out/termux-x11" -maxdepth 1 -type f -name 'supertux-*.rpm' -print -quit)"
+          expected_data="$(find "$work/out/termux-x11" -maxdepth 1 -type f -name 'supertux-data-*.rpm' -print -quit)"
+          test -n "$expected_supertux" && test -n "$expected_data"
+          spec_supertux="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$expected_supertux")"
+          spec_data="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$expected_data")"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' supertux \
+            | tee "$RUNNER_TEMP/supertux-query.txt"
+          grep -Fx "$spec_supertux" "$RUNNER_TEMP/supertux-query.txt"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' supertux-data \
+            | tee "$RUNNER_TEMP/supertux-data-query.txt"
+          grep -Fx "$spec_data" "$RUNNER_TEMP/supertux-data-query.txt"
+          if runtime_run "$store" rpm -q fortune; then echo 'Fortune unexpectedly present in isolated bootstrap'; exit 1; fi
+          if runtime_run "$store" rpm -q supertux; then echo 'SuperTux unexpectedly present before install'; exit 1; fi
+          runtime_run "$store" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/supertux-nevra-before.txt"
+          runtime_run "$store" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
+            | tee "$RUNNER_TEMP/supertux-games-before.txt"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install supertux \
+            2>&1 | tee "$RUNNER_TEMP/supertux-install.txt"
+          runtime_run "$store" /data/data/com.termux/files/usr/bin/supertux --version \
+            | tee "$RUNNER_TEMP/supertux-execution.txt"
+          runtime_run "$store" sh -c 'test -x /data/data/com.termux/files/usr/bin/supertux && test -d /data/data/com.termux/files/usr/share/games/supertux && find /data/data/com.termux/files/usr/share/games/supertux -type f -print -quit | grep -q .' \
+            | tee "$RUNNER_TEMP/supertux-data-path-check.txt"
+          runtime_run "$store" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games /data/data/com.termux/files/usr/share/games/supertux' \
+            | tee "$RUNNER_TEMP/supertux-games-after-install.txt"
+          tux_history="$(runtime_run "$store" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$tux_history"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$tux_history" \
+            2>&1 | tee "$RUNNER_TEMP/supertux-undo.txt"
+          if runtime_run "$store" rpm -q supertux; then echo 'SuperTux remains after history undo'; exit 1; fi
+          if runtime_run "$store" rpm -q supertux-data; then echo 'SuperTux data remains after history undo'; exit 1; fi
+          runtime_run "$store" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/supertux-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/supertux-nevra-before.txt" "$RUNNER_TEMP/supertux-nevra-after-undo.txt"
+          runtime_run "$store" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
+            | tee "$RUNNER_TEMP/supertux-games-after-undo.txt"
+          cp -a "$RUNNER_TEMP/supertux-base" "$RUNNER_TEMP/supertux-order-a"
+          cp -a "$RUNNER_TEMP/supertux-base" "$RUNNER_TEMP/supertux-order-b"
+          run_order() {
+            local target="$1" first="$2" second="$3" label="$4"
+            runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+              | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-before.txt"
+            runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "$first" \
+              2>&1 | tee "$RUNNER_TEMP/$label-first-install.txt"
+            local first_history
+            first_history="$(runtime_run "$target" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+            test -n "$first_history"
+            runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
+              > "$RUNNER_TEMP/$label-first-mode.txt"
+            set +e
+            runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "$second" \
+              2>&1 | tee "$RUNNER_TEMP/$label-second-install.txt"
+            local second_status=${PIPESTATUS[0]}
+            set -e
+            echo "$second_status" > "$RUNNER_TEMP/$label-second-install-exit.txt"
+            if [ "$second_status" -eq 0 ]; then
+              runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
+                > "$RUNNER_TEMP/$label-second-mode.txt"
+              runtime_run "$target" rpm -q supertux supertux-data fortune \
+                | tee "$RUNNER_TEMP/$label-installed-nevras.txt"
+            else
+              cp "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-second-mode.txt"
+              runtime_run "$target" rpm -q supertux supertux-data fortune \
+                > "$RUNNER_TEMP/$label-installed-nevras.txt" 2>&1 || true
+            fi
+            if [ "$second_status" -eq 0 ]; then
+              local newest
+              newest="$(runtime_run "$target" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+              test -n "$newest" && test "$newest" != "$first_history"
+              runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$newest" \
+                2>&1 | tee "$RUNNER_TEMP/$label-undo-second.txt"
+            fi
+            runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$first_history" \
+              2>&1 | tee "$RUNNER_TEMP/$label-undo-first.txt"
+            runtime_run "$target" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
+              > "$RUNNER_TEMP/$label-mode-after-undo.txt"
+            runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+              | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-after-undo.txt"
+            diff -u "$RUNNER_TEMP/$label-nevra-before.txt" "$RUNNER_TEMP/$label-nevra-after-undo.txt"
+          }
+          run_order "$RUNNER_TEMP/supertux-order-a" supertux fortune supertux-first
+          run_order "$RUNNER_TEMP/supertux-order-b" fortune supertux fortune-first
+      - name: Upload immutable SuperTux test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-supertux-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/supertux/out/
+            ${{ runner.temp }}/supertux/source-manifest.json
+            ${{ runner.temp }}/supertux/source-manifest.json.asc
+            ${{ runner.temp }}/supertux/share-games-mode-preflight.txt
+            ${{ runner.temp }}/supertux/public.asc
+            ${{ runner.temp }}/supertux/signer.txt
+            ${{ runner.temp }}/supertux/conversion-result.txt
+            ${{ runner.temp }}/supertux-*.txt
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 90
