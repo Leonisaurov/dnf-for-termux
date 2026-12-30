@@ -30,6 +30,7 @@ on:
       - scripts/scan-apt-source-directory-conflicts.py
       - tests/test_dbus_scriptlet_translation.py
       - tests/test_apt_source_root_expansion.py
+      - tests/test_seed_verified_x86_resume.py
       - tests/test_select_current_prior_x86_closures.py
       - tests/test_apt_source_directory_conflict_scan.py
       - tests/test_termux_bootstrap_directory_policy.py
@@ -414,6 +415,18 @@ jobs:
             'wakatime_lane':lane['id'],'htop_lane':htop_lane['id'],
             'dbus_lane':dbus_lane['id']},sort_keys=True))
           PY
+      - name: Seed each lane with exact verified prior cache entries
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/x86-catalog"
+          python3 scripts/seed-verified-x86-resume.py seed \
+            --inventory "$work/scaled-current-closures.json" \
+            --lane-manifest "$work/lanes/lanes-x86_64.json" \
+            --lanes-dir "$work/lanes" \
+            --prior-checkpoint "$work/prior-resume/prior-checkpoint.json" \
+            --prior-cache "$work/prior-resume/cache" \
+            --work-root "$work/work-x86_64" \
+            --checkpoint-root "$work/checkpoints-x86_64"
       - name: Convert all exact historical x86 dependency lanes
         run: |
           set -euo pipefail
