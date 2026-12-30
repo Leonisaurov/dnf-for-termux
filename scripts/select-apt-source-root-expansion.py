@@ -53,9 +53,10 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         for closure in inventory.get("root_closures", [])
         for package in closure.get("package_identities", [])
     }
-    missing_exclusions = excluded_keys - indexed_keys
-    if missing_exclusions:
-        raise ValueError(f"tranche exclusions do not match exact current signed identities: {len(missing_exclusions)}")
+    stale_excluded_keys = excluded_keys - indexed_keys
+    stale_excluded_rows = [item for item in excluded_rows if (
+        item["source"], item["name"], item["version"], item["architecture"], item["sha256"]
+    ) in stale_excluded_keys]
     base_identity_keys = {
         (package.get("source"), package.get("name"), package.get("version"),
          package.get("architecture"), package.get("sha256"))
@@ -231,6 +232,7 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
     result = dict(inventory)
     result["root_closures"] = rows + added
     result["tranche_exclusions"] = excluded_rows
+    result["stale_tranche_exclusions"] = stale_excluded_rows
     report = {
         "schema": 1, "architecture": "x86_64",
         "target_new_conversion_count": target_new_conversions,
@@ -251,6 +253,7 @@ def expand(base: dict, inventory: dict, target_new_conversions: int,
         "selected_roots": selected_names,
         "excluded_package_identities": excluded_rows,
         "excluded_candidate_root_count": len(all_candidates) - len(candidates),
+        "stale_excluded_package_identities": stale_excluded_rows,
     }
     if new_unique < target_new_conversions:
         raise RootExpansionShortfall(

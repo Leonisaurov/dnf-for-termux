@@ -184,6 +184,22 @@ class RootExpansionTests(unittest.TestCase):
         self.assertEqual(report["excluded_candidate_root_count"], 1)
         self.assertEqual(report["excluded_package_identities"], [exclusion])
 
+    def test_absent_exact_exclusion_is_reported_as_stale_not_applied_to_other_versions(self) -> None:
+        base_root = package("termux-main", "cached")
+        current = package("termux-x11", "supertux-data", 271)
+        current["version"] = "2"
+        current["sha256"] = "b" * 64
+        base = {"arch": "x86_64", "root_closures": [closure(base_root)]}
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": [base_root["conversion_key"]],
+                     "root_closures": [closure(current)]}
+        old_exclusion = {"source": "termux-x11", "name": "supertux-data", "version": "1",
+                         "architecture": "x86_64", "sha256": "a" * 64,
+                         "reason": "older exact identity had a mode conflict"}
+        expanded, report = expand(base, inventory, 1, 500, 500, 10,
+                                  excluded_packages=[old_exclusion])
+        self.assertEqual([row["root"]["version"] for row in expanded["root_closures"]], ["1", "2"])
+        self.assertEqual(report["stale_excluded_package_identities"], [old_exclusion])
+
 
 if __name__ == "__main__":
     unittest.main()
