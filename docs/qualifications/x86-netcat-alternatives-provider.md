@@ -73,9 +73,35 @@ Bionic binary printed `usage: nc [-46CDdFhklNnrStUuvZz] ...` for `-h`. `dnf5
 history undo 1` completed, the generated links and alternatives state file were
 absent afterward, and the before/after normalized RPM inventory `diff` passed.
 The warning that `makewhatis` is not installed affects only manpage database
-refresh, not alternatives registration or package rollback.
+refresh, not alternatives registration or package rollback. On first metadata
+load DNF requested trust for the configured temporary key, imported it, then
+loaded the signed repo and transaction; `gpgcheck=1` and `repo_gpgcheck=1`
+remained enabled throughout.
 
 No production key or repository was used. The earlier 319-package stage and
 socket artifacts remain immutable and do not contain this converter fix. The
 separate D-Bus AF_UNIX `listen()` EACCES result remains unresolved; this
 provider transaction does not qualify D-Bus session IPC.
+
+## Bounded catalog integration plan
+
+Do not reuse the old 319-row cache identity for the converter change. The
+successful candidate is a five-package nonpublishing closure. The next release
+candidate should:
+
+1. Add the split helper and its exact `dpkg` and `termux-licenses` source
+   provenance to the normal source pipeline as a project-owned provider row.
+2. Include `libbsd` and `libmd` only when they are not already present in the
+   selected bootstrap/package closure; the runtime gate proved both were
+   needed in this pinned bootstrap.
+3. Rebuild only the `netcat-openbsd` RPM and provider closure under the changed
+   converter identity, then gate all RPM headers, signatures, dependency
+   closure, and exact file lists before assembling a candidate repository.
+4. Search the selected signed package scripts for other alternatives
+   registrations and qualify any discovered packages against the same
+   provider. Do not broaden this into a full catalog rebuild until that
+   bounded integration is reviewed.
+
+The hosted run above already proves the candidate provider package behavior;
+this plan is for wiring it into a releasable signed catalog. No production
+publication or default-branch change was made.
