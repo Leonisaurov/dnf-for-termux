@@ -57,8 +57,14 @@ jobs:
             raise SystemExit('current signed SuperTux data DEB hash differs from the pinned request')
           roots=[p for p in manifest['packages'] if p['source']=='termux-x11' and p['name']=='supertux']
           if len(roots)!=1: raise SystemExit(f'expected one SuperTux executable package, found {len(roots)}')
+          providers=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']=='vulkan-loader-generic']
+          if len(providers)!=1: raise SystemExit(f'expected one signed generic Vulkan loader provider, found {len(providers)}')
+          provider=providers[0]
+          if provider['version']!='1.4.372' or provider['architecture']!='x86_64' or \
+             provider['deb_sha256']!='a3b5269a6f7298cad8e526ff952ab265c70e35934d1190fddaf15cde5b5c7cad':
+            raise SystemExit(f'current signed generic Vulkan provider identity changed: {provider}')
           print(json.dumps({'package_count':manifest['package_count'],'supertux':roots[0],
-            'supertux_data':row,'verified_source_fingerprints':{
+            'supertux_data':row,'vulkan_loader_generic':provider,'verified_source_fingerprints':{
               name:proof['key_fingerprint'] for name,proof in manifest['verified_sources'].items()}},sort_keys=True))
           PY
       - name: Verify staged Fortune and build a local signed fixture repository
