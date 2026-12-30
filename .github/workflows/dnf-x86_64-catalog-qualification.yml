@@ -586,37 +586,38 @@ jobs:
             raise SystemExit(f'exact historical RPM identities missing from rebuilt outputs: {len(expected-rebuilt)}')
           prior_expected={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
             for r in previous['packages']}
-          current_prior={(r['source'],r['name'],r['version'],r['architecture'],r['sha256'])
-            for r in inventory['already_identical']}
+          stale_source_keys={r['identity'] for r in inventory.get('stale_checkpoint_rows',[])}
+          current_source_prior={(r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
+            for r in previous['packages']
+            if '/'.join((r['source'],r['name'],r['version'],r['architecture'])) not in stale_source_keys}
           active_keys=set(scaled.get('verified_prior_conversion_keys',[]))
-          current_root_keys={(r['root']['source'],r['root']['name'],r['root']['version'],
-            r['root']['architecture'],r['root']['sha256']):r['root']['conversion_key']
-            for r in inventory.get('root_closures',[])}
-          active_prior={(r['source'],r['name'],r['version'],r['architecture'],r['sha256'])
-            for r in inventory['already_identical']
-            if current_root_keys.get((r['source'],r['name'],r['version'],r['architecture'],r['sha256'])) in active_keys}
           selected_manifest=json.load(open(work/'selected-lane-manifest.json'))
           selected_keys={key for lane in selected_manifest['lanes'] for key in lane['conversion_keys']}
-          selected_prior_keys=active_keys & selected_keys
-          active_selected_prior={(r['source'],r['name'],r['version'],r['architecture'],r['sha256'])
-            for r in inventory['already_identical']
-            if current_root_keys.get((r['source'],r['name'],r['version'],r['architecture'],r['sha256'])) in selected_prior_keys}
-          stale_prior=prior_expected-current_prior
-          historical_only=current_prior-active_prior
-          if len(prior_expected)!=327 or len(current_prior)!=325 or len(stale_prior)!=2 or len(active_prior)!=len(active_keys):
-            raise SystemExit(f'prior/current/active/stale identity accounting mismatch: {len(prior_expected)}/{len(current_prior)}/{len(active_prior)}/{len(stale_prior)}')
-          if len(active_selected_prior)!=len(selected_prior_keys):
-            raise SystemExit(f'selected prior-key/identity accounting mismatch: {len(selected_prior_keys)}/{len(active_selected_prior)}')
-          if not active_selected_prior.issubset(rebuilt):
-            raise SystemExit(f'selected closure-bound prior cache identities are not all preserved: {len(active_selected_prior-rebuilt)}')
-          stale_report={'schema':1,'arch':'x86_64','reason':'signed source index changed since prior immutable qualification',
-            'previous_qualified_count':len(prior_expected),'still_current_reused_count':len(current_prior),
-            'active_current_closure_bound_count':len(active_prior),
-            'selected_current_closure_bound_count':len(active_selected_prior),
-            'unselected_current_closure_bound_count':len(active_prior-active_selected_prior),
-            'historical_only_current_cache_count':len(historical_only),
-            'historical_only_current_cache_identities':[{'source':s,'name':n,'version':v,'architecture':a,'deb_sha256':h}
-              for s,n,v,a,h in sorted(historical_only)],
+          seed=__import__('importlib.machinery',fromlist=['SourceFileLoader']).SourceFileLoader(
+            'seed_x86',str(Path.cwd()/'scripts/seed-verified-x86-resume.py')).load_module()
+          current_converter=inventory['converter_identity']
+          selected_current_prior={
+            (r['source'],r['name'],r['version'],r['architecture'],r['deb_sha256'])
+            for r in previous['packages']
+            if '/'.join((r['source'],r['name'],r['version'],r['architecture'])) not in stale_source_keys
+            and seed.conversion_key(r,current_converter) in selected_keys}
+          stale_prior=prior_expected-current_source_prior
+          exact_cache_reuse=len(active_keys)
+          rebuilt_selected_prior=selected_current_prior & rebuilt
+          if len(prior_expected)!=327 or len(current_source_prior)!=325 or len(stale_prior)!=2:
+            raise SystemExit(f'prior/source identity accounting mismatch: {len(prior_expected)}/{len(current_source_prior)}/{len(stale_prior)}')
+          if exact_cache_reuse != 0:
+            raise SystemExit(f'converter identity changed but {exact_cache_reuse} old conversion keys were reusable')
+          if len(selected_current_prior)!=len(rebuilt_selected_prior):
+            raise SystemExit(f'selected current source identities were not rebuilt under current converter: '
+                             f'{len(selected_current_prior)}/{len(rebuilt_selected_prior)}')
+          stale_report={'schema':1,'arch':'x86_64','reason':'signed source index or converter identity changed since prior immutable qualification',
+            'previous_qualified_count':len(prior_expected),
+            'still_current_source_identity_count':len(current_source_prior),
+            'exact_converter_cache_reuse_count':exact_cache_reuse,
+            'selected_current_source_identities_rebuilt_count':len(rebuilt_selected_prior),
+            'unselected_current_source_identities_preserved_only_in_prior_artifact_count':
+              len(current_source_prior-selected_current_prior),
             'stale_historical_count':len(stale_prior),
             'stale_historical_identities':[{'source':s,'name':n,'version':v,'architecture':a,'deb_sha256':h}
               for s,n,v,a,h in sorted(stale_prior)]}
@@ -626,10 +627,11 @@ jobs:
             'package_count':len(rows),'packages':sorted(rows,key=lambda x:(x['source'],x['name'],x['version']))}
           destination.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
           print(json.dumps({'package_count':len(rows),'historical_identities_rebuilt':len(expected),
-            'current_closure_bound_prior_identities':len(active_prior),
-            'selected_prior_identities_preserved':len(active_selected_prior),
-            'unselected_current_prior_identities_retained_only_in_prior_artifact':len(active_prior-active_selected_prior),
-            'current_cache_rows_retained_only_in_prior_artifact':len(historical_only),
+            'current_source_identity_matches':len(current_source_prior),
+            'exact_converter_cache_reuse':exact_cache_reuse,
+            'selected_current_source_identities_rebuilt':len(rebuilt_selected_prior),
+            'unselected_current_source_identities_retained_only_in_prior_artifact':
+              len(current_source_prior-selected_current_prior),
             'stale_prior_identities_retained_only_in_prior_immutable_artifact':len(stale_prior),
             'by_source':{
             source:sum(row['source']==source for row in rows) for source in sorted({r['source'] for r in rows})}},sort_keys=True))
