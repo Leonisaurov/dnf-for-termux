@@ -166,10 +166,19 @@ jobs:
             echo 'dbus post-install scriptlet failed to locate its helper' >&2
             exit 1
           fi
+          if grep -F 'update-alternatives: not found' "$RUNNER_TEMP/x86-socket-evidence/dbus-install.txt"; then
+            echo 'netcat-openbsd post-install update-alternatives helper is absent; probe uses package-owned nc.openbsd directly.' \
+              | tee "$RUNNER_TEMP/x86-socket-evidence/netcat-scriptlet-limitation.txt"
+          fi
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             /data/data/com.termux/files/usr/bin/dbus-daemon --version \
             | tee "$RUNNER_TEMP/x86-socket-evidence/dbus-version.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- nc -h \
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -ql netcat-openbsd | tee "$RUNNER_TEMP/x86-socket-evidence/netcat-package-files.txt"
+          nc_guest="$(grep -E '^/data/data/com\.termux/files/usr/bin/nc\.openbsd$' \
+            "$RUNNER_TEMP/x86-socket-evidence/netcat-package-files.txt" | head -n1)"
+          test -n "$nc_guest"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$nc_guest" -h \
             > "$RUNNER_TEMP/x86-socket-evidence/netcat-help.txt" 2>&1 || true
           grep -F -- '-U' "$RUNNER_TEMP/x86-socket-evidence/netcat-help.txt"
           snapshot_machine_id > "$RUNNER_TEMP/x86-socket-evidence/machine-id-after-install.txt"
@@ -178,14 +187,14 @@ jobs:
           listener_out="$RUNNER_TEMP/x86-socket-evidence/netcat-listen.out"
           listener_err="$RUNNER_TEMP/x86-socket-evidence/netcat-listen.err"
           TERMUX_RUNTIME_STORE="$store" timeout 6s "$runtime" run --backend proot --isolated=net -- \
-            nc -lU "$socket_path" > "$listener_out" 2> "$listener_err" &
+            "$nc_guest" -lU "$socket_path" > "$listener_out" 2> "$listener_err" &
           listener_pid=$!
           sleep 0.5
           if kill -0 "$listener_pid" 2>/dev/null; then
             printf 'isolated-af-unix-probe\n' > "$RUNNER_TEMP/x86-socket-evidence/netcat-payload.txt"
             set +e
             TERMUX_RUNTIME_STORE="$store" timeout 4s "$runtime" run --backend proot --isolated=net -- \
-              nc -U "$socket_path" < "$RUNNER_TEMP/x86-socket-evidence/netcat-payload.txt" \
+              "$nc_guest" -U "$socket_path" < "$RUNNER_TEMP/x86-socket-evidence/netcat-payload.txt" \
               > "$RUNNER_TEMP/x86-socket-evidence/netcat-client.out" \
               2> "$RUNNER_TEMP/x86-socket-evidence/netcat-client.err"
             client_status=$?
@@ -200,9 +209,10 @@ jobs:
             client_status=not-run
           fi
           {
-            printf 'backend=proot isolated=net probe=netcat pathname\nlisten_command=nc -lU %s\n' "$socket_path"
-            printf 'listen_exit=%s\nconnect_command=nc -U %s\nconnect_exit=%s\n' \
-              "$listener_status" "$socket_path" "$client_status"
+            printf 'backend=proot isolated=net probe=netcat pathname\nlisten_command=%s -lU %s\n' \
+              "$nc_guest" "$socket_path"
+            printf 'listen_exit=%s\nconnect_command=%s -U %s\nconnect_exit=%s\n' \
+              "$listener_status" "$nc_guest" "$socket_path" "$client_status"
             cat "$listener_err" "$RUNNER_TEMP/x86-socket-evidence/netcat-client.err" 2>/dev/null || true
           } | tee "$RUNNER_TEMP/x86-socket-evidence/netcat-path-probe.txt"
           if [ "$listener_status" -eq 0 ] && [ "$client_status" -eq 0 ]; then
