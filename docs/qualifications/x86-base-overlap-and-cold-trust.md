@@ -70,3 +70,64 @@ baseline registration. Inventory results alone do not establish exact file
 bytes, symlink targets, ownership, mode, or a safe registration decision. The
 workflow did not install a second base-overlap package. This artifact is not a
 production bootstrap or release artifact.
+
+## Second exact base overlap and trust result
+
+The current-index qualification is code head
+`1b0b14d3c504f8cf3a8f392851a5d2c7d5ec7d2c`, workflow run `52722692934`, job
+`163172155961` (`success`). Artifact `18229595399` has wrapper SHA256
+`06901926a7f728beed184abbc35b301a0eb4327837269a3ee7c1526f08b53b45`.
+It contains the collected guest inventory, signed index snapshots, source DEB,
+signed test RPM, public key, planner report, cold-trust outputs, and before / after
+path and RPM owner snapshots.
+
+All 10 configured x86_64 signed indexes verified. The second package selected
+from that inventory was the already-installed DPKG identity `termux-licenses`
+`2.2`, architecture `all`; source `termux-main` was signed by
+`CC72CF8BA7DBFA0182877D045A897D96E57CF20C`. The exact current DEB SHA256 is
+`a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9`; its
+signed Packages index SHA256 is
+`7f3bfef3269625a652f7de0c322a91ec023cda4e03e31b71eb1b52959c95f199`, and
+InRelease SHA256 is
+`c0d789ddb36ba01cc9f1b919603c7a30db71f0fe9dbd175a0a9a432e9cddcd5a`.
+The DEB was fetched from that current signed index and rechecked for exact size
+and digest before conversion. Converter SHA256:
+`f1a4433fbdd7e2b567f35d73df77d5b974e021e0268b916eed9147ca9d3f4841`.
+
+The separately signed qualification RPM is
+`termux-licenses-0:2.2-0.noarch`, SHA256
+`29756748e426d7ef3126f748dab22b022bc75b8596ca6540c0a1a9f13542f95d`.
+Its one-day test signer fingerprint is
+`F1AABBC7DEC7CEBC4F6DD330F0A09ED8A103496A`; only the public key is retained in
+the artifact. The isolated RPM database verified the RPM digest and signature.
+The read-only planner found exact source identity, DPKG status, all 40 RPM
+payload paths and bytes/types/symlinks/modes/ownership, with eight real implicit
+directory ancestors. It reported `eligible`, zero errors, and
+`writes_performed: false`. This is payload-level evidence for this one package;
+it does not upgrade the identity inventory into a blanket equivalence claim.
+
+A separate disposable guest `rpm --justdb --noscripts` registration recorded
+`termux-licenses-0:2.2-0.noarch`, then the matching database-only erase removed
+that record. Before and after normalized NEVRA files compare equal; full payload
+path snapshots and RPM owner snapshots compare equal. The DPKG-owned files were
+never installed or overwritten by RPM. This is an RPMDB registration/undo canary,
+not a real package replacement transaction.
+
+For cold repository trust, the test RPM repository kept `gpgcheck=1`,
+`repo_gpgcheck=1`, and `skip_if_unavailable=0`, with the candidate artifact's
+pinned test key `D6C01EB630087434939BB01F5911392F0F9E236F` configured through
+`gpgkey`. On first contact, DNF logged a bad-signature trigger, imported the
+configured exact key, then created metadata; after metadata cleanup a fresh
+refresh succeeded. Therefore this proves the supported configured-key import
+path, but not a warning-free first request. A `repomd.xml` changed while keeping
+its original detached signature was rejected (exit 1). Configuring the unrelated
+official Termux main key `CC72CF8BA7DBFA0182877D045A897D96E57CF20C` was also
+rejected (exit 1). The source check and RPM check remained enabled throughout.
+
+A preceding attempt, run `52721995711`, correctly stopped when the historical
+candidate RPM's signed Packages-index pin differed from the current live signed
+index. This successful run rebuilt only `termux-licenses` from the exact DEB
+above; it did not weaken the provenance check or rebuild any other catalog rows.
+The DNF runtime here was native x86_64 Termux Runtime PRoot Bionic, not a
+physical Android device or an SELinux-enforcing MicroVM. No production key,
+release, or repository publication was used.
