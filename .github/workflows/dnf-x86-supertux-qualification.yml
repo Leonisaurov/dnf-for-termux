@@ -194,6 +194,15 @@ jobs:
           if not any(row['name']=='vulkan-loader-generic' for row in rows):
             raise SystemExit('signed primary XML has no vulkan-loader-generic provider record')
           PY
+          loader_rpm="$(find "$work/out/termux-main" -maxdepth 1 -type f -name 'vulkan-loader-0.0.3-0.noarch.rpm' -print -quit)"
+          generic_rpm="$(find "$work/out/termux-main" -maxdepth 1 -type f -name 'vulkan-loader-generic-*.rpm' -print -quit)"
+          test -n "$loader_rpm" && test -n "$generic_rpm"
+          {
+            echo '### vulkan-loader RPM header requires';
+            rpm --dbpath "$hostdb" -qp --requires "$loader_rpm";
+            echo '### vulkan-loader-generic RPM header provides';
+            rpm --dbpath "$hostdb" -qp --provides "$generic_rpm";
+          } | tee "$RUNNER_TEMP/supertux-rpm-header-metadata.txt"
           gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
             --output "$work/source-manifest.json.asc" "$work/out/source-manifest.json"
           gpg --batch --verify "$work/source-manifest.json.asc" "$work/out/source-manifest.json"
@@ -266,7 +275,7 @@ jobs:
             | tee "$RUNNER_TEMP/supertux-whatprovides-generic.txt"
           grep -Fx 'vulkan-loader-generic-1.4.372-0.x86_64' "$RUNNER_TEMP/supertux-whatprovides-generic.txt"
           runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
-            repoquery --requires --queryformat='%{requires}' vulkan-loader \
+            repoquery --requires vulkan-loader \
             | tee "$RUNNER_TEMP/supertux-vulkan-requires.txt"
           grep -F 'vulkan-loader-generic' "$RUNNER_TEMP/supertux-vulkan-requires.txt"
           expected_supertux="$(find "$work/out/termux-x11" -maxdepth 1 -type f -name 'supertux-*.rpm' -print -quit)"
