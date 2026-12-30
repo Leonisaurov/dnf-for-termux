@@ -1,63 +1,79 @@
 {
-  "schema": 1,
   "arch": "x86_64",
-  "purpose": "Keep this qualification tranche co-installable under the unchanged converter identity. These exact source identities were excluded after authenticated DEB scans found incompatible shared directory modes or non-directory payload collisions.",
   "packages": [
     {
-      "source": "termux-main",
+      "architecture": "x86_64",
       "name": "pulseaudio-glib",
-      "version": "17.0-5",
-      "architecture": "x86_64",
+      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/include/pulse and /data/data/com.termux/files/usr/share/vala{,/vapi} (0755 versus 0700).",
       "sha256": "f1165e1b75a351dc460ed1f8a4c3c71137ba3967fce565d0fac4bdde098e1f08",
-      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/include/pulse and /data/data/com.termux/files/usr/share/vala{,/vapi} (0755 versus 0700)."
+      "source": "termux-main",
+      "version": "17.0-5"
     },
     {
-      "source": "termux-tur",
+      "architecture": "x86_64",
       "name": "thunk-gen-cross",
-      "version": "1.11",
-      "architecture": "x86_64",
+      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/opt (0755 versus 0700).",
       "sha256": "dc56caef1d033247038ab1ef15f1865854d59c2402a018d6b15a5c849aa08b36",
-      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/opt (0755 versus 0700)."
+      "source": "termux-tur",
+      "version": "1.11"
     },
     {
-      "source": "termux-tur",
+      "architecture": "x86_64",
       "name": "libexttextcat",
-      "version": "3.4.7",
-      "architecture": "x86_64",
+      "reason": "Exact shared file payload conflict with termux-main libexttextcat 3.4.9 at ten paths; keep the current main identity.",
       "sha256": "a92e564d323d30c90672049f6993101e14df1001d3b99a9f346243b9d7b3aec9",
-      "reason": "Exact shared file payload conflict with termux-main libexttextcat 3.4.9 at ten paths; keep the current main identity."
-    },
-    {
       "source": "termux-tur",
+      "version": "3.4.7"
+    },
+    {
+      "architecture": "x86_64",
       "name": "libexttextcat-static",
-      "version": "3.4.7",
-      "architecture": "x86_64",
+      "reason": "Exact shared archive and libtool payload conflict with termux-main libexttextcat-static 3.4.9; keep the current main identity.",
       "sha256": "816620bc32515ebe6f7a78d86c6f991b27e5a252499ae7da7d4c2b2ae0ced47c",
-      "reason": "Exact shared archive and libtool payload conflict with termux-main libexttextcat-static 3.4.9; keep the current main identity."
+      "source": "termux-tur",
+      "version": "3.4.7"
     },
     {
-      "source": "termux-x11",
-      "name": "supertux-data",
-      "version": "0.7.0.2+really0.7.0.1",
       "architecture": "all",
+      "name": "supertux-data",
+      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/share/games with previously qualified fortune (0755 versus 0700); SuperTux data is held from this co-installable tranche.",
       "sha256": "93f3f550fc41905bce304be0c58cd075861419d36e20aa64c634a712ecd4eb4c",
-      "reason": "Source directory mode conflict at /data/data/com.termux/files/usr/share/games with previously qualified fortune (0755 versus 0700); SuperTux data is held from this co-installable tranche."
+      "source": "termux-x11",
+      "version": "0.7.0.2+really0.7.0.1"
     },
     {
-      "source": "termux-main",
+      "architecture": "x86_64",
       "name": "vulkan-loader-android",
-      "version": "30",
-      "architecture": "x86_64",
+      "reason": "Non-identical shared Vulkan library and pkg-config payload conflicts with vulkan-loader-generic.",
       "sha256": "02e37f844dc6bc4404bc8adcd479de6f1789742ac9bf447cb7c790a536a29ec8",
-      "reason": "Non-identical shared Vulkan library and pkg-config payload conflicts with vulkan-loader-generic."
+      "source": "termux-main",
+      "version": "30"
     },
     {
-      "source": "termux-main",
-      "name": "vulkan-loader-generic",
-      "version": "1.4.372",
       "architecture": "x86_64",
+      "name": "vulkan-loader-generic",
+      "reason": "Non-identical shared Vulkan library and pkg-config payload conflicts with vulkan-loader-android.",
       "sha256": "a3b5269a6f7298cad8e526ff952ab265c70e35934d1190fddaf15cde5b5c7cad",
-      "reason": "Non-identical shared Vulkan library and pkg-config payload conflicts with vulkan-loader-android."
+      "source": "termux-main",
+      "version": "1.4.372"
+    },
+    {
+      "architecture": "x86_64",
+      "name": "opencl-vendor-driver",
+      "reason": "Signed source DEB records /opt as 0700, conflicting with termux-tur djstub-cross at 0755. Keep this package in a separate lane pending exact-source order and ownership qualification.",
+      "sha256": "9f5fc33f194572837003edcb2588baba546f385c1f6f63a9a36ffb66a4e98cd8",
+      "source": "termux-main",
+      "version": "0.3-2"
+    },
+    {
+      "architecture": "all",
+      "name": "djstub-cross",
+      "reason": "Signed source DEB records /opt as 0755, conflicting with termux-main opencl-vendor-driver at 0700. Keep this package in a separate lane pending exact-source order and ownership qualification.",
+      "sha256": "3adba5e24b75211854c7de54b2e4a9e383ba6b31b9785737e87f500a2c114b72",
+      "source": "termux-tur",
+      "version": "0.9-2-1"
     }
-  ]
+  ],
+  "purpose": "Keep this qualification tranche co-installable under the unchanged converter identity. These exact source identities were excluded after authenticated DEB scans found incompatible shared directory modes or non-directory payload collisions.",
+  "schema": 1
 }

@@ -1,0 +1,36 @@
+# x86_64 catalog expansion preflight
+
+## Scope and source
+
+This is a nonrelease x86_64 qualification checkpoint on `qualify/x86-coinstall-persist-2026-12-29`. The input is the exact 519-row signed/current-converter state from run `52737445809`, head `fc46cf098d13d11aa0bbb94a10d63170da68a641`:
+
+- state artifact `18236046186`, SHA-256 `edd652bcccb97b152791256214411c75ecf0f3279b1744f3ed9cf7fe94c3b1df`
+- unsigned cache artifact `18234703892`, SHA-256 `a31d4f8866301fcec9d74a90e6c046f8c8cb0f59a1ae0ea0d51f72bb0a95b20f`
+- signed RPM artifact `18236635147`, SHA-256 `aac955130f5c4e06d108e45da5806b35b59ce6ffebf20507bff7cfb6a457b622`
+- signing fingerprint `7E81A764E5930CBA4CDA1520BAF5D01F94923ABA`
+
+The next plan refreshed all ten authenticated x86_64 source indexes. It found 5,615 indexed records: 517 already-identical, 5,012 eligible-pending, 69 blocked, and 17 deferred. The prior state has 519 signed identities and 518 current exact cache keys; two old root identities are stale and one cached `libssh2 1.11.1-3` record is no longer root-resolvable because the signed source now selects `1.11.1-4`. That old row remains historical and was not relabeled.
+
+## Bounded selector result
+
+The selector reached its target of 200 new conversion identities within 4,364,384 bytes of marginal source DEBs. Its required D-Bus root adds one more identity, so it selected 201 new keys over the 519-row base (718 unique selected identities in 597 roots). This is a plan only: no conversion or package transaction occurred in the failed preflight run.
+
+The scan verified the DEB directory metadata and stopped on an uncovered shared path:
+
+```
+/data/data/com.termux/files/usr/opt
+  termux-main/opencl-vendor-driver 0.3-2 x86_64 0700
+  termux-tur/djstub-cross 0.9-2-1 all 0755
+```
+
+This is a real signed-source mode conflict, so both exact identities are now excluded from the co-installable tranche for separate qualification. The policy was not relaxed. The scan file in the failed job state artifact `18270605618` has SHA-256 `e7c195fd49b71f90ed743ab4e03ebaba53ca4f7cc1a16b1c00a7286fe4a3adc9`; the enclosing artifact digest is `sha256:176b7f1c5e5f7cb1fb5a37c1ad9c7e3b5642aa605c06db6dcd765c86f2616cc9`.
+
+## Other current holds
+
+The exact `supertux-data` DEB remains held because it claims `share/games` as 0755 while the already-qualified `fortune` package claims 0700. No SuperTux install, X11 launch, or combined package claim is made. Its requested isolated executable/data lane and both transaction-order mode snapshots remain outstanding.
+
+The prior pinned Termux Runtime PRoot D-Bus session test failed at AF_UNIX listen with `Permission denied` before `ListNames`. This expansion does not repeat that probe or weaken `--isolated=net`; D-Bus IPC is still unqualified.
+
+## Provenance limits
+
+No new RPM was converted, signed, or installed in run `52818660254`. The stale legacy source identity and the `/opt` policy gap were discovered and recorded before any build. The exact plan and state artifact are diagnostic only and have `release_eligible: false`.
