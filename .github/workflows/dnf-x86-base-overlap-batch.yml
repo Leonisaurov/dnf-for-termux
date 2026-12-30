@@ -22,6 +22,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -300,7 +301,8 @@ jobs:
               echo "held by fail-closed planner: $name"
             fi
           done
-          printf '%s\n' "${held[@]:-}" > "$out/held-candidates.txt"
+          : > "$out/held-candidates.txt"
+          if [ "${#held[@]}" -gt 0 ]; then printf '%s\n' "${held[@]}" > "$out/held-candidates.txt"; fi
           printf '%s\n' "${eligible[@]:-}" > "$out/eligible-rpms.txt"
 
           # Detect any shared RPM header path within this transaction before
