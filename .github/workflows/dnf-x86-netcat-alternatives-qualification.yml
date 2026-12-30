@@ -263,6 +263,19 @@ jobs:
               printf '%s\t%s\n' "$path" "$(guest_path_state "$path")" >> "$destination"
             done
           }
+          guest_rpm_owner_snapshot() {
+            local destination="$1"
+            shift
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+              for p do
+                if owner=$(rpm -qf --qf "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n" "$p" 2>&1); then
+                  printf "%s\towned\t%s\n" "$p" "$owner"
+                else
+                  printf "%s\tunowned\t%s\n" "$p" "$owner"
+                fi
+              done
+            ' sh "$@" > "$destination"
+          }
           dangling_fixture="$RUNNER_TEMP/netcat-dangling-absence-fixture"
           ln -s "$prefix/tmp/nonexistent-fixture-target" "$dangling_fixture"
           if assert_absent "$dangling_fixture"; then
@@ -344,6 +357,7 @@ jobs:
           assert_absent "$prefix/var/lib/dpkg/alternatives/nc"
           snapshot_paths "$RUNNER_TEMP/netcat-artifact/paths-before.txt"
           guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-before.txt" "${libmd_paths[@]}"
+          guest_rpm_owner_snapshot "$RUNNER_TEMP/netcat-artifact/libmd-rpm-owners-before.txt" "${libmd_paths[@]}"
           set +e
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeno --exclude=termux-update-alternatives \
@@ -395,6 +409,7 @@ jobs:
           diff -u "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.sorted.txt" \
             "$RUNNER_TEMP/netcat-artifact/libmd-rpm-installed-filelist.txt"
           guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-installed.txt" "${libmd_paths[@]}"
+          guest_rpm_owner_snapshot "$RUNNER_TEMP/netcat-artifact/libmd-rpm-owners-installed.txt" "${libmd_paths[@]}"
           if grep -F $'\tabsent' "$RUNNER_TEMP/netcat-artifact/libmd-paths-installed.txt"; then
             echo 'libmd RPM-owned guest path missing after install' >&2; exit 1
           fi
@@ -437,6 +452,7 @@ jobs:
           diff -u "$RUNNER_TEMP/netcat-artifact/paths-before.txt" \
             "$RUNNER_TEMP/netcat-artifact/paths-after-undo.txt"
           guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-after-undo.txt" "${libmd_paths[@]}"
+          guest_rpm_owner_snapshot "$RUNNER_TEMP/netcat-artifact/libmd-rpm-owners-after-undo.txt" "${libmd_paths[@]}"
           diff -u "$RUNNER_TEMP/netcat-artifact/libmd-paths-before.txt" \
             "$RUNNER_TEMP/netcat-artifact/libmd-paths-after-undo.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
