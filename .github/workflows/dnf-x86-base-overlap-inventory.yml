@@ -276,7 +276,7 @@ jobs:
           fi
           grep -F 'eligible exact base registration termux-licenses-0:2.2-0.noarch' \
             "$out/termux-licenses-baseline-preflight.txt"
-          echo 'registration decision: read-only eligible plan only; no RPMDB write performed' \
+          echo 'registration preflight: eligible; source and RPM signatures, DPKG identity, path set, bytes, types, modes and mapped ownership matched' \
             > "$out/termux-licenses-registration-action.txt"
 
           # The next commands use the existing DNF5/librepo documented
@@ -366,6 +366,74 @@ jobs:
           set -e
           test "$unrelated_status" -ne 0
           grep -F 'Bad GPG signature' "$out/unrelated-key-negative.txt"
+
+          # Prove that the exact base package can be recorded in this
+          # disposable RPMDB without touching any DPKG-owned bytes, then undo
+          # only that RPMDB record and compare the entire package path set.
+          license_guest_rpm=/data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/repo/termux-licenses-2.2-0.noarch.rpm
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-x86-cold-trust/repo/rpm-public.asc
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/termux-licenses-nevra-before-registration.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -ivh --justdb --noscripts "$license_guest_rpm" \
+            | tee "$out/termux-licenses-justdb-register.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' termux-licenses \
+            | grep -Fx 'termux-licenses-0:2.2-0.noarch' > "$out/termux-licenses-nevra-registered.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            for p do
+              if [ -L "$p" ]; then state="symlink:$(stat -c "%a:%u:%g" -- "$p"):$(readlink -- "$p")"
+              elif [ -f "$p" ]; then state="file:$(stat -c "%a:%u:%g" -- "$p"):$(sha256sum "$p" | cut -d" " -f1)"
+              elif [ -d "$p" ]; then state="directory:$(stat -c "%a:%u:%g" -- "$p")"
+              elif [ -e "$p" ]; then state="other:$(stat -c "%F:%a:%u:%g" -- "$p")"
+              else state=absent; fi
+              printf "%s\\t%s\\n" "$p" "$state"
+            done
+          ' sh "${license_paths[@]}" > "$out/termux-licenses-paths-after-registration.tsv"
+          diff -u "$out/termux-licenses-path-snapshot.tsv" "$out/termux-licenses-paths-after-registration.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            for p do
+              if owner=$(rpm -qf --qf "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\\n" "$p" 2>&1); then
+                printf "%s\\towned\\t%s\\n" "$p" "$owner"
+              else printf "%s\\tunowned\\t%s\\n" "$p" "$owner"; fi
+            done
+          ' sh "${license_paths[@]}" > "$out/termux-licenses-rpm-owners-after-registration.tsv"
+          if grep -F $'\\tunowned\\t' "$out/termux-licenses-rpm-owners-after-registration.tsv"; then
+            echo 'RPMDB registration did not claim every exact termux-licenses payload path' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -e \
+            --justdb --noscripts termux-licenses
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q termux-licenses; then
+            echo 'termux-licenses RPMDB record remained after justdb undo' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            for p do
+              if [ -L "$p" ]; then state="symlink:$(stat -c "%a:%u:%g" -- "$p"):$(readlink -- "$p")"
+              elif [ -f "$p" ]; then state="file:$(stat -c "%a:%u:%g" -- "$p"):$(sha256sum "$p" | cut -d" " -f1)"
+              elif [ -d "$p" ]; then state="directory:$(stat -c "%a:%u:%g" -- "$p")"
+              elif [ -e "$p" ]; then state="other:$(stat -c "%F:%a:%u:%g" -- "$p")"
+              else state=absent; fi
+              printf "%s\\t%s\\n" "$p" "$state"
+            done
+          ' sh "${license_paths[@]}" > "$out/termux-licenses-paths-after-undo.tsv"
+          diff -u "$out/termux-licenses-path-snapshot.tsv" "$out/termux-licenses-paths-after-undo.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            for p do
+              if owner=$(rpm -qf --qf "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\\n" "$p" 2>&1); then
+                printf "%s\\towned\\t%s\\n" "$p" "$owner"
+              else printf "%s\\tunowned\\t%s\\n" "$p" "$owner"; fi
+            done
+          ' sh "${license_paths[@]}" > "$out/termux-licenses-rpm-owners-after-undo.tsv"
+          diff -u "$out/termux-licenses-rpm-owners.tsv" "$out/termux-licenses-rpm-owners-after-undo.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/termux-licenses-nevra-after-undo.txt"
+          diff -u "$out/termux-licenses-nevra-before-registration.txt" \
+            "$out/termux-licenses-nevra-after-undo.txt"
+          echo 'RPMDB justdb registration + undo passed; all DPKG-owned paths unchanged' \
+            > "$out/termux-licenses-registration-action.txt"
           printf 'first_contact=auto_imported_pinned_key_after_bad-signature_trigger\nfollowup_refresh=pass\ntampered_metadata=reject_exit_%s\nunrelated_key=%s_reject_exit_%s\n' \
             "$tampered_status" "$wrong_fpr" "$unrelated_status" > "$out/cold-trust-result.txt"
           (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
