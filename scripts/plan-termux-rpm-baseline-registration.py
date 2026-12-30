@@ -29,6 +29,14 @@ if not SPEC or not SPEC.loader:
 BASELINE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = BASELINE
 SPEC.loader.exec_module(BASELINE)
+APT_SPEC = importlib.util.spec_from_file_location(
+    "termux_apt_to_rpm", Path(__file__).with_name("termux-apt-to-rpm.py")
+)
+if not APT_SPEC or not APT_SPEC.loader:
+    raise RuntimeError("cannot load canonical Termux Debian-to-RPM EVR mapping")
+APT = importlib.util.module_from_spec(APT_SPEC)
+sys.modules[APT_SPEC.name] = APT
+APT_SPEC.loader.exec_module(APT)
 
 
 def parse_nevra(label: str) -> dict[str, str]:
@@ -103,8 +111,18 @@ def source_checks(inputs: dict[str, Any], package: dict[str, str], source_name: 
         errors.append(f"signed source manifest has no package {package['name']}")
     else:
         rpm_source_arch = "all" if package["arch"] == "noarch" else package["arch"]
-        if str(row.get("version")) != package["version"]:
-            errors.append("RPM version does not match signed APT package version")
+        source_version = str(row.get("version"))
+        try:
+            source_epoch, source_rpm_version, source_rpm_release = APT.rpm_version(source_version)
+        except Exception as error:
+            errors.append(f"signed APT version cannot be mapped to RPM EVR: {error}")
+        else:
+            if (package["epoch"], package["version"], package["release"]) != (
+                source_epoch, source_rpm_version, source_rpm_release
+            ):
+                errors.append("RPM EVR does not match canonical signed APT version mapping")
+            if expected_release != source_rpm_release:
+                errors.append("expected RPM release does not match canonical signed APT version mapping")
         if str(row.get("architecture")) != rpm_source_arch:
             errors.append("RPM architecture does not match signed APT package architecture")
         if str(row.get("sha256", "")).lower() != expected_deb_sha256.lower():
@@ -171,7 +189,8 @@ def build_plan(*, rpm_path: Path, package_label: str, entries: list[Any], observ
             errors.append(f"payload path already has an RPM owner: {duplicate_owners[0]}")
         if record["name"] != package["name"]:
             errors.append("installed DPKG package name mismatch")
-        if record["version"] != package["version"]:
+        source_version = str(source_inputs.get("packages", {}).get(package["name"], {}).get("version", ""))
+        if record["version"] != source_version:
             errors.append("installed DPKG package version mismatch")
         expected_source_arch = "all" if package["arch"] == "noarch" else package["arch"]
         if record["architecture"] != expected_source_arch:

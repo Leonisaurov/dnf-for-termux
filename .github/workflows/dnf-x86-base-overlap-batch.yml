@@ -8,6 +8,7 @@ on:
       - .github/workflows/dnf-x86-base-overlap-batch.yml
       - scripts/prepare-termux-base-overlap-batch.py
       - tests/test_prepare_termux_base_overlap_batch.py
+      - tests/test_plan_termux_rpm_baseline_registration.py
       - scripts/collect-signed-termux-apt-indexes.py
       - scripts/inventory-termux-base-overlap.py
       - scripts/termux-apt-source-canary.py
@@ -166,8 +167,10 @@ jobs:
               package={'Package':p['name'],'Version':p['version'],'Architecture':p['architecture'],
                        'Filename':p['filename'],'SHA256':p['sha256'],'Size':str(p['size'])}
               rpm=converter.write_rpm(package,deb,out/'rpms',out/'work'/candidate['name'],'x86_64')
-              rpm_nevra=__import__('subprocess').check_output(['rpm','-qp','--qf','%{NAME}|%{VERSION}|%{ARCH}',str(rpm)],text=True).strip()
-              if rpm_nevra != f"{p['name']}|{p['version']}|{'noarch' if p['architecture']=='all' else p['architecture']}":
+              rpm_epoch,rpm_version,rpm_release=converter.rpm_version(p['version'])
+              rpm_nevra=__import__('subprocess').check_output(['rpm','-qp','--qf','%{NAME}|%{EPOCHNUM}|%{VERSION}|%{RELEASE}|%{ARCH}',str(rpm)],text=True).strip()
+              expected_nevra=f"{p['name']}|{rpm_epoch}|{rpm_version}|{rpm_release}|{'noarch' if p['architecture']=='all' else p['architecture']}"
+              if rpm_nevra != expected_nevra:
                 raise ValueError(f"converted RPM identity differs: {rpm_nevra}")
               source_inputs={'source':candidate['source'],'key_fingerprint':source['key_fingerprint'],
                 'inrelease_sha256':source['inrelease_sha256'],'index_sha256':source['index_sha256'],
@@ -178,6 +181,7 @@ jobs:
                 __import__('subprocess').check_output(['rpm','-qpl',str(rpm)],text=True))
               rows.append({'name':p['name'],'version':p['version'],'architecture':p['architecture'],
                 'source':candidate['source'],'source_deb_sha256':p['sha256'],
+                'rpm_epoch':rpm_epoch,'rpm_version':rpm_version,'rpm_release':rpm_release,
                 'inrelease_sha256':source['inrelease_sha256'],'index_sha256':source['index_sha256'],
                 'rpm_filename':rpm.name,'rpm_sha256':hashlib.sha256(rpm.read_bytes()).hexdigest(),
                 'rpm_nevra':rpm_nevra})
@@ -206,7 +210,7 @@ jobs:
             rpm --dbpath "$rpm_db" -K "$rpm_file" | tee "$signature_check"
             grep -F 'digests signatures OK' "$signature_check" >/dev/null
             cat "$signature_check" >> "$out/rpm-signature-checks.txt"
-            rpm -qp --scripts "$rpm_file" > "$out/$(basename "$rpm_file").scriptlets.txt"
+            rpm --dbpath "$rpm_db" -qp --scripts "$rpm_file" > "$out/$(basename "$rpm_file").scriptlets.txt"
           done < <(find "$out/rpms" -maxdepth 1 -name '*.rpm' -print | LC_ALL=C sort)
           printf '%s\n' "$signer_fingerprint" > "$out/rpm-signer-fingerprint.txt"
           python3 - "$out" "$signer_fingerprint" <<'PY'
@@ -235,16 +239,17 @@ jobs:
           mapfile -t conversion_holds < <(jq -r '.[]? | "\(.name): \(.reason)"' "$out/conversion-holds.json")
           held+=("${conversion_holds[@]}")
           for rpm_file in "${rpm_files[@]}"; do
-            name="$(rpm -qp --qf '%{NAME}' "$rpm_file")"
-            version="$(rpm -qp --qf '%{VERSION}' "$rpm_file")"
-            arch="$(rpm -qp --qf '%{ARCH}' "$rpm_file")"
+            name="$(rpm --dbpath "$rpm_db" -qp --qf '%{NAME}' "$rpm_file")"
+            version="$(rpm --dbpath "$rpm_db" -qp --qf '%{VERSION}' "$rpm_file")"
+            arch="$(rpm --dbpath "$rpm_db" -qp --qf '%{ARCH}' "$rpm_file")"
             source_inputs="$out/package-inputs/$name.json"
+            source_version="$(jq -r --arg n "$name" '.packages[$n].version' "$source_inputs")"
             scriptlets="$out/$(basename "$rpm_file").scriptlets.txt"
             paths_file="$out/package-paths/$name.rpm-paths.txt"
-            awk -F '\t' -v n="$name" -v v="$version" -v a="$( [ "$arch" = noarch ] && echo all || echo "$arch" )" \
+            awk -F '\t' -v n="$name" -v v="$source_version" -v a="$( [ "$arch" = noarch ] && echo all || echo "$arch" )" \
               '$1==n && $2==v && $3==a && $4=="install ok installed" {print; count++} END {if(count!=1) exit 1}' \
               "$out/dpkg-packages.tsv" > "$out/$name.dpkg-record.tsv"
-            awk -F '\t' -v n="$name" -v v="$version" -v a="$( [ "$arch" = noarch ] && echo all || echo "$arch" )" \
+            awk -F '\t' -v n="$name" -v v="$source_version" -v a="$( [ "$arch" = noarch ] && echo all || echo "$arch" )" \
               '$1==n && $2==v && $3==a {print $4}' "$out/dpkg-files.tsv" | LC_ALL=C sort -u > "$out/$name.dpkg-paths.txt"
             test -s "$out/$name.dpkg-paths.txt"
             mapfile -t package_paths < "$paths_file"
@@ -275,6 +280,14 @@ jobs:
             fi
             report="$out/$name.plan.json"
             installed_nevras="$out/$name.installed-nevras.txt"
+            expected_release="$(python3 - "$source_inputs" "$name" <<'PY'
+          import importlib.machinery,json,sys
+          from pathlib import Path
+          apt=importlib.machinery.SourceFileLoader('apt','scripts/termux-apt-to-rpm.py').load_module()
+          p=json.load(open(sys.argv[1]))['packages'][sys.argv[2]]
+          print(apt.rpm_version(p['version'])[2])
+          PY
+            )"
             TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
               --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
               | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$installed_nevras"
@@ -284,7 +297,7 @@ jobs:
               --source-inputs "$source_inputs" --source-name "$(jq -r --arg n "$name" '.candidates[] | select(.name==$n) | .source' "$out/batch-plan.json")" \
               --source-key-fingerprint "$(jq -r --arg n "$name" '.candidates[] | select(.name==$n) | .source_key_fingerprint' "$out/batch-plan.json")" \
               --expected-deb-sha256 "$(jq -r --arg n "$name" '.candidates[] | select(.name==$n) | .sha256' "$out/batch-plan.json")" \
-              --expected-release 0 --dpkg-record "$out/$name.dpkg-record.tsv" \
+              --expected-release "$expected_release" --dpkg-record "$out/$name.dpkg-record.tsv" \
               --dpkg-file-list "$out/$name.dpkg-paths.txt" --rpm-owners "$owners" \
               --installed-nevras "$installed_nevras" \
               --rootfs "$rootfs" --scriptlets-report "$scriptlets" --signature-report "$signature_report" \
@@ -307,13 +320,13 @@ jobs:
 
           # Detect any shared RPM header path within this transaction before
           # touching the guest RPMDB; collisions hold both packages.
-          python3 - "$out" "${eligible[@]}" <<'PY'
+          python3 - "$out" "$rpm_db" "${eligible[@]}" <<'PY'
           from pathlib import Path
           import subprocess, sys
-          out=Path(sys.argv[1]); files=[Path(x) for x in sys.argv[2:]]
+          out=Path(sys.argv[1]); rpmdb=sys.argv[2]; files=[Path(x) for x in sys.argv[3:]]
           by_path={}; conflicts=set()
           for rpm in files:
-            name=subprocess.check_output(['rpm','-qp','--qf','%{NAME}',str(rpm)],text=True).strip()
+            name=subprocess.check_output(['rpm','--dbpath',rpmdb,'-qp','--qf','%{NAME}',str(rpm)],text=True).strip()
             paths=set((out/'package-paths'/f'{name}.rpm-paths.txt').read_text().splitlines())
             for path in paths:
               if path in by_path:
@@ -369,11 +382,11 @@ jobs:
                 | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/nevras-after-batch-register.txt"
               expected_nevras="$RUNNER_TEMP/expected-nevras.txt"
               cp "$before_nevras" "$expected_nevras"
-              for rpm_file in "${eligible[@]}"; do rpm -qp --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file" >> "$expected_nevras"; done
+              for rpm_file in "${eligible[@]}"; do rpm --dbpath "$rpm_db" -qp --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file" >> "$expected_nevras"; done
               LC_ALL=C sort -u "$expected_nevras" -o "$expected_nevras"
               diff -u "$expected_nevras" "$out/nevras-after-batch-register.txt"
               for rpm_file in "${eligible[@]}"; do
-                name="$(rpm -qp --qf '%{NAME}' "$rpm_file")"
+                name="$(rpm --dbpath "$rpm_db" -qp --qf '%{NAME}' "$rpm_file")"
                 mapfile -t paths < "$out/package-paths/$name.rpm-paths.txt"
                 TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
                   for p do
@@ -397,7 +410,7 @@ jobs:
                 fi
               done
               guest_names=()
-              for rpm_file in "${eligible[@]}"; do guest_names+=("$(rpm -qp --qf '%{NAME}' "$rpm_file")"); done
+              for rpm_file in "${eligible[@]}"; do guest_names+=("$(rpm --dbpath "$rpm_db" -qp --qf '%{NAME}' "$rpm_file")"); done
               TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
                 rpm -e --justdb --noscripts "${guest_names[@]}" | tee "$out/rpmdb-batch-erase.txt"
               TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
@@ -405,7 +418,7 @@ jobs:
                 | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/nevras-after-batch-erase.txt"
               diff -u "$before_nevras" "$out/nevras-after-batch-erase.txt"
               for rpm_file in "${eligible[@]}"; do
-                name="$(rpm -qp --qf '%{NAME}' "$rpm_file")"
+                name="$(rpm --dbpath "$rpm_db" -qp --qf '%{NAME}' "$rpm_file")"
                 mapfile -t paths < "$out/package-paths/$name.rpm-paths.txt"
                 TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
                   for p do
