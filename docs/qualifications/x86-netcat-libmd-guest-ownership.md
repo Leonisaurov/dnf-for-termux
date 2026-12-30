@@ -66,6 +66,14 @@ Passed:
 6. The bootstrap's existing `update-alternatives` helper and dpkg copyright
    path snapshots matched before and after undo.
 
+Trust-path caveat: the first cold DNF `makecache` emitted
+`repomd.xml GPG signature verification error: Bad GPG signature` before DNF
+imported the ephemeral repository key. After the key-import prompt, DNF said
+the key was successfully imported and metadata cache was created; the actual
+install proceeded. The workflow also verified the generated detached
+signature with GPG on the host. Because the initial DNF warning remains in the
+raw log, this run does not claim a clean cold-cache DNF signature gate.
+
 Failed:
 
 1. The guest `libmd` RPM-owned file list had 132 paths. Every path was present
