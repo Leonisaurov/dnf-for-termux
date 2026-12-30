@@ -5,8 +5,8 @@ Date: 2026-12-30
 ## Scope and result
 
 This is a nonpublishing qualification on branch
-`qualify/x86-coinstall-persist-2026-12-29`, code head
-`fc418596f837277d20f6b82bb752c57b84d56b4e`. It uses the previously qualified
+`qualify/x86-coinstall-persist-2026-12-29`, latest code head
+`1830e14fc03fbacdd28781214d25c0c5a1cc1fcb`. It uses the previously qualified
 x86_64 bootstrap ZIP (artifact `18108929644`, wrapper SHA-256
 `1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312`, inner
 ZIP SHA-256 `d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e`)
@@ -25,13 +25,18 @@ because the guest filesystem assertion correctly stopped the job.
 
 ## Run and immutable evidence
 
-- CI run `52709394523`, job `163127611659`, failed at the post-undo `libmd`
-  guest-path comparison.
-- Commit: `fc418596f837277d20f6b82bb752c57b84d56b4e`.
-- Signed candidate artifact `18223386559`, ZIP digest
+- CI run `52709394523`, job `163127611659`, first failed at the post-undo
+  `libmd` guest-path comparison.
+- Follow-up CI run `52710157138`, job `163130121458`, captured exact guest RPM
+  ownership before install, after install, and after undo; it failed at the
+  same fail-closed path comparison.
+- Latest commit: `1830e14fc03fbacdd28781214d25c0c5a1cc1fcb`.
+- Run 1 signed candidate artifact `18223386559`, ZIP digest
   `sha256:c7b76f2beb2e0848b90aad8f362aef30e289f741a894903571eebf61ec6a9625`.
-- Runtime evidence artifact `18223891553`, ZIP digest
+- Run 1 runtime evidence artifact `18223891553`, ZIP digest
   `sha256:4b59c01603941c688d7320064cb8d7e9df8dbb736aa03b46394f55cca50c8496`.
+- Follow-up runtime evidence artifact `18224376310`, ZIP digest
+  `sha256:dc1f80689174ad7e9c4dad91cf4bc7e162e3c1497f5f915867ae2a894d2a0d0d`.
 - Runtime fixture signer fingerprint:
   `92AEC1086179BB6CB351C597BDB1A7BBFB8B55D3` (ephemeral test key).
 - Exact `libmd-1.3.0-0.x86_64.rpm` SHA-256:
@@ -58,21 +63,23 @@ Passed:
 Failed:
 
 1. The guest `libmd` RPM-owned file list had 132 paths. Every path was present
-   before install; the pre-install and installed guest snapshots were byte-for-
-   byte identical (snapshot SHA-256 `251bb29cb7cb123ac6243f71d7041f1a3f8c9d80a1d7bad2e7c6b1b1a5c2de32`).
+   before install and `rpm -qf` reported all 132 as unowned. After install,
+   `rpm -qf` reported all 132 owned by `libmd-0:1.3.0-0.x86_64`. The
+   pre-install and installed guest snapshots were byte-for-byte identical
+   (snapshot SHA-256
+   `251bb29cb7cb123ac6243f71d7041f1a3f8c9d80a1d7bad2e7c6b1b1a5c2de32`).
 2. After undo, the snapshot differed (SHA-256
    `6824ce509af94fb82bfa20e0da078d3332e89370162f15a80d750a59ad966af0`): the
    `libmd` paths that had existed in the base prefix were absent.
+   `rpm -qf` then reported all 132 unowned because each path was missing.
 3. Because the filesystem comparison failed, the final normalized NEVRA
    before/after-undo comparison was not reached. No full rollback claim is
    made.
 
 The separate base helper/alternatives path snapshots were identical before
-and after undo. This run does not establish which RPM, if any, owned the
-pre-existing `libmd` paths: the DNF solve selected the signed `libmd` RPM for
-installation, but it did not capture a pre-install `rpm -qf` result. A
-follow-up owner query should capture `rpm -qf` for each exact path before and
-after install if the package/ownership model is changed.
+and after undo. The second run directly established the ownership transition
+for every `libmd` path: unowned-but-present before, owned by the new `libmd`
+RPM after install, unowned-and-missing after undo.
 
 ## Literal guest commands and observed output
 
@@ -110,14 +117,21 @@ The immediate pre-install/installed snapshots both had SHA-256
 post-undo snapshot had SHA-256
 `6824ce509af94fb82bfa20e0da078d3332e89370162f15a80d750a59ad966af0`.
 
+The guest owner query produced these exact records for a representative path:
+
+```text
+/data/data/com.termux/files/usr/lib/libmd.so	unowned	file /data/data/com.termux/files/usr/lib/libmd.so is not owned by any package
+/data/data/com.termux/files/usr/lib/libmd.so	owned	libmd-0:1.3.0-0.x86_64
+/data/data/com.termux/files/usr/lib/libmd.so	unowned	error: file /data/data/com.termux/files/usr/lib/libmd.so: No such file or directory
+```
+
 ## Next checkpoint
 
 Do not call this provider lane release-ready. Before changing the package
-contract, run a focused guest `rpm -qf` ownership inventory for the exact
-`libmd` RPM file list, compare the pre-existing bootstrap bytes against the
-source-bound RPM payload, and decide whether the bootstrap should expose a
-source-verified capability marker instead of installing an RPM that owns
-already-present unregistered files. Any marker must be backed by a fail-closed
+contract, compare the pre-existing bootstrap bytes against the source-bound
+RPM payload and decide whether the bootstrap should expose a source-verified
+capability marker instead of installing an RPM that owns already-present
+unregistered files. Any marker must be backed by a fail-closed
 runtime hash/identity check; do not suppress dependencies or relax signature
 verification. Then repeat the same signed transaction with full path and
 NEVRA snapshots. The D-Bus AF_UNIX IPC issue remains outside this run and is
