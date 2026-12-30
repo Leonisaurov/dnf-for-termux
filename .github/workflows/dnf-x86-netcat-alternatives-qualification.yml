@@ -101,15 +101,11 @@ jobs:
           test "$(rpm -qp --qf '%{NAME}' "$libbsd_rpm")" = libbsd
           test "$(rpm -qp --qf '%{NAME}' "$libmd_rpm")" = libmd
           rpm -qpR "$netcat_rpm" | grep -Fx termux-update-alternatives
-          rpm -qpR "$helper_rpm" | grep -Fx libmd
-          rpm -qpR "$helper_rpm" | grep -Fx termux-licenses
-          helper_files="$(rpm -qpl "$helper_rpm" | sort)"
-          expected_files="$(printf '%s\n' \
-            /data/data/com.termux/files/usr/bin/update-alternatives \
-            /data/data/com.termux/files/usr/etc/alternatives/README \
-            /data/data/com.termux/files/usr/share/doc/dpkg/copyright \
-            /data/data/com.termux/files/usr/share/man/man1/update-alternatives.1.gz | sort)"
-          test "$helper_files" = "$expected_files"
+          rpm -qp --provides "$helper_rpm" | grep -E '^termux-update-alternatives($| )'
+          rpm -qp --provides "$helper_rpm" | grep -Fx libmd
+          rpm -qp --provides "$helper_rpm" | grep -Fx termux-licenses
+          helper_files="$(rpm -qpl "$helper_rpm")"
+          test -z "$helper_files"
           ! rpm -qpl "$helper_rpm" | grep -E '/bin/dpkg$'
           mkdir -p "$work/helper-extract"
           (cd "$work/helper-extract" && rpm2cpio "$helper_rpm" | cpio -idm --quiet)
@@ -162,8 +158,9 @@ jobs:
             'provider_builder_sha256':hashlib.sha256((Path.cwd()/'scripts/build-termux-update-alternatives-rpm.py').read_bytes()).hexdigest(),
             'provider':row('termux-update-alternatives'),'provider_kind':'synthetic-source-derived',
             'source_rows':source_rows,'trigger_package':row('netcat-openbsd'),
-            'runtime_dependencies':[row('libbsd'),row('libmd'),row('termux-licenses')],
-            'dependency_contract':'netcat-openbsd Requires termux-update-alternatives; helper Requires libmd and termux-licenses'}
+            'companion_candidate_rpms':[row('libbsd'),row('libmd'),row('termux-licenses')],
+            'runtime_base_capabilities':['termux-update-alternatives','libmd','termux-licenses'],
+            'dependency_contract':'netcat-openbsd Requires termux-update-alternatives; source-bound marker Provides the exact helper/libmd/license capabilities already present in Termux Runtime'}
           (work/'provider-companion-manifest.json').write_text(json.dumps(manifest,sort_keys=True,indent=2)+'\n')
           PY
           gpg --batch --yes --armor --detach-sign --local-user "$fpr" \
@@ -254,6 +251,16 @@ jobs:
           unzip -oq "$archive" -d "$prefix"
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
           rm -f "$prefix/SYMLINKS.txt"
+          source_helper="$RUNNER_TEMP/netcat-build/dpkg-control-extract/data/data/com.termux/files/usr/bin/update-alternatives"
+          cmp "$source_helper" "$prefix/bin/update-alternatives"
+          test -e "$prefix/lib/libmd.so.0"
+          test -e "$prefix/share/LICENSES/GPL-2.0.txt"
+          sha256sum "$prefix/bin/update-alternatives" | cut -d' ' -f1 \
+            > "$RUNNER_TEMP/netcat-artifact/runtime-base-helper-sha256.txt"
+          sha256sum "$source_helper" | cut -d' ' -f1 \
+            > "$RUNNER_TEMP/netcat-artifact/source-helper-sha256.txt"
+          diff -u "$RUNNER_TEMP/netcat-artifact/source-helper-sha256.txt" \
+            "$RUNNER_TEMP/netcat-artifact/runtime-base-helper-sha256.txt"
           echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
             | tee "$RUNNER_TEMP/netcat-artifact/dnf5-version.txt"
@@ -365,7 +372,10 @@ jobs:
             > "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
           grep '^termux-update-alternatives-' "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
           grep '^netcat-openbsd-' "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
-          grep '^termux-licenses-' "$RUNNER_TEMP/netcat-artifact/nevra-after-install.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm \
+            -q --whatprovides libmd
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm \
+            -q --whatprovides termux-licenses
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
             --assumeyes --disablerepo='*' --enablerepo=netcat-qualification history undo 1 \
             2>&1 | tee "$RUNNER_TEMP/netcat-artifact/dnf-undo.txt"

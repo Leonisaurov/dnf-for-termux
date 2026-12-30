@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build a narrowly split RPM for Termux's real update-alternatives binary.
+"""Build a source-bound capability RPM for Termux's base alternatives helper.
 
-The payload is copied unchanged from the official, signed Termux `dpkg` DEB.
-This deliberately does not package the dpkg executable or its maintainer
-scripts. Callers must authenticate the DEB via the signed APT index first and
-pass the exact expected SHA-256 and metadata here.
+The pinned Termux Runtime already owns the helper files outside RPM's database.
+This package verifies that base capability at install time and records it for
+DNF without taking ownership of or deleting those files on history undo.
+Callers must authenticate the DEBs through the signed APT index first.
 """
 from __future__ import annotations
 
@@ -89,42 +89,45 @@ def build(source: Path, expected_sha256: str, expected_version: str,
     if "/system/bin/linker64" not in elf:
         raise ValueError("update-alternatives is not a Termux Bionic ELF")
 
+    helper_sha256 = sha256(extracted / PAYLOAD_FILES[0].lstrip("/"))
     version, release = APT.rpm_version(expected_version)[1:]
     spec = work / "termux-update-alternatives.spec"
-    file_lines = "\n".join(PAYLOAD_FILES)
-    install_lines = []
-    for absolute in PAYLOAD_FILES:
-        source_path = extracted / absolute.lstrip("/")
-        dest_path = f"%{{buildroot}}{absolute}"
-        install_lines.append(f"mkdir -p %{{buildroot}}{Path(absolute).parent}")
-        install_lines.append(f"cp -a {shlex.quote(str(source_path))} {shlex.quote(dest_path)}")
     spec.write_text(f'''Name: termux-update-alternatives
 Version: {version}
 Release: {release}.1
-Summary: Termux update-alternatives from the official dpkg package
+Summary: Source-bound capability for Termux base update-alternatives
 License: GPL-2.0-only
 URL: https://github.com/termux/termux-packages
 BuildArch: {arch}
 AutoReqProv: no
 %global __os_install_post %{{nil}}
-Requires: libmd
-Requires: termux-licenses
+Provides: libmd
+Provides: termux-licenses
 
 %description
-The unmodified Termux update-alternatives utility, split from the official
-dpkg package so RPM-managed Termux packages can use real alternatives
-registration without installing the dpkg package manager.
+This source-bound capability marker verifies the exact Termux base
+update-alternatives utility and its libmd and license runtime files. The base
+Termux Runtime already owns those files outside the RPM database; this RPM
+does not claim or remove them.
+
+%pre -p /system/bin/sh
+set -eu
+helper='{PREFIX}/bin/update-alternatives'
+test -x "$helper" || {{ echo 'Termux base update-alternatives is missing' >&2; exit 1; }}
+actual=$(sha256sum "$helper" | cut -d' ' -f1)
+test "$actual" = '{helper_sha256}' || {{ echo 'Termux base update-alternatives hash mismatch' >&2; exit 1; }}
+test -e '{PREFIX}/lib/libmd.so.0' || {{ echo 'Termux base libmd is missing' >&2; exit 1; }}
+test -e '{PREFIX}/share/LICENSES/GPL-2.0.txt' || {{ echo 'Termux base GPL-2.0 text is missing' >&2; exit 1; }}
 
 %prep
 
 %build
 
 %install
-{os.linesep.join(install_lines)}
+:
 
 %files
 %defattr(-,root,root)
-{file_lines}
 ''')
     top = work / "rpmbuild"
     for directory in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
@@ -143,7 +146,9 @@ registration without installing the dpkg package manager.
                         "sha256": expected_sha256},
         "license_source": {"package": "termux-licenses", "version": licenses_version,
                            "sha256": licenses_sha256},
-        "payload_paths": list(PAYLOAD_FILES),
+        "rpm_payload_paths": [],
+        "verified_base_runtime_paths": list(PAYLOAD_FILES),
+        "base_runtime_helper_sha256": helper_sha256,
         "payload_sha256": {
             absolute: sha256(extracted / absolute.lstrip("/"))
             for absolute in PAYLOAD_FILES if not (extracted / absolute.lstrip("/")).is_symlink()
