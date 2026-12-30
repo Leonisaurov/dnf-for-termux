@@ -8,6 +8,8 @@ on:
       - .github/workflows/dnf-x86-netcat-alternatives-qualification.yml
       - scripts/build-termux-update-alternatives-rpm.py
       - scripts/verify-rpm-runtime-baseline.py
+      - scripts/plan-termux-rpm-baseline-registration.py
+      - scripts/test_plan_termux_rpm_baseline_registration.py
       - scripts/termux-apt-to-rpm.py
       - tests/test_verify_rpm_runtime_baseline.py
       - tests/test_netcat_alternatives_translation.py
@@ -29,6 +31,8 @@ jobs:
       NETCAT_DEB_SHA256: f2ac677be5721030b2f4538e551dfb41d875943f948a481a0db1e4f45aa461ca
       DPKG_DEB_SHA256: 6a1476e19b6a76f9d093c34ef53d528948a867cbf919dbedf233d7eeb360fea9
       LICENSES_DEB_SHA256: a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9
+      NETCAT_LIBBSD_DEB_SHA256: 192eca142a9e91240c160cd855bf6ec7812ebcd2fbd45dd37f5d6dede2b8e48d
+      NETCAT_LIBMD_DEB_SHA256: 09ed2ea7bd9f27e685027165247f23477699edcafb708e685609132fa618c10d
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +45,9 @@ jobs:
             xz-utils sqlite3 python3-rpm
 
       - name: Verify baseline registration fail-closed fixtures
-        run: python3 tests/test_verify_rpm_runtime_baseline.py
+        run: |
+          python3 tests/test_verify_rpm_runtime_baseline.py
+          python3 scripts/test_plan_termux_rpm_baseline_registration.py
 
       - name: Verify signed APT inputs and build only the two candidate RPMs
         id: build
@@ -111,6 +117,8 @@ jobs:
           rpm -qp --provides "$helper_rpm" | grep -Fx termux-licenses
           rpm -qp --scripts "$libmd_rpm" > "$RUNNER_TEMP/netcat-artifact/libmd-rpm-scriptlets.txt"
           test ! -s "$RUNNER_TEMP/netcat-artifact/libmd-rpm-scriptlets.txt"
+          rpm -qp --scripts "$libbsd_rpm" > "$RUNNER_TEMP/netcat-artifact/libbsd-rpm-scriptlets.txt"
+          test ! -s "$RUNNER_TEMP/netcat-artifact/libbsd-rpm-scriptlets.txt"
           helper_files="$(rpm -qpl "$helper_rpm")"
           test "$helper_files" = /data/data/com.termux/files/usr/share/doc/termux-update-alternatives/README
           ! rpm -qpl "$helper_rpm" | grep -E '/bin/dpkg$'
@@ -175,6 +183,7 @@ jobs:
           gpg --batch --verify "$work/provider-companion-manifest.json.asc" "$work/provider-companion-manifest.json"
           cp "$work/provider-companion-manifest.json" "$work/provider-companion-manifest.json.asc" "$work/repo/"
           cp "$work/rpms/"*.rpm "$RUNNER_TEMP/netcat-artifact/"
+          rpm -qpl "$libbsd_rpm" > "$RUNNER_TEMP/netcat-artifact/libbsd-rpm-filelist.txt"
           cp "$work/verified-inputs.json" "$work/rpm-public.asc" "$RUNNER_TEMP/netcat-artifact/"
           cp "$work/provider-companion-manifest.json" "$work/provider-companion-manifest.json.asc" "$RUNNER_TEMP/netcat-artifact/"
           cp "$work/rpms/termux-update-alternatives-"*.provenance.json "$RUNNER_TEMP/netcat-artifact/"
@@ -227,6 +236,16 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dpkg-query -L libmd | LC_ALL=C sort \
             > "$RUNNER_TEMP/netcat-artifact/base-libmd-dpkg-filelist-before-overlay.txt"
+          if libbsd_record="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' libbsd 2>/dev/null)"; then
+            printf '%s\n' "$libbsd_record" > "$RUNNER_TEMP/netcat-artifact/base-libbsd-package-before-overlay.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dpkg-query -L libbsd | LC_ALL=C sort \
+              > "$RUNNER_TEMP/netcat-artifact/base-libbsd-dpkg-filelist-before-overlay.txt"
+          else
+            printf 'absent\n' > "$RUNNER_TEMP/netcat-artifact/base-libbsd-package-before-overlay.txt"
+            : > "$RUNNER_TEMP/netcat-artifact/base-libbsd-dpkg-filelist-before-overlay.txt"
+          fi
           assert_absent() {
             if [ -e "$1" ] || [ -L "$1" ]; then
               printf 'path remained after rollback: %s\n' "$1" >&2
@@ -278,6 +297,11 @@ jobs:
               printf '%s\t%s\n' "$path" "$(guest_path_state "$path")" >> "$destination"
             done
           }
+          mapfile -t libmd_paths < "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt"
+          mapfile -t libbsd_paths < "$RUNNER_TEMP/netcat-artifact/libbsd-rpm-filelist.txt"
+          test "${#libmd_paths[@]}" -gt 0 && test "${#libbsd_paths[@]}" -gt 0
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-before-overlay.txt" "${libmd_paths[@]}"
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libbsd-paths-before-overlay.txt" "${libbsd_paths[@]}"
           guest_rpm_owner_snapshot() {
             local destination="$1"
             shift
@@ -304,6 +328,12 @@ jobs:
           unzip -oq "$archive" -d "$prefix"
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
           rm -f "$prefix/SYMLINKS.txt"
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-after-overlay.txt" "${libmd_paths[@]}"
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libbsd-paths-after-overlay.txt" "${libbsd_paths[@]}"
+          diff -u "$RUNNER_TEMP/netcat-artifact/libmd-paths-before-overlay.txt" \
+            "$RUNNER_TEMP/netcat-artifact/libmd-paths-after-overlay.txt"
+          diff -u "$RUNNER_TEMP/netcat-artifact/libbsd-paths-before-overlay.txt" \
+            "$RUNNER_TEMP/netcat-artifact/libbsd-paths-after-overlay.txt"
           source_helper="$RUNNER_TEMP/netcat-build/dpkg-control-extract/data/data/com.termux/files/usr/bin/update-alternatives"
           for rel in /bin/update-alternatives /share/LICENSES/GPL-2.0.txt; do
             printf '%s\t%s\n' "$rel" "$(path_state "$prefix$rel")" \
@@ -319,7 +349,6 @@ jobs:
             "$RUNNER_TEMP/netcat-artifact/runtime-base-helper-sha256.txt"
           echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
           mapfile -t libmd_paths < "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt"
-          test "${#libmd_paths[@]}" -gt 0
           python3 - "$RUNNER_TEMP/netcat-artifact/libmd-rpm-filelist.txt" \
             "$RUNNER_TEMP/netcat-artifact/base-libmd-dpkg-filelist-before-overlay.txt" "$rootfs" \
             > "$RUNNER_TEMP/netcat-artifact/base-libmd-dpkg-filelist-comparison.txt" <<'PY'
@@ -342,7 +371,8 @@ jobs:
           repo_dest="$prefix/tmp/dnf-netcat-alternatives"
           mkdir -p "$repo_dest"
           cp "$RUNNER_TEMP/netcat-artifact/rpm-public.asc" \
-            "$RUNNER_TEMP/netcat-artifact/libmd-1.3.0-0.x86_64.rpm" "$repo_dest/"
+            "$RUNNER_TEMP/netcat-artifact/libmd-1.3.0-0.x86_64.rpm" \
+            "$RUNNER_TEMP/netcat-artifact/libbsd-0.12.2-0.x86_64.rpm" "$repo_dest/"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
             /data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
           guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-before-registration.txt" "${libmd_paths[@]}"
@@ -353,9 +383,63 @@ jobs:
           libmd_guest_rpm=/data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/libmd-1.3.0-0.x86_64.rpm
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -K "$libmd_guest_rpm" \
             | tee "$RUNNER_TEMP/netcat-artifact/libmd-guest-rpm-signature.txt"
-          RPM_DB_PATH="$RUNNER_TEMP/netcat-sign-db" python3 scripts/verify-rpm-runtime-baseline.py \
-            "$RUNNER_TEMP/netcat-artifact/libmd-1.3.0-0.x86_64.rpm" \
-            "$RUNNER_TEMP/netcat-artifact/libmd-paths-before-registration.txt" 10001 10001 \
+          signer_fingerprint="$(sed -n 's/^ephemeral_signer_fingerprint=//p' "$RUNNER_TEMP/netcat-artifact/signing.txt")"
+          source_fingerprint="$(jq -r '.sources["termux-main"].key_fingerprint' config/termux-apt-sources.json)"
+          rpm_baseline_plan() {
+            local name="$1" rpm="$2" expected_sha="$3" report="$4"
+            RPM_DB_PATH="$RUNNER_TEMP/netcat-sign-db" python3 scripts/plan-termux-rpm-baseline-registration.py \
+              "$rpm" "$RUNNER_TEMP/netcat-artifact/${name}-paths-before-registration.txt" 10001 10001 \
+              --source-inputs "$RUNNER_TEMP/netcat-artifact/verified-inputs.json" \
+              --source-name termux-main --source-key-fingerprint "$source_fingerprint" \
+              --expected-deb-sha256 "$expected_sha" --expected-release 0 \
+              --dpkg-record "$RUNNER_TEMP/netcat-artifact/base-${name}-package-before-overlay.txt" \
+              --dpkg-file-list "$RUNNER_TEMP/netcat-artifact/base-${name}-dpkg-filelist-before-overlay.txt" \
+              --rpm-owners "$RUNNER_TEMP/netcat-artifact/${name}-rpm-owners-before-registration.txt" \
+              --installed-nevras "$RUNNER_TEMP/netcat-artifact/nevra-before-${name}-registration.txt" \
+              --rootfs "$rootfs" --scriptlets-report "$RUNNER_TEMP/netcat-artifact/${name}-rpm-scriptlets.txt" \
+              --signature-report "$RUNNER_TEMP/netcat-artifact/${name}-guest-rpm-signature.txt" \
+              --rpm-signer-fingerprint "$signer_fingerprint" --report "$report"
+          }
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libbsd-paths-before-registration.txt" "${libbsd_paths[@]}"
+          guest_rpm_owner_snapshot "$RUNNER_TEMP/netcat-artifact/libbsd-rpm-owners-before-registration.txt" "${libbsd_paths[@]}"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/netcat-artifact/nevra-before-libbsd-registration.txt"
+          libbsd_guest_rpm=/data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/libbsd-0.12.2-0.x86_64.rpm
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -K "$libbsd_guest_rpm" \
+            | tee "$RUNNER_TEMP/netcat-artifact/libbsd-guest-rpm-signature.txt"
+          rpm_baseline_plan libbsd "$RUNNER_TEMP/netcat-artifact/libbsd-0.12.2-0.x86_64.rpm" \
+            "$NETCAT_LIBBSD_DEB_SHA256" "$RUNNER_TEMP/netcat-artifact/libbsd-baseline-plan.json" \
+            | tee "$RUNNER_TEMP/netcat-artifact/libbsd-baseline-preflight.txt"
+          libbsd_plan_status="$(jq -r '.status' "$RUNNER_TEMP/netcat-artifact/libbsd-baseline-plan.json")"
+          case "$libbsd_plan_status" in
+            eligible)
+              if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q libbsd; then
+                echo 'libbsd already has an RPM record before exact baseline registration' >&2; exit 1
+              fi
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm \
+                -ivh --justdb --noscripts "$libbsd_guest_rpm"
+              guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libbsd-paths-after-registration.txt" "${libbsd_paths[@]}"
+              diff -u "$RUNNER_TEMP/netcat-artifact/libbsd-paths-before-registration.txt" \
+                "$RUNNER_TEMP/netcat-artifact/libbsd-paths-after-registration.txt"
+              guest_rpm_owner_snapshot "$RUNNER_TEMP/netcat-artifact/libbsd-rpm-owners-after-registration.txt" "${libbsd_paths[@]}"
+              if grep -F $'\tunowned\t' "$RUNNER_TEMP/netcat-artifact/libbsd-rpm-owners-after-registration.txt"; then
+                echo 'exact libbsd baseline registration did not claim every verified path' >&2; exit 1
+              fi
+              ;;
+            no_base_overlap)
+              jq -e '.status == "no_base_overlap" and .registration_allowed == false and .writes_performed == false' \
+                "$RUNNER_TEMP/netcat-artifact/libbsd-baseline-plan.json"
+              ;;
+            *) echo "libbsd base preflight rejected: $libbsd_plan_status" >&2; exit 1 ;;
+          esac
+          guest_snapshot_paths "$RUNNER_TEMP/netcat-artifact/libmd-paths-before-registration.txt" "${libmd_paths[@]}"
+          guest_rpm_owner_snapshot "$RUNNER_TEMP/netcat-artifact/libmd-rpm-owners-before-registration.txt" "${libmd_paths[@]}"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/netcat-artifact/nevra-before-libmd-registration.txt"
+          rpm_baseline_plan libmd "$RUNNER_TEMP/netcat-artifact/libmd-1.3.0-0.x86_64.rpm" \
+            "$NETCAT_LIBMD_DEB_SHA256" "$RUNNER_TEMP/netcat-artifact/libmd-baseline-plan.json" \
             | tee "$RUNNER_TEMP/netcat-artifact/libmd-baseline-preflight.txt"
           if grep -F $'\towned\t' "$RUNNER_TEMP/netcat-artifact/libmd-rpm-owners-before-registration.txt"; then
             echo 'libmd RPM path already has an RPM owner; refusing duplicate baseline registration' >&2; exit 1
