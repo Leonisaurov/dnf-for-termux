@@ -247,13 +247,14 @@ jobs:
           cp -a "$RUNNER_TEMP/netcat-artifact/repo-no-provider/". "$repo_without_provider/"
           cat > "$prefix/etc/yum.repos.d/netcat-no-provider.repo" <<EOF
           [netcat-no-provider]
-          name=signed netcat closure with declared provider deliberately absent
-          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-no-provider
+          name=signed netcat repo with provider deliberately excluded from solver
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives
           enabled=1
           gpgcheck=1
           repo_gpgcheck=1
           skip_if_unavailable=0
-          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-no-provider/rpm-public.asc
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
+          exclude=termux-update-alternatives
           EOF
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
             /data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/rpm-public.asc
