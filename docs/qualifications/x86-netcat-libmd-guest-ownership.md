@@ -150,3 +150,90 @@ runtime hash/identity check; do not suppress dependencies or relax signature
 verification. Then repeat the same signed transaction with full path and
 NEVRA snapshots. The D-Bus AF_UNIX IPC issue remains outside this run and is
 still unqualified.
+
+## Exact base ownership registration follow-up
+
+The initial follow-up run `52713505693`, job `163141287587`, stopped at a
+comparison-harness error. It compared `rpm -qpl libmd` directly with
+`dpkg-query -L libmd`; DPKG included implicit parent directories in addition
+to the 132 payload entries. The run preserved its signed candidate as artifact
+`18225736135` (`sha256:814fc80d9a12d23f634c4117d4d60d092a5d7fc57393f873d2d3f87754e1a8ca`)
+and failure evidence as artifact `18224759429`
+(`sha256:280058660759a62de303999056c43697d0d26b400f688777a003e21b52995552`).
+The guest had confirmed the base package identity as `libmd 1.3.0 x86_64`,
+but the comparison stopped before registration or DNF.
+
+The corrected run `52713781470`, job `163142221778`, at head
+`ff578a6dd0352c66a192a570e2935a09e753b36b`, passed. It accepts DPKG's extra
+rows only when each is an existing directory ancestor of a payload path; it
+still requires all 132 RPM paths to appear in the installed DPKG file list.
+Then it compares the signed RPM header with all guest paths by lstat type,
+mode, Termux-mapped owner, SHA-256 for regular files, and symlink target.
+All paths were unowned by RPM before registration. The workflow verifies the
+exact APT-indexed DEB identity (`libmd 1.3.0`, `x86_64`, SHA-256
+`09ed2ea7bd9f27e685027165247f23477699edcafb708e685609132fa618c10d`), checks
+the test-signed RPM signature, and records only that exact package's RPM
+metadata with `rpm -ivh --justdb --noscripts`. It does not install or rewrite
+the package payload and does not use `--nodeps`, `--replacefiles`, or a fake
+capability. The RPM has no scriptlets. SQLite integrity passed after
+registration and again in the generated qualification ZIP.
+
+The immutable run artifacts are:
+
+- Signed package candidate `18223764838`, wrapper SHA-256
+  `2ddeb2a980eaf79571daf8b2fccb83f455d073b381884b36dcf77096606af055`.
+- Runtime evidence and modified qualification ZIP `18225946402`, wrapper
+  SHA-256 `f79bd707145aeab3b2828e21fe220fbda8014dc3a2221536f00842b1a37dfd57`.
+  It contains `registered-bootstrap-sha256.txt`, the updated RPMDB,
+  before/install/after-undo path snapshots, RPM owner snapshots, complete
+  before/after NEVRA inventories, signed repository, and raw command logs.
+- The test signer is ephemeral and its public key is retained in both
+  artifacts. Detached repository signature verification succeeded. Initial
+  DNF trust bootstrap emitted `Bad GPG signature` before DNF imported the
+  local test key. After key import, metadata creation succeeded; after
+  `clean metadata`, a new metadata fetch succeeded without that error. No
+  signature check was disabled. Host `rpm -qp` emitted `NOKEY` during metadata
+  reads before the isolated-keyring check; explicit `rpm -K` with the retained
+  key and guest `rpm -K` both reported `digests signatures OK`.
+
+Observed command output:
+
+```text
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' libmd
+libmd	1.3.0	x86_64	install ok installed
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -K /data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/libmd-1.3.0-0.x86_64.rpm
+/data/data/com.termux/files/usr/tmp/dnf-netcat-alternatives/libmd-1.3.0-0.x86_64.rpm: digests signatures OK
+$ RPM_DB_PATH="$RUNNER_TEMP/netcat-sign-db" python3 scripts/verify-rpm-runtime-baseline.py \
+    "$RUNNER_TEMP/netcat-artifact/libmd-1.3.0-0.x86_64.rpm" \
+    "$RUNNER_TEMP/netcat-artifact/libmd-paths-before-registration.txt" 10001 10001
+verified source-bound baseline libmd-0:1.3.0-0.x86_64: 132 paths match type, mode, mapped owner, digest, and symlink target
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version
+dnf5 version 5.4.2.1
+libdnf5 version 5.4.2.1
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo=netcat-qualification makecache
+Metadata cache created.
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo=netcat-qualification install netcat-openbsd
+>>> update-alternatives: using /data/data/com.termux/files/usr/bin/netcat-openbsd to provide /data/data/com.termux/files/usr/bin/nc (nc) in auto mode
+Complete!
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- /data/data/com.termux/files/usr/bin/nc -h
+usage: nc [-46CDdFhklNnrStUuvZz] [-I length] [-i interval] [-M ttl]
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo=netcat-qualification history undo 1
+Complete!
+```
+
+The exclusion solve returned the expected missing-provider error and left
+`netcat-openbsd` absent. The signed install, actual `nc -h`, alternatives
+queries and history undo passed. All 132 libmd paths remained present and
+their before/install/after-undo snapshots matched; the normalized RPM NEVRA
+inventory before registration/transaction and after undo also matched. The
+`nc -h` exit status is retained in the runtime artifact. This proves the
+specific libmd base ownership case under native x86_64 Bionic PRoot, not on a
+physical Android device or SELinux MicroVM.
+
+The broader read-only overlap audit of all 319 previously staged signed RPMs
+was not completed: the authorized GitHub artifact download for prior bundle
+`18205487206` returned `Action failed` / `UNKNOWN`, so no 319-RPM payload bytes
+were materialized for that scan. No conclusion is made that this is unique to
+libmd. The existing source directory-mode scan is not a substitute for a
+base-filesystem overlap inventory. The D-Bus socket `ListNames` gate also
+remains unqualified under this PRoot backend.
