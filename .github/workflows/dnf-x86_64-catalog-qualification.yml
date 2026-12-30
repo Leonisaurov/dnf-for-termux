@@ -196,17 +196,38 @@ jobs:
             --max-job-deb-bytes 536870912 \
             --checkpoint "$work/prior-resume/prior-checkpoint.json" \
             --cache-root "$work/prior-resume/cache" --out "$work/inventory-x86_64.json"
-          python3 - "$work/inventory-x86_64.json" <<'PY'
+          python3 - "$work/inventory-x86_64.json" "$work/prior-resume/prior-checkpoint.json" <<'PY'
           import json,sys
           inventory=json.load(open(sys.argv[1]))
           count=len(inventory.get('verified_prior_conversion_keys',[]))
           stale=inventory.get('stale_checkpoint_rows',[])
-          if count != 325 or len(stale) != 2:
-            raise SystemExit(f'exact qualified converter/cache reuse expected 325 current rows and 2 stale historical rows, got {count} and {len(stale)}')
+          prior=json.load(open(sys.argv[2]))
+          old_converter=prior['converter_sha256']
+          current_converter=inventory['converter_identity']
+          changed=sorted(key for key in set(old_converter)|set(current_converter)
+                         if old_converter.get(key)!=current_converter.get(key))
+          source_matches=len(prior['packages'])-len(stale)
+          stale_keys=[row.get('identity') for row in stale]
+          if len(prior['packages']) != 327 or source_matches != 325 or len(stale) != 2:
+            raise SystemExit(f'prior/source identity accounting changed: prior={len(prior["packages"])}, '
+                             f'current={source_matches}, stale={len(stale)}')
+          if changed != ['source_verifier']:
+            raise SystemExit(f'unexpected converter identity changes; refuse cache rebinding: {changed}')
+          if count != 0:
+            raise SystemExit(f'converter identity changed but {count} prior cache rows were marked reusable')
+          if len(set(stale_keys)) != 2:
+            raise SystemExit('stale source identity rows are not unique and complete')
           print(json.dumps({'prior_qualified_signed_rows':327,
-            'current_converter_cache_reuse':count,'stale_historical_rows':stale,
-            'stale_rows_preserved_only_in_prior_immutable_artifact':True,
-            'converter_identity_sha256':
+            'source_identity_matches_current_signed_indexes':source_matches,
+            'exact_converter_cache_reuse':count,
+            'selected_current_rows_requiring_rebuild_due_to_verifier_change':source_matches,
+            'stale_source_identity_rows':stale,
+            'historical_signed_and_cache_artifacts_preserved':True,
+            'converter_identity_changed_fields':changed,
+            'prior_converter_identity_sha256':
+            __import__('hashlib').sha256(json.dumps(old_converter,sort_keys=True,
+            separators=(',',':')).encode()).hexdigest(),
+            'current_converter_identity_sha256':
             __import__('hashlib').sha256(json.dumps(inventory['converter_identity'],sort_keys=True,
             separators=(',',':')).encode()).hexdigest()},sort_keys=True))
           PY

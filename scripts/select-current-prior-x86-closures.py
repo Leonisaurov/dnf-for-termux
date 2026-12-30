@@ -18,6 +18,13 @@ def select(inventory: dict, previous: dict) -> tuple[dict, dict]:
 
     current: list[dict] = []
     stale_roots: list[str] = []
+    source_identity_roots: list[str] = []
+    cache_backed_roots: list[str] = []
+
+    def package_identity(row: dict) -> tuple[str, str, str, str, str]:
+        return (row.get("source", ""), row.get("name", ""), row.get("version", ""),
+                row.get("architecture", ""), row.get("sha256", row.get("deb_sha256", "")))
+
     for old in previous.get("root_closures", []):
         root = old.get("root", {})
         label = f"{root.get('source')}/{root.get('name')}/{root.get('version')}/{root.get('architecture')}"
@@ -27,8 +34,20 @@ def select(inventory: dict, previous: dict) -> tuple[dict, dict]:
             raise ValueError(f"ambiguous current cached closure for {label}")
         if cache_match:
             current.append(cache_match[0])
+            source_identity_roots.append(label)
+            cache_backed_roots.append(label)
         else:
-            stale_roots.append(label)
+            exact_source_match = [row for row in matches
+                                  if package_identity(row.get("root", {})) == package_identity(root)]
+            if len(exact_source_match) > 1:
+                raise ValueError(f"ambiguous current signed source closure for {label}")
+            if exact_source_match:
+                # Re-resolve the same signed source identity under today's
+                # converter, but do not imply the historical RPM is reusable.
+                current.append(exact_source_match[0])
+                source_identity_roots.append(label)
+            else:
+                stale_roots.append(label)
 
     included = {package.get("conversion_key") for row in current
                 for package in row.get("package_identities", [])}
@@ -56,6 +75,9 @@ def select(inventory: dict, previous: dict) -> tuple[dict, dict]:
               "verified_prior_conversion_keys": sorted(active_verified)}
     report = {"schema": 1, "arch": "x86_64", "prior_root_closures": len(previous.get("root_closures", [])),
               "current_verified_root_closures": len(current),
+              "current_source_identity_roots": len(source_identity_roots),
+              "current_exact_converter_cache_roots": len(cache_backed_roots),
+              "current_source_roots_requiring_rebuild": len(source_identity_roots) - len(cache_backed_roots),
               "stale_or_changed_root_closures": len(stale_roots), "stale_root_names": stale_roots,
               "verified_cached_keys": len(verified), "active_verified_cached_keys": len(active_verified),
               "historical_only_cached_keys": len(unbound),

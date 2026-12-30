@@ -149,12 +149,18 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
     manifest = json.loads(lane_manifest_path.read_text())
     prior = json.loads(prior_checkpoint_path.read_text())
     if (inventory.get("arch") != "x86_64" or prior.get("arch") != "x86_64"
-            or inventory.get("source_registry") != prior.get("source_registry")
-            or inventory.get("converter_identity") != prior.get("converter_sha256")):
-        raise ValueError("prior checkpoint does not match current signed source/converter identity")
+            or inventory.get("source_registry") != prior.get("source_registry")):
+        raise ValueError("prior checkpoint does not match current signed source registry/architecture")
     prior_packages = prior["packages"]
     converter = inventory["converter_identity"]
-    prior_keys = {conversion_key(row, converter): (key, row) for key, row in prior_packages.items()}
+    converter_compatible = converter == prior.get("converter_sha256")
+    # A source package may still be present under the same signed identity after
+    # verifier/tooling changes. Keep it in the plan, but never copy its old RPM
+    # bytes under a new converter identity. The lane runner will rebuild it.
+    source_identity_keys = {
+        conversion_key(row, converter): (key, row) for key, row in prior_packages.items()
+    }
+    prior_keys = source_identity_keys if converter_compatible else {}
     reused_global = set()
     snapshot_rebound = set()
     lane_reports = []
@@ -196,15 +202,19 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
     inventory_prior = set(inventory.get("verified_prior_conversion_keys", []))
     selected_lane_keys = {conversion for lane in manifest.get("lanes", [])
                           for conversion in lane.get("conversion_keys", [])}
+    selected_source_matches = selected_lane_keys & set(source_identity_keys)
     expected_current = selected_lane_keys & set(prior_keys)
-    if not expected_current.issubset(inventory_prior):
+    if converter_compatible and not expected_current.issubset(inventory_prior):
         raise ValueError("selected lane references prior cache keys absent from the verified current inventory")
     if not expected_current.issubset(reused_global):
         raise ValueError(f"selected lane prior reuse mismatch: {len(expected_current-reused_global)} missing")
     if reused_global != expected_current:
         raise ValueError(f"seeded lane prior reuse differs from exact selected keys: "
                          f"{len(reused_global-expected_current)} unexpected")
-    report = {"prior_verified_conversion_keys": len(expected_current),
+    report = {"prior_source_identity_matches_selected": len(selected_source_matches),
+              "prior_verified_conversion_keys": len(expected_current),
+              "prior_source_matches_rebuild_required": len(selected_source_matches - expected_current),
+              "prior_converter_identity_compatible": converter_compatible,
               "all_inventory_prior_keys": len(inventory_prior),
               "unselected_inventory_prior_keys": len(inventory_prior - selected_lane_keys),
               "lane_package_references_reused": sum(x["reused_package_count"] for x in lane_reports),

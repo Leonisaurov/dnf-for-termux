@@ -13,7 +13,8 @@ SELECTOR = importlib.machinery.SourceFileLoader(
 
 def ident(source: str, name: str, version: str, key: str) -> dict:
     return {"source": source, "name": name, "version": version, "architecture": "x86_64",
-            "conversion_key": key, "deb_size": 100}
+            "conversion_key": key, "sha256": key * 64 if len(key) == 1 else "a" * 64,
+            "deb_size": 100}
 
 
 def closure(root: dict, *deps: dict) -> dict:
@@ -46,3 +47,21 @@ class CurrentPriorClosureTests(unittest.TestCase):
         self.assertEqual(report["historical_only_cached_keys"], 1)
         self.assertEqual(report["historical_only_cached_packages"][0]["current_planner_status"]["reason"],
                          "missing-or-versioned-provider")
+
+    def test_rebinds_same_signed_source_identity_for_rebuild_after_converter_change(self) -> None:
+        old_root = ident("termux-main", "ncurses", "6.6-1", "a")
+        current_root = {**old_root, "conversion_key": "new-converter-key"}
+        dependency = ident("termux-main", "libncurses", "6.6-1", "b")
+        current_closure = closure(current_root, dependency)
+        inventory = {"arch": "x86_64", "verified_prior_conversion_keys": [],
+                     "root_closures": [current_closure]}
+        previous = {"arch": "x86_64", "root_closures": [closure(old_root)]}
+
+        result, report = SELECTOR.select(inventory, previous)
+
+        self.assertEqual(result["root_closures"], [current_closure])
+        self.assertEqual(result["verified_prior_conversion_keys"], [])
+        self.assertEqual(report["current_source_identity_roots"], 1)
+        self.assertEqual(report["current_exact_converter_cache_roots"], 0)
+        self.assertEqual(report["current_source_roots_requiring_rebuild"], 1)
+        self.assertEqual(report["stale_or_changed_root_closures"], 0)
