@@ -14,6 +14,8 @@ are:
 | `netcat-openbsd` DEB | `1.239-1-0`, x86_64 | `f2ac677be5721030b2f4538e551dfb41d875943f948a481a0db1e4f45aa461ca` |
 | `dpkg` DEB | `1.22.6-5`, x86_64 | `6a1476e19b6a76f9d093c34ef53d528948a867cbf919dbedf233d7eeb360fea9` |
 | `termux-licenses` DEB | `2.2`, all | `a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9` |
+| `libbsd` DEB | `0.12.2`, x86_64 | `192eca142a9e91240c160cd855bf6ec7812ebcd2fbd45dd37f5d6dede2b8e48d` |
+| `libmd` DEB | `1.3.0`, x86_64 | `09ed2ea7bd9f27e685027165247f23477699edcafb708e685609132fa618c10d` |
 
 `netcat-openbsd` declares only `libbsd` in its APT `Depends`. Its generated
 `postinst` and `prerm` check for
@@ -49,14 +51,31 @@ converted scriptlets contain the absolute provider invocation and retain the
 
 ## Qualification boundary
 
-The helper RPM build was not completed in the local workspace because
-`rpmbuild` is not installed (`FileNotFoundError: rpmbuild`). A scoped hosted
-workflow at `.github/workflows/dnf-x86-netcat-alternatives-qualification.yml`
-now pins the three signed DEBs, builds only the license, helper, and corrected
-netcat RPMs, retains signed candidates before runtime, and checks native PRoot
-install, alternatives links/state, executable help, undo, and normalized RPM
-inventory. It does not publish or use production signing keys. The workflow has
-not yet run, so no corrected signed RPM or runtime transaction is claimed. The
-earlier stage and socket diagnostic artifacts remain immutable and do not
-contain this converter fix. The separate D-Bus AF_UNIX `listen()` EACCES result
-remains unresolved; this provider change does not alter or qualify that gate.
+Hosted CI `52671412488`, job `163003379689`, ran commit
+`fb56d5b753b3ccb655636bc8f11c2c1679e7507a` and passed end to end. It authenticated
+the exact five DEBs above against the signed current x86_64 Packages index,
+built and signed five RPMs with an ephemeral key, verified all signatures, and
+byte-compared the helper executable to the original signed `dpkg` DEB. The
+candidate artifact is `18206599917`, SHA-256
+`5f92976bcfc59b9b7fdf718628cf24bc7354be0621ea7f3a1d1ad7d0e8ca7766`; runtime
+evidence artifact `18207574276`, SHA-256
+`c83dc0c146f2b0572875d80f7edd7cb98458fd8288347d3801cde0f3c53a8dbf`.
+
+On the pinned native x86_64 Termux Runtime PRoot backend, the actual DNF entry
+point reported `dnf5 version 5.4.2.1`. The local signed transaction installed
+`netcat-openbsd-1.239^1-0.x86_64`,
+`termux-update-alternatives-1.22.6-5.1.x86_64`, `libbsd-0.12.2-0.x86_64`,
+`libmd-1.3.0-0.x86_64`, and `termux-licenses-2.2-0.noarch`. The real `%post`
+reported `update-alternatives: using .../bin/netcat-openbsd to provide .../bin/nc`
+in auto mode. The `nc`, `ncat`, `netcat`, and all three manpage slave links were
+checked; `update-alternatives --query nc` listed the provider; and the actual
+Bionic binary printed `usage: nc [-46CDdFhklNnrStUuvZz] ...` for `-h`. `dnf5
+history undo 1` completed, the generated links and alternatives state file were
+absent afterward, and the before/after normalized RPM inventory `diff` passed.
+The warning that `makewhatis` is not installed affects only manpage database
+refresh, not alternatives registration or package rollback.
+
+No production key or repository was used. The earlier 319-package stage and
+socket artifacts remain immutable and do not contain this converter fix. The
+separate D-Bus AF_UNIX `listen()` EACCES result remains unresolved; this
+provider transaction does not qualify D-Bus session IPC.
