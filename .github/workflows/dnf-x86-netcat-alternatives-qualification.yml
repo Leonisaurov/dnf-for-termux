@@ -89,7 +89,7 @@ jobs:
             --expected-version 1.22.6-5 --licenses-deb "$license_deb_path" \
             --licenses-sha256 "$LICENSES_DEB_SHA256" --licenses-version 2.2 \
             --arch x86_64 --output "$work/rpms" --work "$work/helper-build"
-          netcat_rpm="$(cat "$work/netcat-rpm-path.txt")"
+          netcat_rpm="$(cat "$work/netcat-openbsd-rpm-path.txt")"
           license_rpm="$(cat "$work/termux-licenses-rpm-path.txt")"
           libbsd_rpm="$(cat "$work/libbsd-rpm-path.txt")"
           libmd_rpm="$(cat "$work/libmd-rpm-path.txt")"
@@ -143,10 +143,7 @@ jobs:
           cp "$work/rpms/termux-update-alternatives-"*.provenance.json "$RUNNER_TEMP/netcat-artifact/"
           cp -a "$work/repo" "$RUNNER_TEMP/netcat-artifact/repo"
           printf 'ephemeral_signer_fingerprint=%s\n' "$fpr" > "$RUNNER_TEMP/netcat-artifact/signing.txt"
-          printf 'netcat_rpm_sha256=%s\nhelper_rpm_sha256=%s\n' \
-            "$(sha256sum "$netcat_rpm" | cut -d' ' -f1)" \
-            "$(sha256sum "$helper_rpm" | cut -d' ' -f1)" \
-            > "$RUNNER_TEMP/netcat-artifact/rpm-sha256.txt"
+          (cd "$work/rpms" && sha256sum *.rpm) > "$RUNNER_TEMP/netcat-artifact/rpm-sha256.txt"
 
       - name: Preserve signed candidate before runtime
         uses: actions/upload-artifact@v4
