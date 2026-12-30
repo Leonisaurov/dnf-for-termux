@@ -55,6 +55,8 @@ jobs:
             'netcat-openbsd':('1.239-1-0','x86_64', 'f2ac677be5721030b2f4538e551dfb41d875943f948a481a0db1e4f45aa461ca'),
             'dpkg':('1.22.6-5','x86_64', '6a1476e19b6a76f9d093c34ef53d528948a867cbf919dbedf233d7eeb360fea9'),
             'termux-licenses':('2.2','all', 'a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9'),
+            'libbsd':('0.12.2','x86_64', '192eca142a9e91240c160cd855bf6ec7812ebcd2fbd45dd37f5d6dede2b8e48d'),
+            'libmd':('1.3.0','x86_64', '09ed2ea7bd9f27e685027165247f23477699edcafb708e685609132fa618c10d'),
           }
           chosen={}
           for name,(version,arch,digest) in wanted.items():
@@ -74,12 +76,10 @@ jobs:
           from pathlib import Path
           root=Path.cwd(); work=Path(sys.argv[1]); chosen=json.loads((work/'chosen.json').read_text())
           apt=importlib.machinery.SourceFileLoader('converter',str(root/'scripts/termux-apt-to-rpm.py')).load_module()
-          package=chosen['netcat-openbsd']['record']; deb=Path(chosen['netcat-openbsd']['path'])
-          rpm=apt.write_rpm(package,deb,work/'rpms',work/'netcat-convert','x86_64')
-          license_package=chosen['termux-licenses']['record']; license_deb=Path(chosen['termux-licenses']['path'])
-          license_rpm=apt.write_rpm(license_package,license_deb,work/'rpms',work/'licenses-convert','x86_64')
-          (work/'netcat-rpm-path.txt').write_text(str(rpm)+'\n')
-          (work/'license-rpm-path.txt').write_text(str(license_rpm)+'\n')
+          for name in ('netcat-openbsd','termux-licenses','libbsd','libmd'):
+            package=chosen[name]['record']; deb=Path(chosen[name]['path'])
+            rpm=apt.write_rpm(package,deb,work/'rpms',work/f'{name}-convert','x86_64')
+            (work/f'{name}-rpm-path.txt').write_text(str(rpm)+'\n')
           PY
           chosen="$work/chosen.json"
           dpkg_deb_path="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dpkg"]["path"])' "$chosen")"
@@ -90,12 +90,16 @@ jobs:
             --licenses-sha256 "$LICENSES_DEB_SHA256" --licenses-version 2.2 \
             --arch x86_64 --output "$work/rpms" --work "$work/helper-build"
           netcat_rpm="$(cat "$work/netcat-rpm-path.txt")"
-          license_rpm="$(cat "$work/license-rpm-path.txt")"
+          license_rpm="$(cat "$work/termux-licenses-rpm-path.txt")"
+          libbsd_rpm="$(cat "$work/libbsd-rpm-path.txt")"
+          libmd_rpm="$(cat "$work/libmd-rpm-path.txt")"
           helper_rpm="$(find "$work/rpms" -type f -name 'termux-update-alternatives-*.rpm' -print -quit)"
-          test -n "$netcat_rpm" && test -n "$license_rpm" && test -s "$helper_rpm"
+          test -n "$netcat_rpm" && test -n "$license_rpm" && test -n "$libbsd_rpm" && test -n "$libmd_rpm" && test -s "$helper_rpm"
           test "$(rpm -qp --qf '%{NAME}' "$netcat_rpm")" = netcat-openbsd
           test "$(rpm -qp --qf '%{NAME}' "$helper_rpm")" = termux-update-alternatives
           test "$(rpm -qp --qf '%{NAME}' "$license_rpm")" = termux-licenses
+          test "$(rpm -qp --qf '%{NAME}' "$libbsd_rpm")" = libbsd
+          test "$(rpm -qp --qf '%{NAME}' "$libmd_rpm")" = libmd
           rpm -qpR "$netcat_rpm" | grep -Fx termux-update-alternatives
           rpm -qpR "$helper_rpm" | grep -Fx libmd
           rpm -qpR "$helper_rpm" | grep -Fx termux-licenses
