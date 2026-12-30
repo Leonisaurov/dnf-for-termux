@@ -32,6 +32,11 @@ class BootstrapDirectoryHeaderGateTests(unittest.TestCase):
         rows = [("/data/data/com.termux/files/usr/bin", 0o040755, "nobody", "root")]
         self.assertTrue(CHECK.check_entries("bad-owner", rows, self.baseline))
 
+    def test_rpm_scalar_tag_values_remain_single_values(self):
+        self.assertEqual(CHECK.tag_values("root"), ["root"])
+        self.assertEqual(CHECK.tag_values(["root", "root"]), ["root", "root"])
+        self.assertEqual(CHECK.tag_values(None), [])
+
 
 if __name__ == "__main__":
     unittest.main()
