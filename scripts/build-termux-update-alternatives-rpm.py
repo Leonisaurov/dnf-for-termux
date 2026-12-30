@@ -79,8 +79,10 @@ def build(source: Path, expected_sha256: str, expected_version: str,
     for absolute in PAYLOAD_FILES:
         relative = absolute.lstrip("/")
         candidate = extracted / relative
-        if not candidate.exists():
+        if not candidate.is_symlink() and not candidate.is_file():
             raise ValueError(f"verified source inputs do not provide expected file: {absolute}")
+    if os.readlink(dpkg_license_link) != "../../LICENSES/GPL-2.0.txt":
+        raise ValueError("copyright symlink does not target the required GPL text")
     # This utility is a native Bionic executable from the signed Termux DEB.
     elf = subprocess.run(["readelf", "-l", str(extracted / PAYLOAD_FILES[0].lstrip("/"))],
                          text=True, capture_output=True, check=True).stdout
