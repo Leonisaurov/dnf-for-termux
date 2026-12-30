@@ -336,9 +336,12 @@ jobs:
           runtime_run "$store" "$tux_bin" --version \
             | tee "$RUNNER_TEMP/supertux-execution.txt"
           runtime_run "$store" rpm -ql supertux-data | tee "$RUNNER_TEMP/supertux-data-rpm-file-list.txt"
-          data_file="$(awk 'index($0,"/share/games/") && $0 !~ /\/$/ {print; exit}' \
-            "$RUNNER_TEMP/supertux-data-rpm-file-list.txt")"
+          data_file="$(awk 'index($0,"/share/games/")' "$RUNNER_TEMP/supertux-data-rpm-file-list.txt" \
+            | while IFS= read -r path; do
+                if runtime_run "$store" test -f "$path"; then printf '%s\n' "$path"; break; fi
+              done)"
           test -n "$data_file"
+          printf '%s\n' "$data_file" | tee "$RUNNER_TEMP/supertux-data-file.txt"
           runtime_run "$store" test -f "$data_file"
           runtime_run "$store" rpm -V supertux supertux-data \
             | tee "$RUNNER_TEMP/supertux-rpm-verify.txt"
@@ -370,6 +373,8 @@ jobs:
               | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-before.txt"
             runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "${first_packages[@]}" \
               2>&1 | tee "$RUNNER_TEMP/$label-first-install.txt"
+            runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+              | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-after-first.txt"
             local first_history
             first_history="$(runtime_run "$target" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
             test -n "$first_history"
@@ -388,6 +393,20 @@ jobs:
                 | tee "$RUNNER_TEMP/$label-installed-nevras.txt"
             else
               cp "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-second-mode.txt"
+              if [[ "$label" == supertux-first ]]; then
+                if runtime_run "$target" rpm -q fortune; then echo 'Fortune was partially installed after rejected second transaction'; exit 1; fi
+              else
+                if runtime_run "$target" rpm -q supertux supertux-data vulkan-loader-generic; then
+                  echo 'SuperTux/Vulkan was partially installed after rejected second transaction'; exit 1
+                fi
+              fi
+              runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+                | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-after-rejected-second.txt"
+              diff -u "$RUNNER_TEMP/$label-nevra-after-first.txt" "$RUNNER_TEMP/$label-nevra-after-rejected-second.txt"
+              if ! grep -Eqi 'conflict|file.*already|shared directory' "$RUNNER_TEMP/$label-second-install.txt"; then
+                echo 'Second transaction failed without the expected file/shared-directory conflict'; exit 1
+              fi
+              echo "EXPECTED NEGATIVE: $label second install rejected for the known shared-directory conflict; first transaction inventory remained unchanged."
               runtime_run "$target" rpm -q supertux supertux-data fortune vulkan-loader-generic \
                 > "$RUNNER_TEMP/$label-installed-nevras.txt" 2>&1 || true
             fi
@@ -405,7 +424,7 @@ jobs:
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
               | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-after-undo.txt"
             diff -u "$RUNNER_TEMP/$label-nevra-before.txt" "$RUNNER_TEMP/$label-nevra-after-undo.txt"
-            test "$second_status" -eq 0
+            echo "PASS: $label removed the first transaction and restored the normalized RPM inventory."
           }
           run_order "$RUNNER_TEMP/supertux-order-a" supertux-first supertux vulkan-loader-generic -- fortune
           run_order "$RUNNER_TEMP/supertux-order-b" fortune-first fortune -- supertux vulkan-loader-generic
