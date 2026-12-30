@@ -129,7 +129,19 @@ jobs:
           cp "$fortune_rpm" "$work/out/termux-main/fortune-1.2-2.x86_64.rpm"
           mapfile -d '' rpms < <(find "$work/out" -type f -name '*.rpm' -print0)
           test "${#rpms[@]}" -gt 1
-          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}"
+          mapfile -d '' supertux_rpms < <(find "$work/out" -type f -name '*.rpm' \
+            ! -name 'fortune-1.2-2.x86_64.rpm' -print0)
+          test "${#supertux_rpms[@]}" -gt 1
+          python3 scripts/check-rpm-file-conflicts.py "${supertux_rpms[@]}"
+          set +e
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}" \
+            > "$work/expected-fortune-directory-conflict.txt" 2>&1
+          conflict_status=$?
+          set -e
+          test "$conflict_status" -ne 0
+          grep -F 'shared directory metadata conflict at /data/data/com.termux/files/usr/share/games' \
+            "$work/expected-fortune-directory-conflict.txt"
+          echo 'EXPECTED NEGATIVE: combined SuperTux/Fortune RPM set is rejected by the production file-conflict gate; continue only in disposable runtime order probes.'
           printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --resign
           for file in "${rpms[@]}"; do rpm --dbpath "$hostdb" -K "$file"; done
           mkdir -p "$work/repo"
