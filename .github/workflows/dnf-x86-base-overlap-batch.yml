@@ -1,0 +1,473 @@
+name: DNF x86 base overlap batch
+
+on:
+  push:
+    branches:
+      - qualify/x86-coinstall-persist-2026-12-29
+    paths:
+      - .github/workflows/dnf-x86-base-overlap-batch.yml
+      - scripts/prepare-termux-base-overlap-batch.py
+      - tests/test_prepare_termux_base_overlap_batch.py
+      - scripts/collect-signed-termux-apt-indexes.py
+      - scripts/inventory-termux-base-overlap.py
+      - scripts/termux-apt-source-canary.py
+      - scripts/termux-apt-to-rpm.py
+      - scripts/plan-termux-rpm-baseline-registration.py
+      - scripts/verify-rpm-runtime-baseline.py
+      - config/termux-apt-sources.json
+      - config/termux-bootstrap-owned-directories-x86_64.txt
+      - config/qualifications/x86-319-signed-identities/**
+      - tests/test_inventory_termux_base_overlap.py
+      - tests/test_verify_rpm_runtime_baseline.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-remaining-overlaps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_WRAPPER_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+      PRIOR_MANIFEST_SHA256: dce272dddb3797ceab6d5650b3a940f4b7f487f706914d3d7abbdcbb5bfb71c1
+      PRIOR_CATALOG_SIGNER_FINGERPRINT: A7D91AADCFCDAE25D636B997B05DAAA44F6431AA
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install conversion and runtime tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg jq sqlite3 unzip curl ca-certificates \
+            libtalloc-dev pkg-config libarchive-tools xz-utils python3 python3-rpm
+
+      - name: Verify retained catalog identities and fetch signed source indexes
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/base-overlap-batch"
+          mkdir -p "$out/prior-catalog" "$out/source-inrelease"
+          cp config/qualifications/x86-319-signed-identities/{manifest.json,manifest.json.asc,public-key.asc,signer-fingerprint.txt} \
+            "$out/prior-catalog/"
+          printf '%s  %s\n' "$PRIOR_MANIFEST_SHA256" "$out/prior-catalog/manifest.json" | sha256sum --check
+          test "$(cat "$out/prior-catalog/signer-fingerprint.txt")" = "$PRIOR_CATALOG_SIGNER_FINGERPRINT"
+          gnupghome="$RUNNER_TEMP/prior-catalog-gnupg"
+          install -d -m 700 "$gnupghome"
+          GNUPGHOME="$gnupghome" gpg --batch --import "$out/prior-catalog/public-key.asc"
+          test "$(GNUPGHOME="$gnupghome" gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')" = "$PRIOR_CATALOG_SIGNER_FINGERPRINT"
+          GNUPGHOME="$gnupghome" gpg --batch --verify "$out/prior-catalog/manifest.json.asc" "$out/prior-catalog/manifest.json"
+          python3 scripts/collect-signed-termux-apt-indexes.py --arch x86_64 \
+            --output "$out/signed-source-indexes.json" --evidence-dir "$out/source-inrelease"
+
+      - name: Check out pinned Termux Runtime PRoot
+        uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+
+      - name: Build and evaluate remaining exact overlaps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/base-overlap-batch"
+          bootstrap_outer="$RUNNER_TEMP/bootstrap-x86-overlap.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$bootstrap_outer"
+          printf '%s  %s\n' "$BOOTSTRAP_WRAPPER_SHA256" "$bootstrap_outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bootstrap-x86-overlap"
+          unzip -q "$bootstrap_outer" -d "$RUNNER_TEMP/bootstrap-x86-overlap"
+          bootstrap_archive="$(find "$RUNNER_TEMP/bootstrap-x86-overlap" -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$bootstrap_archive"
+          printf '%s  %s\n' "$BOOTSTRAP_INNER_SHA256" "$bootstrap_archive" | sha256sum --check
+
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/base-overlap-runtime"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$bootstrap_archive" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          printf '%s  %s\n' "$BOOTSTRAP_RPMDB_SHA256" "$prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Status}\n' > "$out/dpkg-packages.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            dpkg-query -W -f="\${Package}\t\${Version}\t\${Architecture}\t\${Status}\n" |
+            while IFS="$(printf "\t")" read -r name version arch status; do
+              [ "$status" = "install ok installed" ] || continue
+              dpkg-query -L "$name" | while IFS= read -r path; do
+                [ -n "$path" ] || continue
+                if [ -L "$path" ]; then kind=symlink
+                elif [ -d "$path" ]; then kind=directory
+                elif [ -f "$path" ]; then kind=regular
+                elif [ -e "$path" ]; then kind=other
+                else kind=absent; fi
+                printf "%s\t%s\t%s\t%s\t%s\n" "$name" "$version" "$arch" "$path" "$kind"
+              done
+            done
+          ' > "$out/dpkg-files.tsv"
+          test -s "$out/dpkg-files.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\n' \
+            | awk -F '\t' '$1!="gpg-pubkey"' > "$out/rpm-packages.tsv"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+            rpm -qa --qf "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n" |
+            while IFS= read -r nevra; do
+              case "$nevra" in gpg-pubkey-*) continue ;; esac
+              rpm -ql "$nevra" | while IFS= read -r path; do
+                [ -n "$path" ] && printf "%s\t%s\n" "$nevra" "$path"
+              done
+            done
+          ' > "$out/rpm-files.tsv"
+          python3 scripts/inventory-termux-base-overlap.py \
+            --dpkg-packages "$out/dpkg-packages.tsv" --dpkg-files "$out/dpkg-files.tsv" \
+            --rpm-packages "$out/rpm-packages.tsv" --rpm-files "$out/rpm-files.tsv" \
+            --signed-indexes "$out/signed-source-indexes.json" \
+            --prior-manifest "$out/prior-catalog/manifest.json" \
+            --prior-manifest-sha256 "$PRIOR_MANIFEST_SHA256" \
+            --expected-prior-package-count 319 --output "$out/base-overlap-inventory.json" \
+            | tee "$out/base-overlap-summary.txt"
+          python3 scripts/prepare-termux-base-overlap-batch.py \
+            "$out/base-overlap-inventory.json" "$out/signed-source-indexes.json" \
+            "$out/batch-plan.json" | tee "$out/batch-plan-summary.txt"
+          mkdir -p "$out/debs" "$out/rpms" "$out/package-inputs" "$out/package-paths"
+          python3 - "$out/batch-plan.json" "$out/signed-source-indexes.json" "$out" <<'PY'
+          import hashlib, importlib.machinery, json, sys
+          from pathlib import Path
+          root=Path.cwd(); plan=json.load(open(sys.argv[1])); indexes=json.load(open(sys.argv[2])); out=Path(sys.argv[3])
+          source_cfgs=json.loads((root/'config/termux-apt-sources.json').read_text())['sources']
+          canary=importlib.machinery.SourceFileLoader('canary',str(root/'scripts/termux-apt-source-canary.py')).load_module()
+          converter=importlib.machinery.SourceFileLoader('converter',str(root/'scripts/termux-apt-to-rpm.py')).load_module()
+          verified={x['source']:x for x in indexes['source_results'] if x['state']=='verified'}
+          rows=[]; conversion_holds=[]
+          for candidate in plan['candidates']:
+            source=verified.get(candidate['source'])
+            if not source or source['index_sha256'] != candidate['index_sha256'] or source['inrelease_sha256'] != candidate['inrelease_sha256']:
+              conversion_holds.append({'name':candidate['name'],'reason':'signed source identity changed inside batch plan'})
+              continue
+            signed_rows=[p for p in source['packages'] if p['name']==candidate['name'] and p['version']==candidate['version'] and p['architecture']==candidate['architecture']]
+            if len(signed_rows)!=1 or signed_rows[0]['sha256']!=candidate['sha256'] or signed_rows[0]['filename']!=candidate['filename']:
+              conversion_holds.append({'name':candidate['name'],'reason':'signed package row changed or is ambiguous'})
+              continue
+            try:
+              p=signed_rows[0]; data=canary.fetch(source_cfgs[candidate['source']]['base_url'].rstrip('/')+'/'+p['filename'])
+              if len(data)!=p['size'] or hashlib.sha256(data).hexdigest()!=p['sha256']:
+                raise ValueError('fetched DEB bytes differ from signed index')
+              deb=out/'debs'/Path(p['filename']).name; deb.write_bytes(data)
+              package={'Package':p['name'],'Version':p['version'],'Architecture':p['architecture'],
+                       'Filename':p['filename'],'SHA256':p['sha256'],'Size':str(p['size'])}
+              rpm=converter.write_rpm(package,deb,out/'rpms',out/'work'/candidate['name'],'x86_64')
+              rpm_nevra=__import__('subprocess').check_output(['rpm','-qp','--qf','%{NAME}|%{VERSION}|%{ARCH}',str(rpm)],text=True).strip()
+              if rpm_nevra != f"{p['name']}|{p['version']}|{'noarch' if p['architecture']=='all' else p['architecture']}":
+                raise ValueError(f"converted RPM identity differs: {rpm_nevra}")
+              source_inputs={'source':candidate['source'],'key_fingerprint':source['key_fingerprint'],
+                'inrelease_sha256':source['inrelease_sha256'],'index_sha256':source['index_sha256'],
+                'index_size':source['index_size'],'packages':{p['name']:p}}
+              input_path=out/'package-inputs'/f"{p['name']}.json"
+              input_path.write_text(json.dumps(source_inputs,sort_keys=True,indent=2)+'\n')
+              (out/'package-paths'/f"{p['name']}.rpm-paths.txt").write_text(
+                __import__('subprocess').check_output(['rpm','-qpl',str(rpm)],text=True))
+              rows.append({'name':p['name'],'version':p['version'],'architecture':p['architecture'],
+                'source':candidate['source'],'source_deb_sha256':p['sha256'],
+                'inrelease_sha256':source['inrelease_sha256'],'index_sha256':source['index_sha256'],
+                'rpm_filename':rpm.name,'rpm_sha256':hashlib.sha256(rpm.read_bytes()).hexdigest(),
+                'rpm_nevra':rpm_nevra})
+              print(f"built source-bound RPM {p['name']} {p['version']} {p['architecture']} {p['sha256']} -> {rpm.name}")
+            except Exception as error:
+              conversion_holds.append({'name':candidate['name'],'reason':str(error)})
+              print(f"held source candidate {candidate['name']}: {error}")
+          (out/'built-rpm-identities.json').write_text(json.dumps(rows,sort_keys=True,indent=2)+'\n')
+          (out/'conversion-holds.json').write_text(json.dumps(conversion_holds,sort_keys=True,indent=2)+'\n')
+          PY
+          gpg --batch --passphrase '' --quick-generate-key \
+            'DNF x86 base overlap batch qualification <qualification@invalid>' rsa2048 sign 1d
+          signer_fingerprint="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$signer_fingerprint"
+          gpg --batch --armor --export "$signer_fingerprint" > "$out/rpm-public.asc"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$signer_fingerprint" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          rpm_db="$RUNNER_TEMP/batch-signature-db"
+          mkdir -p "$rpm_db"
+          rpm --dbpath "$rpm_db" --initdb
+          rpm --dbpath "$rpm_db" --import "$out/rpm-public.asc"
+          while IFS= read -r rpm_file; do
+            [ -n "$rpm_file" ] || continue
+            rpm --addsign "$rpm_file"
+            signature_check="$out/$(basename "$rpm_file").signature.txt"
+            rpm --dbpath "$rpm_db" -K "$rpm_file" | tee "$signature_check"
+            grep -F 'digests signatures OK' "$signature_check" >/dev/null
+            cat "$signature_check" >> "$out/rpm-signature-checks.txt"
+            rpm -qp --scripts "$rpm_file" > "$out/$(basename "$rpm_file").scriptlets.txt"
+          done < <(find "$out/rpms" -maxdepth 1 -name '*.rpm' -print | LC_ALL=C sort)
+          printf '%s\n' "$signer_fingerprint" > "$out/rpm-signer-fingerprint.txt"
+          python3 - "$out" "$signer_fingerprint" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          out=Path(sys.argv[1]); signer=sys.argv[2]; p=out/'built-rpm-identities.json'; rows=json.loads(p.read_text())
+          for row in rows:
+            rpm=out/'rpms'/row['rpm_filename']
+            row['unsigned_rpm_sha256']=row.pop('rpm_sha256')
+            row['rpm_sha256']=hashlib.sha256(rpm.read_bytes()).hexdigest()
+            row['rpm_signer_fingerprint']=signer
+          p.write_text(json.dumps(rows,sort_keys=True,indent=2)+'\n')
+          PY
+          (cd "$out" && find . -type f ! -name STAGE_SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > STAGE_SHA256SUMS)
+
+          # The package bytes and exact source rows are checksummed before
+          # the guest transaction so a later runtime refusal stays auditable.
+          echo "batch staging complete: $(jq -r '.candidate_count' "$out/batch-plan.json") candidates; signer $signer_fingerprint"
+
+          # Snapshot all selected DPKG identities and source payload paths.
+          # The planner remains the only authority allowed to mark one eligible.
+          declare -A names=()
+          mapfile -t rpm_files < <(find "$out/rpms" -maxdepth 1 -name '*.rpm' -print | LC_ALL=C sort)
+          eligible=()
+          mapfile -t held < <(jq -r '.holds[]? | "\(.name): \(.reason)"' "$out/batch-plan.json")
+          mapfile -t conversion_holds < <(jq -r '.[]? | "\(.name): \(.reason)"' "$out/conversion-holds.json")
+          held+=("${conversion_holds[@]}")
+          for rpm_file in "${rpm_files[@]}"; do
+            name="$(rpm -qp --qf '%{NAME}' "$rpm_file")"
+            version="$(rpm -qp --qf '%{VERSION}' "$rpm_file")"
+            arch="$(rpm -qp --qf '%{ARCH}' "$rpm_file")"
+            source_inputs="$out/package-inputs/$name.json"
+            scriptlets="$out/$(basename "$rpm_file").scriptlets.txt"
+            paths_file="$out/package-paths/$name.rpm-paths.txt"
+            awk -F '\t' -v n="$name" -v v="$version" -v a="$( [ "$arch" = noarch ] && echo all || echo "$arch" )" \
+              '$1==n && $2==v && $3==a && $4=="install ok installed" {print; count++} END {if(count!=1) exit 1}' \
+              "$out/dpkg-packages.tsv" > "$out/$name.dpkg-record.tsv"
+            awk -F '\t' -v n="$name" -v v="$version" -v a="$( [ "$arch" = noarch ] && echo all || echo "$arch" )" \
+              '$1==n && $2==v && $3==a {print $4}' "$out/dpkg-files.tsv" | LC_ALL=C sort -u > "$out/$name.dpkg-paths.txt"
+            test -s "$out/$name.dpkg-paths.txt"
+            mapfile -t package_paths < "$paths_file"
+            snapshot="$out/$name.path-snapshot.tsv"
+            owners="$out/$name.rpm-owners.tsv"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+              for p do
+                if [ -L "$p" ]; then state="symlink:$(stat -c "%a:%u:%g" -- "$p"):$(readlink -- "$p")"
+                elif [ -f "$p" ]; then state="file:$(stat -c "%a:%u:%g" -- "$p"):$(sha256sum "$p" | cut -d" " -f1)"
+                elif [ -d "$p" ]; then state="directory:$(stat -c "%a:%u:%g" -- "$p")"
+                elif [ -e "$p" ]; then state="other:$(stat -c "%F:%a:%u:%g" -- "$p")"
+                else state=absent; fi
+                printf "%s\t%s\n" "$p" "$state"
+              done
+            ' sh "${package_paths[@]}" > "$snapshot"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+              for p do
+                if owner=$(rpm -qf --qf "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n" "$p" 2>&1); then
+                  printf "%s\towned\t%s\n" "$p" "$owner"
+                else printf "%s\tunowned\t%s\n" "$p" "$owner"; fi
+              done
+            ' sh "${package_paths[@]}" > "$owners"
+            signature_report="$out/$(basename "$rpm_file").signature.txt"
+            rpm --dbpath "$rpm_db" -K "$rpm_file" > "$signature_report" 2>&1
+            if ! grep -Fq 'digests signatures OK' "$signature_report"; then
+              held+=("$name: signature not verified")
+              continue
+            fi
+            report="$out/$name.plan.json"
+            installed_nevras="$out/$name.installed-nevras.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+              | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$installed_nevras"
+            set +e
+            RPM_DB_PATH="$rpm_db" python3 scripts/plan-termux-rpm-baseline-registration.py \
+              "$rpm_file" "$snapshot" 10001 10001 \
+              --source-inputs "$source_inputs" --source-name "$(jq -r --arg n "$name" '.candidates[] | select(.name==$n) | .source' "$out/batch-plan.json")" \
+              --source-key-fingerprint "$(jq -r --arg n "$name" '.candidates[] | select(.name==$n) | .source_key_fingerprint' "$out/batch-plan.json")" \
+              --expected-deb-sha256 "$(jq -r --arg n "$name" '.candidates[] | select(.name==$n) | .sha256' "$out/batch-plan.json")" \
+              --expected-release 0 --dpkg-record "$out/$name.dpkg-record.tsv" \
+              --dpkg-file-list "$out/$name.dpkg-paths.txt" --rpm-owners "$owners" \
+              --installed-nevras "$installed_nevras" \
+              --rootfs "$rootfs" --scriptlets-report "$scriptlets" --signature-report "$signature_report" \
+              --rpm-signer-fingerprint "$signer_fingerprint" --report "$report" \
+              > "$out/$name.plan.log" 2>&1
+            plan_status=$?
+            set -e
+            if [ "$plan_status" -eq 0 ] && jq -e '.status=="eligible" and .registration_allowed==true and .writes_performed==false' "$report" >/dev/null; then
+              eligible+=("$rpm_file")
+              names["$name"]=1
+              echo "eligible exact payload: $name $version $arch; no planner writes"
+            else
+              held+=("$name: $(jq -r '.errors | join("; ")' "$report" 2>/dev/null || cat "$out/$name.plan.log")")
+              echo "held by fail-closed planner: $name"
+            fi
+          done
+          printf '%s\n' "${held[@]:-}" > "$out/held-candidates.txt"
+          printf '%s\n' "${eligible[@]:-}" > "$out/eligible-rpms.txt"
+
+          # Detect any shared RPM header path within this transaction before
+          # touching the guest RPMDB; collisions hold both packages.
+          python3 - "$out" "${eligible[@]}" <<'PY'
+          from pathlib import Path
+          import subprocess, sys
+          out=Path(sys.argv[1]); files=[Path(x) for x in sys.argv[2:]]
+          by_path={}; conflicts=set()
+          for rpm in files:
+            name=subprocess.check_output(['rpm','-qp','--qf','%{NAME}',str(rpm)],text=True).strip()
+            paths=set((out/'package-paths'/f'{name}.rpm-paths.txt').read_text().splitlines())
+            for path in paths:
+              if path in by_path:
+                conflicts.add(name); conflicts.add(by_path[path])
+                with (out/'candidate-path-conflicts.tsv').open('a') as f: f.write(f'{path}\t{by_path[path]}\t{name}\n')
+              else: by_path[path]=name
+          if conflicts:
+            (out/'batch-conflict-holds.txt').write_text('\n'.join(sorted(conflicts))+'\n')
+            print('cross-candidate RPM path conflicts; no package will be registered: '+', '.join(sorted(conflicts)))
+            raise SystemExit(12)
+          (out/'batch-conflict-holds.txt').write_text('none\n')
+          print(f'cross-candidate RPM path conflict scan: clear for {len(files)} candidates')
+          PY
+
+          # Import the ephemeral key before the snapshot; the public-key row
+          # is deliberately excluded from normalized package inventory.
+          if [ "${#eligible[@]}" -gt 0 ]; then
+            for rpm_file in "${eligible[@]}"; do cp "$rpm_file" "$prefix/tmp/"; done
+            cp "$out/rpm-public.asc" "$prefix/tmp/"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              rpm --import /data/data/com.termux/files/usr/tmp/rpm-public.asc
+          fi
+          before_nevras="$out/nevras-before-batch.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$before_nevras"
+          sqlite3 "$prefix/var/lib/rpm/rpmdb.sqlite" 'PRAGMA integrity_check;' \
+            > "$out/rpmdb-integrity-before.txt"
+          grep -Fx ok "$out/rpmdb-integrity-before.txt"
+          if [ "${#eligible[@]}" -gt 0 ]; then
+            guest_rpms=()
+            for rpm_file in "${eligible[@]}"; do guest_rpms+=("/data/data/com.termux/files/usr/tmp/$(basename "$rpm_file")"); done
+            set +e
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              rpm -ivh --test --justdb --noscripts "${guest_rpms[@]}" \
+              > "$out/rpmdb-batch-transaction-test.txt" 2>&1
+            transaction_test_status=$?
+            set -e
+            printf '%s\n' "$transaction_test_status" > "$out/rpmdb-batch-transaction-test-status.txt"
+            if [ "$transaction_test_status" -ne 0 ]; then
+              echo 'RPM dependency/transaction test rejected the complete eligible batch; no registration executed' \
+                | tee "$out/rpmdb-batch-transaction-outcome.txt"
+              held+=("batch: rpm transaction dependency test failed; registration not attempted")
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+                --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+                | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/nevras-after-rejected-test.txt"
+              diff -u "$before_nevras" "$out/nevras-after-rejected-test.txt"
+            else
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+                rpm -ivh --justdb --noscripts "${guest_rpms[@]}" | tee "$out/rpmdb-batch-register.txt"
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+                --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+                | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/nevras-after-batch-register.txt"
+              expected_nevras="$RUNNER_TEMP/expected-nevras.txt"
+              cp "$before_nevras" "$expected_nevras"
+              for rpm_file in "${eligible[@]}"; do rpm -qp --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "$rpm_file" >> "$expected_nevras"; done
+              LC_ALL=C sort -u "$expected_nevras" -o "$expected_nevras"
+              diff -u "$expected_nevras" "$out/nevras-after-batch-register.txt"
+              for rpm_file in "${eligible[@]}"; do
+                name="$(rpm -qp --qf '%{NAME}' "$rpm_file")"
+                mapfile -t paths < "$out/package-paths/$name.rpm-paths.txt"
+                TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+                  for p do
+                    if [ -L "$p" ]; then state="symlink:$(stat -c "%a:%u:%g" -- "$p"):$(readlink -- "$p")"
+                    elif [ -f "$p" ]; then state="file:$(stat -c "%a:%u:%g" -- "$p"):$(sha256sum "$p" | cut -d" " -f1)"
+                    elif [ -d "$p" ]; then state="directory:$(stat -c "%a:%u:%g" -- "$p")"
+                    elif [ -e "$p" ]; then state="other:$(stat -c "%F:%a:%u:%g" -- "$p")"
+                    else state=absent; fi
+                    printf "%s\t%s\n" "$p" "$state"
+                  done
+                ' sh "${paths[@]}" > "$out/$name.paths-after-register.tsv"
+                diff -u "$out/$name.path-snapshot.tsv" "$out/$name.paths-after-register.tsv"
+                TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+                  for p do
+                    owner=$(rpm -qf --qf "%{NAME}\n" "$p" 2>/dev/null) || { printf "%s\tunowned\n" "$p"; continue; }
+                    printf "%s\t%s\n" "$p" "$owner"
+                  done
+                ' sh "${paths[@]}" > "$out/$name.owners-after-register.tsv"
+                if grep -F $'\tunowned' "$out/$name.owners-after-register.tsv"; then
+                  echo "registration did not record every $name payload path" >&2; exit 1
+                fi
+              done
+              guest_names=()
+              for rpm_file in "${eligible[@]}"; do guest_names+=("$(rpm -qp --qf '%{NAME}' "$rpm_file")"); done
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+                rpm -e --justdb --noscripts "${guest_names[@]}" | tee "$out/rpmdb-batch-erase.txt"
+              TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+                --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+                | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/nevras-after-batch-erase.txt"
+              diff -u "$before_nevras" "$out/nevras-after-batch-erase.txt"
+              for rpm_file in "${eligible[@]}"; do
+                name="$(rpm -qp --qf '%{NAME}' "$rpm_file")"
+                mapfile -t paths < "$out/package-paths/$name.rpm-paths.txt"
+                TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+                  for p do
+                    if [ -L "$p" ]; then state="symlink:$(stat -c "%a:%u:%g" -- "$p"):$(readlink -- "$p")"
+                    elif [ -f "$p" ]; then state="file:$(stat -c "%a:%u:%g" -- "$p"):$(sha256sum "$p" | cut -d" " -f1)"
+                    elif [ -d "$p" ]; then state="directory:$(stat -c "%a:%u:%g" -- "$p")"
+                    elif [ -e "$p" ]; then state="other:$(stat -c "%F:%a:%u:%g" -- "$p")"
+                    else state=absent; fi
+                    printf "%s\t%s\n" "$p" "$state"
+                  done
+                ' sh "${paths[@]}" > "$out/$name.paths-after-erase.tsv"
+                diff -u "$out/$name.path-snapshot.tsv" "$out/$name.paths-after-erase.tsv"
+                TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c '
+                  for p do
+                    if owner=$(rpm -qf --qf "%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n" "$p" 2>&1); then
+                      printf "%s\towned\t%s\n" "$p" "$owner"
+                    else printf "%s\tunowned\t%s\n" "$p" "$owner"; fi
+                  done
+                ' sh "${paths[@]}" > "$out/$name.owners-after-erase.tsv"
+                diff -u "$out/$name.rpm-owners.tsv" "$out/$name.owners-after-erase.tsv"
+              done
+              sqlite3 "$prefix/var/lib/rpm/rpmdb.sqlite" 'PRAGMA integrity_check;' \
+                > "$out/rpmdb-integrity-after-erase.txt"
+              grep -Fx ok "$out/rpmdb-integrity-after-erase.txt"
+              echo 'RPMDB batch test/register/erase passed; normalized NEVRAs, RPMDB integrity, owners, and every candidate path restored' \
+                | tee "$out/rpmdb-batch-transaction-outcome.txt"
+            fi
+          else
+            echo 'No exact candidate passed the planner; no RPMDB registration attempted' \
+              | tee "$out/rpmdb-batch-transaction-outcome.txt"
+          fi
+          printf '%s\n' "${held[@]:-}" > "$out/held-candidates.txt"
+          python3 - "$out" "${#eligible[@]}" <<'PY'
+          import json,sys
+          from pathlib import Path
+          out=Path(sys.argv[1]); eligible=int(sys.argv[2])
+          plan=json.load(open(out/'batch-plan.json'))
+          built=json.load(open(out/'built-rpm-identities.json'))
+          holds=json.load(open(out/'conversion-holds.json'))
+          plans=[]
+          for p in out.glob('*.plan.json'):
+            data=json.load(open(p)); plans.append({'name':data['dpkg_identity']['name'],'status':data['status'],'error_count':data['error_count']})
+          held=[x for x in (out/'held-candidates.txt').read_text().splitlines() if x]
+          summary={'expected_names':plan['expected_remaining_names'],'candidate_count':plan['candidate_count'],
+            'inventory_holds':plan['holds'],'built_signed_rpm_count':len(built),
+            'conversion_holds':holds,'planner_results':sorted(plans,key=lambda x:x['name']),
+            'eligible_count':eligible,'held_count':len(held),'held_reasons':held,
+            'transaction_outcome':(out/'rpmdb-batch-transaction-outcome.txt').read_text().strip(),
+            'catalog_rows_not_processed':True,'full_catalog_claim':False}
+          (out/'qualification-summary.json').write_text(json.dumps(summary,sort_keys=True,indent=2)+'\n')
+          print(f"batch summary: identities={plan['candidate_count']}; signed RPMs={len(built)}; planner reports={len(plans)}; eligible={eligible}; holds={len(held)}")
+          PY
+          (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          if [ -s "$out/held-candidates.txt" ]; then
+            echo 'one or more expected identities were held by fail-closed source, payload, conflict, or RPM transaction checks' >&2
+            cat "$out/held-candidates.txt" >&2
+            exit 1
+          fi
+
+      - name: Preserve batch evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x86-base-overlap-batch-${{ github.run_id }}
+          path: ${{ runner.temp }}/base-overlap-batch
+          if-no-files-found: warn
+          retention-days: 14
