@@ -37,6 +37,7 @@ jobs:
           sudo apt-get install -y rpm gpg dpkg file gzip zip unzip jq curl ca-certificates \
             python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools \
             createrepo-c
+          python3 -m unittest tests.test_mkrepo_richdeps -v
       - name: Convert the exact signed SuperTux dependency closure
         run: |
           set -euo pipefail
@@ -194,10 +195,18 @@ jobs:
           print(text,end='')
           if not any(row['name']=='vulkan-loader-generic' for row in rows):
             raise SystemExit('signed primary XML has no vulkan-loader-generic provider record')
+          loader=next((row for row in rows if row['name']=='vulkan-loader'),None)
+          expected='(vulkan-loader-generic or vulkan-loader-android)'
+          if loader is None or not any(entry.get('name')==expected for entry in loader['requires']):
+            raise SystemExit(f'RPM-MD did not preserve the exact rich requirement {expected!r}: {loader}')
+          print(f'PASS: RPM-MD preserves rich requirement {expected}')
           PY
           loader_rpm="$(find "$work/out/termux-main" -maxdepth 1 -type f -name 'vulkan-loader-0.0.3-0.noarch.rpm' -print -quit)"
           generic_rpm="$(find "$work/out/termux-main" -maxdepth 1 -type f -name 'vulkan-loader-generic-*.rpm' -print -quit)"
           test -n "$loader_rpm" && test -n "$generic_rpm"
+          rich_header="$(rpm --dbpath "$hostdb" -qp --requires "$loader_rpm" | grep -F '(vulkan-loader-generic or vulkan-loader-android)')"
+          test "$rich_header" = '(vulkan-loader-generic or vulkan-loader-android)'
+          printf 'RPM header rich requirement: %s\n' "$rich_header"
           {
             echo '### RPM rich dependency tags';
             rpm --querytags | grep -i rich || true;
@@ -310,9 +319,12 @@ jobs:
             | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/supertux-nevra-before.txt"
           runtime_run "$store" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
             | tee "$RUNNER_TEMP/supertux-games-before.txt"
-          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install supertux vulkan-loader-generic \
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install supertux \
             2>&1 | tee "$RUNNER_TEMP/supertux-install.txt"
-          runtime_run "$store" /data/data/com.termux/files/usr/bin/supertux --version \
+          runtime_run "$store" rpm -q vulkan-loader-generic | tee "$RUNNER_TEMP/supertux-selected-vulkan-provider.txt"
+          tux_bin="$(runtime_run "$store" rpm -ql supertux | awk '$0 ~ /\/supertux2?$/ {print; found++} END {if(found!=1) exit 1}')"
+          printf '%s\n' "$tux_bin" | tee "$RUNNER_TEMP/supertux-executable-path.txt"
+          runtime_run "$store" "$tux_bin" --version \
             | tee "$RUNNER_TEMP/supertux-execution.txt"
           runtime_run "$store" sh -c 'test -x /data/data/com.termux/files/usr/bin/supertux && test -d /data/data/com.termux/files/usr/share/games/supertux && find /data/data/com.termux/files/usr/share/games/supertux -type f -print -quit | grep -q .' \
             | tee "$RUNNER_TEMP/supertux-data-path-check.txt"
