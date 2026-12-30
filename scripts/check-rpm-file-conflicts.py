@@ -114,7 +114,9 @@ def read_rpm(path: Path) -> tuple[str, list[FileEntry]]:
     links = values(rpm.RPMTAG_FILELINKTOS)
     users = values(rpm.RPMTAG_FILEUSERNAME)
     groups = values(rpm.RPMTAG_FILEGROUPNAME)
-    if not paths or any(len(items) != len(paths) for items in (modes, digests, links, users, groups)):
+    # Empty transitional/meta packages can validly carry no file tags;
+    # inconsistent partial metadata for a non-empty payload still fails.
+    if any(len(items) != len(paths) for items in (modes, digests, links, users, groups)):
         raise ConflictError(f"incomplete file metadata in {path}")
     digest_algo = header[rpm.RPMTAG_FILEDIGESTALGO] or 0
     package = f"{header[rpm.RPMTAG_NAME]}-{header[rpm.RPMTAG_VERSION]}-{header[rpm.RPMTAG_RELEASE]} ({path.name})"

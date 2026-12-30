@@ -489,6 +489,10 @@ class RPMFileConflictTests(unittest.TestCase):
         ))
         self.assertEqual((dirs, identical), ([], 0))
 
+    def test_empty_transitional_package_has_valid_empty_file_roster(self):
+        dirs, identical = file_conflicts.check_conflicts((("pyunbound-meta", []),))
+        self.assertEqual((dirs, identical), ([], 0))
+
     def test_header_reader_uses_the_rpm_database_selected_by_the_workflow(self):
         tags = {
             1: "fixture", 2: "1", 3: "1", 4: ["/prefix/bin/fixture"],
@@ -518,6 +522,25 @@ class RPMFileConflictTests(unittest.TestCase):
         self.assertIn("fixture-1-1", package)
         self.assertEqual(len(entries), 1)
         self.assertEqual(macros, [("_dbpath", str(home / "rpmdb"))])
+
+    def test_header_reader_accepts_empty_transitional_package(self):
+        tags = {1: "pyunbound", 2: "1.26.3", 3: "1", 4: [], 5: [], 6: [],
+                7: [], 8: [], 9: [], 10: 8}
+        class TransactionSet:
+            def hdrFromFdno(self, fd): return tags
+        fake_rpm = SimpleNamespace(
+            RPMTAG_NAME=1, RPMTAG_VERSION=2, RPMTAG_RELEASE=3, RPMTAG_FILENAMES=4,
+            RPMTAG_FILEMODES=5, RPMTAG_FILEDIGESTS=6, RPMTAG_FILELINKTOS=7,
+            RPMTAG_FILEUSERNAME=8, RPMTAG_FILEGROUPNAME=9, RPMTAG_FILEDIGESTALGO=10,
+            error=Exception, TransactionSet=TransactionSet, addMacro=lambda *_: None,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "pyunbound.rpm"
+            path.write_bytes(b"fixture")
+            with patch.dict(sys.modules, {"rpm": fake_rpm}):
+                package, entries = file_conflicts.read_rpm(path)
+        self.assertIn("pyunbound-1.26.3-1", package)
+        self.assertEqual(entries, [])
 
     def test_identical_regular_file_is_allowed(self):
         left = self.file("/prefix/lib/shared.so", 0o100644, digest="abc")

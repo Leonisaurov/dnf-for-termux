@@ -48,7 +48,9 @@ def read_rpm(path: Path) -> tuple[str, list[tuple[str, int, str, str]]]:
     modes = tag_values(header[rpm.RPMTAG_FILEMODES])
     users = tag_values(header[rpm.RPMTAG_FILEUSERNAME])
     groups = tag_values(header[rpm.RPMTAG_FILEGROUPNAME])
-    if not names or any(len(v) != len(names) for v in (modes, users, groups)):
+    # Empty transitional/meta packages legitimately have no file tags. A
+    # partially populated file list remains a hard error.
+    if any(len(v) != len(names) for v in (modes, users, groups)):
         raise RuntimeError(f"incomplete RPM file metadata: {path}")
     package = f"{header[rpm.RPMTAG_NAME]}-{header[rpm.RPMTAG_VERSION]}-{header[rpm.RPMTAG_RELEASE]}.{header[rpm.RPMTAG_ARCH]}"
     return package, [(str(n), int(m), str(u), str(g)) for n, m, u, g in zip(names, modes, users, groups)]
