@@ -193,10 +193,20 @@ def seed_lanes(inventory_path: Path, lane_manifest_path: Path, lanes_dir: Path,
         (checkpoint_root / f"{lane_id}.json").write_text(
             json.dumps(checkpoint, indent=2, sort_keys=True) + "\n")
         lane_reports.append({"lane_id": lane_id, "reused_package_count": len(packages)})
-    expected_current = set(inventory.get("verified_prior_conversion_keys", []))
+    inventory_prior = set(inventory.get("verified_prior_conversion_keys", []))
+    selected_lane_keys = {conversion for lane in manifest.get("lanes", [])
+                          for conversion in lane.get("conversion_keys", [])}
+    expected_current = selected_lane_keys & set(prior_keys)
+    if not expected_current.issubset(inventory_prior):
+        raise ValueError("selected lane references prior cache keys absent from the verified current inventory")
     if not expected_current.issubset(reused_global):
-        raise ValueError(f"current plan/cache prior reuse mismatch: {len(expected_current-reused_global)} missing")
+        raise ValueError(f"selected lane prior reuse mismatch: {len(expected_current-reused_global)} missing")
+    if reused_global != expected_current:
+        raise ValueError(f"seeded lane prior reuse differs from exact selected keys: "
+                         f"{len(reused_global-expected_current)} unexpected")
     report = {"prior_verified_conversion_keys": len(expected_current),
+              "all_inventory_prior_keys": len(inventory_prior),
+              "unselected_inventory_prior_keys": len(inventory_prior - selected_lane_keys),
               "lane_package_references_reused": sum(x["reused_package_count"] for x in lane_reports),
               "source_snapshot_rebound_rows": len(snapshot_rebound),
               "lanes_seeded": len(lane_reports), "lanes": lane_reports}

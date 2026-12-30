@@ -40,7 +40,9 @@ class SeedVerifiedX86ResumeTests(unittest.TestCase):
             inventory = {"arch": "x86_64", "source_registry": "registry",
                          "converter_identity": converter,
                          "pipeline_source_snapshots": {"termux-main": snapshot},
-                         "verified_prior_conversion_keys": [selected_key]}
+                         # The inventory can contain exact prior cache hits from roots
+                         # that were not chosen for this bounded conversion tranche.
+                         "verified_prior_conversion_keys": [selected_key, unrelated_key]}
             lane_id = "lane-x86_64-0123456789abcdef"
             lane = {"id": lane_id, "schedule_file": f"{lane_id}.json",
                     "conversion_keys": [selected_key]}
@@ -66,6 +68,8 @@ class SeedVerifiedX86ResumeTests(unittest.TestCase):
             cached = root / "work" / lane_id / "rpm-cache" / "termux-main" / selected_row["rpm_filename"]
             self.assertEqual(cached.read_bytes(), data)
             self.assertEqual(report["prior_verified_conversion_keys"], 1)
+            self.assertEqual(report["all_inventory_prior_keys"], 2)
+            self.assertEqual(report["unselected_inventory_prior_keys"], 1)
             self.assertEqual(report["lanes_seeded"], 1)
             self.assertNotIn(unrelated_key, checkpoint["packages"])
 
