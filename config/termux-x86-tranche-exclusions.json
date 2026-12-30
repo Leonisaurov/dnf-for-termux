@@ -58,14 +58,6 @@
       "version": "1.4.372"
     },
     {
-      "architecture": "x86_64",
-      "name": "opencl-vendor-driver",
-      "reason": "Signed source DEB records /opt as 0700, conflicting with termux-tur djstub-cross at 0755. Keep this package in a separate lane pending exact-source order and ownership qualification.",
-      "sha256": "9f5fc33f194572837003edcb2588baba546f385c1f6f63a9a36ffb66a4e98cd8",
-      "source": "termux-main",
-      "version": "0.3-2"
-    },
-    {
       "architecture": "all",
       "name": "djstub-cross",
       "reason": "Signed source DEB records /opt as 0755, conflicting with termux-main opencl-vendor-driver at 0700. Keep this package in a separate lane pending exact-source order and ownership qualification.",

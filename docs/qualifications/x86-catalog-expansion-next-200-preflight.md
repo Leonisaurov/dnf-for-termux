@@ -23,7 +23,7 @@ The scan verified the DEB directory metadata and stopped on an uncovered shared 
   termux-tur/djstub-cross 0.9-2-1 all 0755
 ```
 
-This is a real signed-source mode conflict, so both exact identities are now excluded from the co-installable tranche for separate qualification. The policy was not relaxed. The scan file in the failed job state artifact `18270605618` has SHA-256 `e7c195fd49b71f90ed743ab4e03ebaba53ca4f7cc1a16b1c00a7286fe4a3adc9`; the enclosing artifact digest is `sha256:176b7f1c5e5f7cb1fb5a37c1ad9c7e3b5642aa605c06db6dcd765c86f2616cc9`.
+This is a real signed-source mode conflict. `opencl-vendor-driver` is already part of the verified 519-row base and remains unchanged; the new exact `djstub-cross` root is excluded from this co-installable tranche. The policy was not relaxed. A first attempted exclusion of both identities was rejected because it overlapped the verified base; that attempt produced no conversion. The scan file in the failed job state artifact `18270605618` has SHA-256 `e7c195fd49b71f90ed743ab4e03ebaba53ca4f7cc1a16b1c00a7286fe4a3adc9`; the enclosing artifact digest is `sha256:176b7f1c5e5f7cb1fb5a37c1ad9c7e3b5642aa605c06db6dcd765c86f2616cc9`.
 
 ## Other current holds
 
