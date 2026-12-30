@@ -211,7 +211,7 @@ jobs:
           out={'source':source,'key_fingerprint':s['key_fingerprint'],
                'inrelease_sha256':s['inrelease_sha256'],'index_sha256':s['index_sha256'],
                'index_size':s['index_size'],'packages':{package:p}}
-          json.dump(out,open(sys.argv[4],'w'),sort_keys=True,indent=2); open(sys.argv[4],'a').write('\\n')
+          json.dump(out,open(sys.argv[4],'w'),sort_keys=True,indent=2); open(sys.argv[4],'a').write('\n')
           print(f'current signed identity and candidate provenance match: {package} {p["version"]} {p["architecture"]} {p["sha256"]}')
           PY
           candidate_sign_db="$RUNNER_TEMP/termux-licenses-signature-db"
@@ -249,7 +249,7 @@ jobs:
             done
           ' sh "${license_paths[@]}" > "$out/termux-licenses-rpm-owners.tsv"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
-            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\\n' \
+            --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | grep -v '^gpg-pubkey-' | LC_ALL=C sort > "$out/termux-licenses-installed-nevras.txt"
           set +e
           RPM_DB_PATH="$candidate_sign_db" python3 scripts/plan-termux-rpm-baseline-registration.py \
@@ -400,7 +400,7 @@ jobs:
               else printf "%s\\tunowned\\t%s\\n" "$p" "$owner"; fi
             done
           ' sh "${license_paths[@]}" > "$out/termux-licenses-rpm-owners-after-registration.tsv"
-          if grep -F $'\\tunowned\\t' "$out/termux-licenses-rpm-owners-after-registration.tsv"; then
+          if grep -F $'\tunowned\t' "$out/termux-licenses-rpm-owners-after-registration.tsv"; then
             echo 'RPMDB registration did not claim every exact termux-licenses payload path' >&2; exit 1
           fi
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -e \
