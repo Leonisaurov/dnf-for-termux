@@ -41,6 +41,10 @@ jobs:
           key_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
           test -n "$key_fpr"
           gpg --batch --armor --export "$key_fpr" > "$work/public.asc"
+          hostdb="$work/host-rpmdb"
+          install -d -m 700 "$hostdb"
+          rpm --dbpath "$hostdb" --initdb
+          rpm --dbpath "$hostdb" --import "$work/public.asc"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
           cat > "$top/SPECS/scriptlet-provider.spec" <<'EOF'
@@ -93,7 +97,7 @@ jobs:
           rpmbuild --define "_topdir $top" --define '_buildhost qualification' -bb "$top/SPECS/scriptlet-provider.spec"
           rpmbuild --define "_topdir $top" --define '_buildhost qualification' -bb "$top/SPECS/scriptlet-consumer.spec"
           find "$top/RPMS" -type f -name '*.rpm' -exec cp {} "$work/repo/" \;
-          for rpm_file in "$work/repo"/*.rpm; do rpm --addsign "$rpm_file"; rpm -K "$rpm_file"; done
+          for rpm_file in "$work/repo"/*.rpm; do rpm --resign "$rpm_file"; rpm --dbpath "$hostdb" -K "$rpm_file"; done
           cp "$work/public.asc" "$work/repo/"
           createrepo_c "$work/repo"
           gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
