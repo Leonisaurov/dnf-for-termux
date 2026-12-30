@@ -83,14 +83,74 @@ socket artifacts remain immutable and do not contain this converter fix. The
 separate D-Bus AF_UNIX `listen()` EACCES result remains unresolved; this
 provider transaction does not qualify D-Bus session IPC.
 
+## Signed companion-provider rehearsal
+
+The dedicated hosted workflow now emits a signed companion manifest alongside
+the five-RPM local repo. The manifest labels the alternatives RPM as
+`synthetic-source-derived`, records its builder and converter digests, the
+source repository/key and signed InRelease/Packages hashes, each exact source
+DEB filename/version/architecture/SHA-256, the provider NEVRA/RPM hash and
+requirements, the triggering netcat NEVRA, and its runtime closure. The helper
+contains only the real `update-alternatives` binary and reviewed support files;
+it does not ship the `dpkg` executable.
+
+CI run `52674359992`, job `163012969678`, passed at branch head
+`682c3ed69698722ab96e474fadf2dc96d3b74fc7`. Its signed candidate artifact is
+`18208478101`, SHA-256
+`275d43126967935770502788e72208486386311a522d9ade5b9f174f9b8f96bd`; the
+runtime evidence artifact is `18209970414`, SHA-256
+`daa9180fd321d28a9d7bd38f631cf2bb054e6adcff3c9175ebf72018166b612d`. The
+candidate manifest signature verified locally; all five listed RPM payload
+hashes matched. The ephemeral RPM signer fingerprint is
+`3235F1520EA5FF3E71B584162207AF159CB44ECF`; the Termux source key fingerprint
+is `CC72CF8BA7DBFA0182877D045A897D96E57CF20C`. The manifest SHA-256 is
+`fd11fc47aee7ac03045beef107132435906836989ab450b3931d84ae3f1025b4`; its
+signed source metadata hashes are InRelease
+`696ddbde0f6b4df13061ff974fa08205dfde89a63afb94788ad0df808b587fda` and
+Packages index
+`dfa3c6b63b3caf2257f50d751657999253c52c681991ae815afc5899e693ea0d`.
+
+The exact source rows retained in that manifest are:
+
+| Source package | Version | Architecture | DEB SHA-256 |
+| --- | --- | --- | --- |
+| `dpkg` | `1.22.6-5` | `x86_64` | `6a1476e19b6a76f9d093c34ef53d528948a867cbf919dbedf233d7eeb360fea9` |
+| `libbsd` | `0.12.2` | `x86_64` | `192eca142a9e91240c160cd855bf6ec7812ebcd2fbd45dd37f5d6dede2b8e48d` |
+| `libmd` | `1.3.0` | `x86_64` | `09ed2ea7bd9f27e685027165247f23477699edcafb708e685609132fa618c10d` |
+| `netcat-openbsd` | `1.239-1-0` | `x86_64` | `f2ac677be5721030b2f4538e551dfb41d875943f948a481a0db1e4f45aa461ca` |
+| `termux-licenses` | `2.2` | `all` | `a3265cd1cf7d04754f2fb683eaf5b21918263792fd714457127900c1d6d9bcd9` |
+
+The guest negative case uses the same verified signed repository with
+`dnf5 --assumeno --exclude=termux-update-alternatives --disablerepo='*'
+--enablerepo=netcat-qualification install netcat-openbsd`. DNF returned
+nonzero and reported that `netcat-openbsd` requires the provider, but the
+provider RPM “is filtered out by exclude filtering”; no package was installed.
+The following positive transaction used the unexcluded repo with
+`gpgcheck=1`, `repo_gpgcheck=1`, and `skip_if_unavailable=0`: it installed the
+five-package closure, ran the real alternatives `%post`, verified `nc`,
+`ncat`, `netcat` plus the manpage slave links and alternatives query, and ran
+the Bionic netcat executable (`usage: nc ...`). `dnf5 history undo 1`
+successfully erased all five RPMs and restored the normalized NEVRA inventory.
+The first metadata access prompted for and imported the ephemeral public key;
+DNF then loaded the signed repository. No signature check was disabled.
+
+This is a real signed, nonpublishing Bionic PRoot rehearsal of a coherent local
+companion repo, not yet a change to the production catalog planner or
+publisher. Release integration still needs a project-owned provider row in
+the normal source planning/state path, with the same provenance fields and
+the exact changed converter identity. The 319-row older cache remains
+incompatible and was not reused or relabeled. No full catalog tranche was
+rebuilt. The separate D-Bus local-socket limitation remains unresolved.
+
 ## Bounded catalog integration plan
 
 Do not reuse the old 319-row cache identity for the converter change. The
-successful candidate is a five-package nonpublishing closure. The next release
-candidate should:
+successful candidate is a five-package nonpublishing closure with a signed
+provider manifest. The next release candidate should:
 
-1. Add the split helper and its exact `dpkg` and `termux-licenses` source
-   provenance to the normal source pipeline as a project-owned provider row.
+1. Carry this companion manifest into the normal planner/state/publisher as a
+   project-owned provider row; retain its exact `dpkg` and `termux-licenses`
+   source provenance instead of treating it as an ordinary APT conversion.
 2. Include `libbsd` and `libmd` only when they are not already present in the
    selected bootstrap/package closure; the runtime gate proved both were
    needed in this pinned bootstrap.
