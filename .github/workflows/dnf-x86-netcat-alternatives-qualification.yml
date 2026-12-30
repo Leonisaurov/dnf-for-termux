@@ -107,15 +107,15 @@ jobs:
           helper_files="$(rpm -qpl "$helper_rpm")"
           test "$helper_files" = /data/data/com.termux/files/usr/share/doc/termux-update-alternatives/README
           ! rpm -qpl "$helper_rpm" | grep -E '/bin/dpkg$'
-          mkdir -p "$work/helper-extract"
-          (cd "$work/helper-extract" && rpm2cpio "$helper_rpm" | cpio -idm --quiet)
           dpkg_extract="$work/dpkg-control-extract"
           mkdir -p "$dpkg_extract"
           dpkg-deb --extract "$dpkg_deb_path" "$dpkg_extract"
-          cmp "$work/helper-extract/data/data/com.termux/files/usr/bin/update-alternatives" \
-            "$dpkg_extract/data/data/com.termux/files/usr/bin/update-alternatives"
-          test "$(sha256sum "$work/helper-extract/data/data/com.termux/files/usr/bin/update-alternatives" | cut -d' ' -f1)" = \
-            "$(sha256sum "$dpkg_extract/data/data/com.termux/files/usr/bin/update-alternatives" | cut -d' ' -f1)"
+          source_helper="$dpkg_extract/data/data/com.termux/files/usr/bin/update-alternatives"
+          test -x "$source_helper"
+          source_helper_sha="$(sha256sum "$source_helper" | cut -d' ' -f1)"
+          provenance_helper_sha="$(jq -r '.base_runtime_helper_sha256' \
+            "$helper_rpm.provenance.json")"
+          test "$source_helper_sha" = "$provenance_helper_sha"
           gpg --batch --passphrase '' --quick-generate-key 'DNF x86 netcat qualification <qualification@invalid>' rsa2048 sign 1d
           fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" {print $10; exit}')"
           test -n "$fpr"
