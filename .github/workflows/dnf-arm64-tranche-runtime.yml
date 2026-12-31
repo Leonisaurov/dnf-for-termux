@@ -115,6 +115,8 @@ jobs:
             fi
           done
           test -x "$unpacked/opt/aosp/bin/linker64"
+          test -x "$rootfs/system/bin/sh"
+          test -x "$rootfs/system/bin/linker64"
           rm -rf "$prefix"
           mkdir -p "$prefix"
           cp -a "$unpacked/." "$prefix/"
@@ -139,6 +141,12 @@ jobs:
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
             | tee "$RUNNER_TEMP/dnf5-version.txt"
           grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/dnf5-version.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -q --whatprovides /system/bin/sh | tee "$RUNNER_TEMP/bionic-shell-provider.txt"
+          grep -F 'termux-bionic-system-' "$RUNNER_TEMP/bionic-shell-provider.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -q --whatprovides /system/bin/linker64 | tee "$RUNNER_TEMP/bionic-linker-provider.txt"
+          grep -F 'termux-bionic-system-' "$RUNNER_TEMP/bionic-linker-provider.txt"
 
           tranche="$RUNNER_TEMP/tranche-artifact"
           stage="$prefix/tmp/dnf-arm64-tranche-runtime"

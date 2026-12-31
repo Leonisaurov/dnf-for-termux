@@ -30,6 +30,13 @@ jobs:
   qualify:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
+    env:
+      REV2_RPM_RUN_ID: "52445783568"
+      REV2_RPM_ARTIFACT_ID: "18112567673"
+      REV2_RPM_ARTIFACT_NAME: dnf5-aarch64-rev2-bootstrap-qualification
+      REV2_RPM_ARTIFACT_DIGEST: sha256:cc4f2731acca00a24630e40e4ee5f0c85da10b0e2c73295c6c65fc56c4ff0eac
+      REV2_RPM_SHA256: e97c3563b3e6c2ed278dff6fd49138746caef7c959292a2385eff1eb5295a737
+      REV2_RPM_KEY_FINGERPRINT: 72B84267DB634D5241A415CEFCCEC502A960067C
     steps:
       - uses: actions/checkout@v4
       - name: Check for a genuine Termux Runtime
@@ -73,10 +80,60 @@ jobs:
             --fingerprint E4AC7735BD60196E19123DB6247EEE5F6AA25EC9
           rpm --define "_dbpath $HOME/rpmdb" --import "$RUNNER_TEMP/termux-rpm.gpg"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %%{__gpg} gpg --batch --no-verbose --no-armor --output %%{__signature_filename} --local-user %%{_gpg_name} %%{__plaintext_filename}\n' "$key_fpr" > "$HOME/.rpmmacros"
+      - name: Download and verify the immutable ARM64 revision-2 DNF5 RPM
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.REV2_RPM_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/rev2-rpm-artifact
+          run-id: ${{ env.REV2_RPM_RUN_ID }}
+          github-token: ${{ github.token }}
+      - name: Bind exact RPM bytes and retained public key
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.getArtifact({
+              owner: context.repo.owner, repo: context.repo.repo,
+              artifact_id: Number(process.env.REV2_RPM_ARTIFACT_ID),
+            });
+            core.info(`artifact ${data.id} ${data.name}: ${data.digest}`);
+            if (data.expired || data.name !== process.env.REV2_RPM_ARTIFACT_NAME ||
+                data.digest !== process.env.REV2_RPM_ARTIFACT_DIGEST) {
+              throw new Error('revision-2 DNF5 artifact identity or digest mismatch');
+            }
+      - name: Verify revision-2 RPM signature and key identity
+        run: |
+          set -euo pipefail
+          override_rpm="$(find "$RUNNER_TEMP/rev2-rpm-artifact" -type f -name 'dnf5-5.4.2.1-2.aarch64.rpm' -print -quit)"
+          override_key="$(find "$RUNNER_TEMP/rev2-rpm-artifact" -type f -name 'stage-rpm-public.asc' -print -quit)"
+          test -s "$override_rpm" && test -s "$override_key"
+          printf '%s  %s\n' "$REV2_RPM_SHA256" "$override_rpm" | sha256sum --check
+          key_home="$RUNNER_TEMP/rev2-rpm-keyring"
+          install -d -m 700 "$key_home"
+          gpg --homedir "$key_home" --batch --import "$override_key"
+          key_fpr="$(gpg --homedir "$key_home" --batch --with-colons --list-keys \
+            | awk -F: '$1 == "fpr" {print $10; exit}')"
+          test "$key_fpr" = "$REV2_RPM_KEY_FINGERPRINT"
+          rpm --define "_dbpath $HOME/rpmdb" --import "$override_key"
+          test "$(rpm -K --define "_dbpath $HOME/rpmdb" "$override_rpm" | grep -c 'signatures OK' || true)" -eq 1
+          stage_out=bootstrap-qualification/staged-dnf5
+          mkdir -p "$stage_out"
+          cp "$override_rpm" "$stage_out/"
+          cp "$override_key" "$stage_out/stage-rpm-public.asc"
+          printf '%s  %s\n' "$REV2_RPM_SHA256" "$(basename "$override_rpm")" > "$stage_out/dnf5-rpm.sha256"
+          printf '%s\n' "$REV2_RPM_KEY_FINGERPRINT" > "$stage_out/stage-rpm-key-fingerprint.txt"
+          printf 'source_run_id=%s\nsource_artifact_id=%s\nsource_artifact_digest=%s\n' \
+            "$REV2_RPM_RUN_ID" "$REV2_RPM_ARTIFACT_ID" "$REV2_RPM_ARTIFACT_DIGEST" \
+            > "$stage_out/stage-input-provenance.txt"
+          echo "PROJECT_RPM_OVERRIDE=$override_rpm" >> "$GITHUB_ENV"
+          echo "PROJECT_RPM_OVERRIDE_KEY=$override_key" >> "$GITHUB_ENV"
+          echo "PROJECT_RPM_OVERRIDE_SHA256=$REV2_RPM_SHA256" >> "$GITHUB_ENV"
       - name: Generate and verify bootstrap archive
         env:
           SUDO: sudo
-        run: ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 --out bootstrap-qualification/ --sign-key "$HOME/rpmdb"
+        run: ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 --out bootstrap-qualification/ --sign-key "$HOME/rpmdb" \
+          --project-rpm-override "$PROJECT_RPM_OVERRIDE" \
+          --project-rpm-override-key "$PROJECT_RPM_OVERRIDE_KEY" \
+          --project-rpm-override-sha256 "$PROJECT_RPM_OVERRIDE_SHA256"
       - name: Record ARM64 binary identity without executing it
         run: |
           set -euo pipefail

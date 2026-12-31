@@ -315,9 +315,17 @@ convert_pkgs() {
 
 # --- PASO 5: RPMs del proyecto (gh-pages) -------------------------------------
 download_project_rpms() {
-  log "PASO 5/14 — descargando 8 .rpm del proyecto desde gh-pages"
+  log "PASO 5/14 — descargando los RPM publicados compatibles con el override fijado"
   local repo_state="$WORK/project-repo"
   local repo_base="${PROJECT_RPM_URL%/}"
+  local -a requested_stack=()
+  local name
+  for name in "${PROJECT_STACK[@]}"; do
+    if [ -n "$PROJECT_RPM_OVERRIDE" ] && [ "$name" = dnf5 ]; then
+      continue
+    fi
+    requested_stack+=("$name")
+  done
   mkdir -p "$repo_state"
   curl -fL "$repo_base/termux-rpm.gpg" -o "$repo_state/termux-rpm.gpg" \
     || die "no se pudo descargar termux-rpm.gpg desde $repo_base"
@@ -348,7 +356,7 @@ download_project_rpms() {
   python3 "$SCRIPT_DIR/scripts/resolve-project-stack.py" \
     --baseurl "$repo_base" --repodata-dir "$repo_state" \
     --catalog "$repo_state/catalog.json" --recipes "$SCRIPT_DIR/packages" \
-    --output "$WORK/rpms-project" --arch "$ARCH" --stack "${PROJECT_STACK[@]}" \
+    --output "$WORK/rpms-project" --arch "$ARCH" --stack "${requested_stack[@]}" \
     --require-complete-catalog \
     || die "no se pudo resolver y verificar el stack RPM publicado"
 
@@ -364,7 +372,7 @@ download_project_rpms() {
   done
   local nr
   nr="$(find "$WORK/rpms-project/" -maxdepth 1 -name '*.rpm' | wc -l)"
-  [ "$nr" -eq "${#PROJECT_STACK[@]}" ] || die "se esperaban ${#PROJECT_STACK[@]} .rpm del proyecto, hay $nr"
+  [ "$nr" -eq "${#requested_stack[@]}" ] || die "se esperaban ${#requested_stack[@]} .rpm del proyecto, hay $nr"
   log "  OK: $nr .rpm del proyecto descargados"
 }
 
