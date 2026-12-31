@@ -610,14 +610,26 @@ jobs:
             runtime_run "$target" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
               > "$RUNNER_TEMP/$label-mode-after-undo.txt"
             if [ "$initial_state" = absent ]; then
-              grep -Fx absent "$RUNNER_TEMP/$label-mode-after-undo.txt"
+              echo "TRACE: $label directory state after undo:"; cat "$RUNNER_TEMP/$label-mode-after-undo.txt"
+              if ! grep -Fxq absent "$RUNNER_TEMP/$label-mode-after-undo.txt"; then
+                echo "FAIL: $label left share/games behind after undo of an initially absent path."
+                exit 1
+              fi
               runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; if [ -e "$p" ] || [ -L "$p" ]; then stat -c "%F %a %u:%g %n" "$p"; else echo absent; fi' \
                 > "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
-              grep -Fx absent "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+              echo "TRACE: $label sentinel state after undo:"; cat "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+              if ! grep -Fxq absent "$RUNNER_TEMP/$label-sentinel-after-undo.txt"; then
+                echo "FAIL: $label left the sentinel or a dangling link after undo."
+                exit 1
+              fi
             else
+              echo "TRACE: $label existing-directory snapshot before and after undo:"
+              cat "$RUNNER_TEMP/$label-directory-before.txt" "$RUNNER_TEMP/$label-mode-after-undo.txt"
               diff -u "$RUNNER_TEMP/$label-directory-before.txt" "$RUNNER_TEMP/$label-mode-after-undo.txt"
               runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; stat -c "file %a %u:%g %s %n" "$p"; sha256sum "$p"' \
                 > "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+              echo "TRACE: $label sentinel snapshot before and after undo:"
+              cat "$RUNNER_TEMP/$label-sentinel-before.txt" "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
               diff -u "$RUNNER_TEMP/$label-sentinel-before.txt" "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
             fi
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
