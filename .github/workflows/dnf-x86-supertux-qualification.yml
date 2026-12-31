@@ -367,7 +367,6 @@ jobs:
           done
           test -n "$repo_ids"
           runtime_run() { TERMUX_RUNTIME_STORE="$1" "$runtime" run --backend proot --isolated=net -- "${@:2}"; }
-          cp -a "$store" "$RUNNER_TEMP/supertux-base"
           runtime_run "$store" dnf5 --version | tee "$RUNNER_TEMP/supertux-dnf5-version.txt"
           runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
             repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' rpm \
@@ -378,6 +377,7 @@ jobs:
           runtime_run "$store" rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' rpm \
             | tee "$RUNNER_TEMP/supertux-rpm-rev5-installed.txt"
           grep -Fx 'rpm-4.18.1-5.x86_64' "$RUNNER_TEMP/supertux-rpm-rev5-installed.txt"
+          cp -a "$store" "$RUNNER_TEMP/supertux-base"
           runtime_run "$store" rpm --eval '%{_install_script_path}' \
             | tee "$RUNNER_TEMP/supertux-scriptlet-path.txt"
           grep -F '/data/data/com.termux/files/usr/bin' "$RUNNER_TEMP/supertux-scriptlet-path.txt"
@@ -602,11 +602,13 @@ jobs:
           }
           run_order "$RUNNER_TEMP/supertux-order-a" supertux-first supertux vulkan-loader-generic -- fortune
           run_order "$RUNNER_TEMP/supertux-order-b" fortune-first fortune -- supertux vulkan-loader-generic
-          if grep -Eq '\[RPM\]: [0-9]+ elements failed, [1-9][0-9]* scripts failed' \
-            "$RUNNER_TEMP/supertux-install.txt"; then
-            echo 'FAIL: SuperTux transaction completed with failed RPM scriptlets; inspect the PATH/package ownership probe. No clean-install claim.'
-            exit 1
-          fi
+          python3 -m unittest tests.test_rpm_scriptlet_logs -v
+          transaction_logs=("$RUNNER_TEMP/supertux-install.txt" "$RUNNER_TEMP/supertux-undo.txt")
+          for pattern in '*-first-install.txt' '*-second-install.txt' '*-undo-first.txt' '*-undo-second.txt'; do
+            while IFS= read -r -d '' file; do transaction_logs+=("$file"); done \
+              < <(find "$RUNNER_TEMP" -maxdepth 1 -type f -name "$pattern" -print0)
+          done
+          python3 scripts/check_rpm_transaction_logs.py "${transaction_logs[@]}"
       - name: Upload immutable SuperTux test artifacts
         if: always()
         uses: actions/upload-artifact@v4
