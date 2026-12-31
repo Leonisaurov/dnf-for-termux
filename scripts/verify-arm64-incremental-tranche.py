@@ -36,6 +36,34 @@ def identity(row: dict) -> tuple:
     return (row["source"], row["name"], row["version"], row["architecture"], row["deb_sha256"])
 
 
+def verify_prior_union(prior_manifest: dict, full_manifest: dict, tranche_rows: dict,
+                       prior_package_count: int) -> dict:
+    """Prove that a tranche's claimed full catalog is exactly prior ∪ tranche."""
+    prior_rows_list = prior_manifest.get("packages", [])
+    prior_rows = {identity(row): row for row in prior_rows_list}
+    full_rows = {identity(row): row for row in full_manifest.get("packages", [])}
+    if (prior_manifest.get("arch") != "aarch64"
+            or prior_manifest.get("artifact_state") not in ("rpms-signed-and-hashed", "verified-rpms-exact-union")
+            or len(prior_rows) != len(prior_rows_list)
+            or len(prior_rows) != prior_package_count
+            or prior_manifest.get("package_count") != prior_package_count):
+        raise TrancheVerifyError("prior manifest architecture, state, count, or identities are invalid")
+    prior_ids, tranche_ids, full_ids = set(prior_rows), set(tranche_rows), set(full_rows)
+    if prior_ids & tranche_ids:
+        raise TrancheVerifyError("tranche repeats an exact prior identity")
+    if full_ids != prior_ids | tranche_ids:
+        raise TrancheVerifyError("full manifest is not the exact prior plus tranche identity union")
+    if full_manifest.get("package_count") != len(full_rows):
+        raise TrancheVerifyError("full manifest package count differs from its unique identities")
+    for key, prior in prior_rows.items():
+        full = full_rows[key]
+        for field in ("rpm_filename", "rpm_sha256_signed", "rpm_size_signed", "rpm_signer_fingerprint"):
+            if prior.get(field) != full.get(field):
+                raise TrancheVerifyError(f"full manifest changes prior {field}: {key}")
+    return {"prior_records": len(prior_rows), "tranche_records": len(tranche_ids),
+            "union_records": len(full_rows)}
+
+
 def check_sums(root: Path) -> None:
     sums = root / "SHA256SUMS"
     if not sums.is_file():
@@ -47,7 +75,8 @@ def check_sums(root: Path) -> None:
             raise TrancheVerifyError(f"tranche file checksum mismatch: {rel}")
 
 
-def verify(root: Path, output: Path, run_id: str, expected_count: int | None = None) -> dict:
+def verify(root: Path, output: Path, run_id: str, expected_count: int | None = None,
+           prior_manifest_path: Path | None = None) -> dict:
     root = root.resolve()
     cache_root, signed_root = root / "job-0001-cache", root / "job-0001-signed"
     check_sums(cache_root); check_sums(signed_root)
@@ -82,6 +111,11 @@ def verify(root: Path, output: Path, run_id: str, expected_count: int | None = N
     if (int(state.get("prior_package_count", -1)) + len(signed_rows) != len(full_rows)
             or state_rows != set(signed_rows)):
         raise TrancheVerifyError("full signed manifest does not equal the exact prior plus tranche union")
+    union_report = None
+    if prior_manifest_path is not None:
+        prior_manifest = json.loads(prior_manifest_path.read_text())
+        union_report = verify_prior_union(prior_manifest, full_manifest, signed_rows,
+                                          int(state.get("prior_package_count", -1)))
     for key, row in signed_rows.items():
         full = full_rows.get(key)
         if full is None or any(full.get(field) != row.get(field) for field in (
@@ -145,6 +179,8 @@ def verify(root: Path, output: Path, run_id: str, expected_count: int | None = N
               "repodata_sources_verified": len(validations),
               "repodata_packages_indexed": sum(int(source["package_count"]) for source in validations),
               "artifact_state_package_count": state.get("new_package_count")}
+    if union_report is not None:
+        report["exact_prior_union"] = union_report
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
@@ -156,9 +192,12 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--expected-count", type=int)
+    parser.add_argument("--prior-manifest", type=Path,
+                        help="independently verified prior manifest whose exact union the tranche claims")
     args = parser.parse_args()
     try:
-        print(json.dumps(verify(args.root, args.output, args.run_id, args.expected_count), sort_keys=True))
+        print(json.dumps(verify(args.root, args.output, args.run_id, args.expected_count,
+                                args.prior_manifest), sort_keys=True))
     except (OSError, KeyError, ValueError, json.JSONDecodeError, subprocess.CalledProcessError,
             TrancheVerifyError) as error:
         print(f"verify-arm64-incremental-tranche: {error}", file=__import__("sys").stderr)

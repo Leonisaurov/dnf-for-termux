@@ -4,33 +4,39 @@ on:
   push:
     branches:
       - feat/arm64-catalog-continuation-2026-12-29
+      - qualify/arm64-release-foundation-2026-12-31
     paths:
       - scripts/verify-arm64-resume-artifacts.py
       - scripts/rebuild-arm64-consumer-repos.py
       - scripts/reattest-arm64-assembled-checkpoint.py
+      - scripts/verify-arm64-incremental-tranche.py
+      - scripts/mkrepo-entry-from-dep.sh
+      - scripts/mkrepo.sh
       - tests/test_arm64_resume_artifacts.py
+      - tests/test_arm64_incremental_tranche_union.py
+      - tests/test_mkrepo_richdeps.py
   workflow_dispatch:
     inputs:
       reuse_run_id:
         description: Existing already-converted tranche run ID (skips conversion)
         required: false
         type: string
-        default: ""
+        default: "52477045659"
       reuse_artifact_id:
         description: Exact uploaded tranche artifact ID
         required: false
         type: string
-        default: ""
+        default: "18126805966"
       reuse_artifact_digest:
         description: Exact uploaded tranche artifact SHA-256
         required: false
         type: string
-        default: ""
+        default: "sha256:bb656d77159d87b9c2e45687179f0323a214604ad32fff7565bb529563b28b4a"
       reuse_expected_count:
         description: Expected distinct package count in the reused tranche
         required: false
         type: string
-        default: ""
+        default: "83"
 
 permissions:
   actions: read
@@ -40,6 +46,11 @@ jobs:
   verify-resumed-catalog:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
+    env:
+      REUSE_RUN_ID: ${{ inputs.reuse_run_id || '52477045659' }}
+      REUSE_ARTIFACT_ID: ${{ inputs.reuse_artifact_id || '18126805966' }}
+      REUSE_ARTIFACT_DIGEST: ${{ inputs.reuse_artifact_digest || 'sha256:bb656d77159d87b9c2e45687179f0323a214604ad32fff7565bb529563b28b4a' }}
+      REUSE_EXPECTED_COUNT: ${{ inputs.reuse_expected_count || '83' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install verification tools
@@ -166,29 +177,30 @@ jobs:
             printf 'RPM signature PASS: %s | %s\n' "$rpm_identity" "$rpm_check"
           done
       - name: Reuse and verify an already-converted tranche
-        if: ${{ inputs.reuse_run_id != '' }}
+        if: ${{ env.REUSE_RUN_ID != '' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          name="dnf-arm64-next-tranche-${{ inputs.reuse_run_id }}"
+          name="dnf-arm64-next-tranche-$REUSE_RUN_ID"
           python3 scripts/download-verified-action-artifact.py \
-            --repo "$GITHUB_REPOSITORY" --run-id "${{ inputs.reuse_run_id }}" \
-            --artifact-id "${{ inputs.reuse_artifact_id }}" \
-            --digest "${{ inputs.reuse_artifact_digest }}" --name "$name" \
+            --repo "$GITHUB_REPOSITORY" --run-id "$REUSE_RUN_ID" \
+            --artifact-id "$REUSE_ARTIFACT_ID" \
+            --digest "$REUSE_ARTIFACT_DIGEST" --name "$name" \
             --output "$RUNNER_TEMP/reused-tranche.zip" \
             --metadata-output "$RUNNER_TEMP/reused-tranche-artifact.json"
           mkdir -p "$RUNNER_TEMP/reused-tranche"
           unzip -q "$RUNNER_TEMP/reused-tranche.zip" -d "$RUNNER_TEMP/reused-tranche"
           python3 scripts/verify-arm64-incremental-tranche.py \
             --root "$RUNNER_TEMP/reused-tranche" --output "$RUNNER_TEMP/reused-tranche-report.json" \
-            --run-id "${{ inputs.reuse_run_id }}" --expected-count "${{ inputs.reuse_expected_count }}" \
+            --run-id "$REUSE_RUN_ID" --expected-count "$REUSE_EXPECTED_COUNT" \
+            --prior-manifest "$RUNNER_TEMP/resume-input/assembled/assembled-source-manifest.json" \
             | tee "$RUNNER_TEMP/reused-tranche-report.log"
           cp "$RUNNER_TEMP/reused-tranche-report.json" "$RUNNER_TEMP/reused-tranche/"
           cp "$RUNNER_TEMP/reused-tranche-report.log" "$RUNNER_TEMP/reused-tranche/"
           (cd "$RUNNER_TEMP/reused-tranche" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - name: Stage one bounded continuation job from the verified 704-record base
-        if: ${{ inputs.reuse_run_id == '' }}
+        if: ${{ env.REUSE_RUN_ID == '' }}
         run: |
           set -euo pipefail
           root="$RESUME_INPUT/assembled"
@@ -260,7 +272,7 @@ jobs:
           echo "ADVANCE_WORK=$work" >> "$GITHUB_ENV"
           echo "ADVANCE_STAGE_OUT=$stage_out" >> "$GITHUB_ENV"
       - name: Sign new tranche and rebuild source metadata from exact bytes
-        if: ${{ inputs.reuse_run_id == '' }}
+        if: ${{ env.REUSE_RUN_ID == '' }}
         run: |
           set -euo pipefail
           root="$ADVANCE_ROOT"
@@ -364,7 +376,7 @@ jobs:
               printf "new source-specific DNF5 query: %s\n" "$actual"
             ' _ "$spec"
       - name: Export bounded signed tranche and resume evidence
-        if: ${{ always() && inputs.reuse_run_id == '' }}
+        if: ${{ always() && env.REUSE_RUN_ID == '' }}
         run: |
           set -euo pipefail
           root="${ADVANCE_ROOT:-$RESUME_INPUT/assembled}"
@@ -414,6 +426,8 @@ jobs:
           [ ! -f "$RESUME_INPUT/assembled/assembled-source-manifest.json" ] || cp "$RESUME_INPUT/assembled/assembled-source-manifest.json" "$RUNNER_TEMP/resume-evidence/"
           [ ! -f "$RESUME_INPUT/assembled/assembled-source-manifest.json.asc" ] || cp "$RESUME_INPUT/assembled/assembled-source-manifest.json.asc" "$RUNNER_TEMP/resume-evidence/"
           [ ! -f "$RESUME_INPUT/assembled/metadata-fixture-public.gpg" ] || cp "$RESUME_INPUT/assembled/metadata-fixture-public.gpg" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RUNNER_TEMP/reused-tranche-report.json" ] || cp "$RUNNER_TEMP/reused-tranche-report.json" "$RUNNER_TEMP/resume-evidence/"
+          [ ! -f "$RUNNER_TEMP/reused-tranche-report.log" ] || cp "$RUNNER_TEMP/reused-tranche-report.log" "$RUNNER_TEMP/resume-evidence/"
           cp config/termux-bootstrap-owned-directories.txt "$RUNNER_TEMP/resume-evidence/"
           echo "run_id=$GITHUB_RUN_ID" > "$RUNNER_TEMP/resume-evidence/run.txt"
           echo "commit=$GITHUB_SHA" >> "$RUNNER_TEMP/resume-evidence/run.txt"
@@ -435,7 +449,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && inputs.reuse_run_id != '' }}
+        if: ${{ always() && env.REUSE_RUN_ID != '' }}
         with:
           name: dnf-arm64-incremental-tranche-verified-${{ github.run_id }}
           path: ${{ runner.temp }}/reused-tranche/
