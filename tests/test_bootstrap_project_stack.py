@@ -58,6 +58,8 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn("actions/upload-artifact@v4", workflow)
         self.assertNotIn("secrets.", workflow)
         self.assertNotIn("gh release", workflow)
+        self.assertIn("--project-rpm-override-sha256 \"$PROJECT_RPM_OVERRIDE_SHA256\"", workflow)
+        self.assertIn("run: |\n          set -euo pipefail\n          ./scripts/generate-bootstrap-dnf5.sh", workflow)
 
     def test_preflight_precedes_scoped_replacefiles_and_signing_uses_fingerprint(self):
         script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()

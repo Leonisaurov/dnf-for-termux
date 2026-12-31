@@ -130,10 +130,15 @@ jobs:
       - name: Generate and verify bootstrap archive
         env:
           SUDO: sudo
-        run: ./scripts/generate-bootstrap-dnf5.sh --arch aarch64 --out bootstrap-qualification/ --sign-key "$HOME/rpmdb" \
-          --project-rpm-override "$PROJECT_RPM_OVERRIDE" \
-          --project-rpm-override-key "$PROJECT_RPM_OVERRIDE_KEY" \
-          --project-rpm-override-sha256 "$PROJECT_RPM_OVERRIDE_SHA256"
+        run: |
+          set -euo pipefail
+          ./scripts/generate-bootstrap-dnf5.sh \
+            --arch aarch64 \
+            --out bootstrap-qualification/ \
+            --sign-key "$HOME/rpmdb" \
+            --project-rpm-override "$PROJECT_RPM_OVERRIDE" \
+            --project-rpm-override-key "$PROJECT_RPM_OVERRIDE_KEY" \
+            --project-rpm-override-sha256 "$PROJECT_RPM_OVERRIDE_SHA256"
       - name: Record ARM64 binary identity without executing it
         run: |
           set -euo pipefail
