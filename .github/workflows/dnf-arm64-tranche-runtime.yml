@@ -187,72 +187,95 @@ jobs:
           PY
           )" >> "$GITHUB_ENV"
 
-      - name: Install, execute and undo one exact signed ARM64 package
+      - name: Install, execute and undo three exact signed ARM64 packages
         run: |
           set -euo pipefail
           runtime="$ARM64_RUNTIME_EXECUTABLE"
           store="$ARM64_RUNTIME_STORE"
           repo_ids="$ARM64_RUNTIME_REPO_IDS"
-          candidate="$RUNNER_TEMP/runtime-candidate.json"
-          python3 - "$RUNNER_TEMP/tranche-artifact/job-0001-signed/tranche-manifest.json" "$candidate" <<'PY'
+          manifest="$RUNNER_TEMP/tranche-artifact/job-0001-signed/tranche-manifest.json"
+          candidates="$RUNNER_TEMP/runtime-candidates.json"
+          python3 - "$manifest" "$candidates" <<'PY'
           import json,sys
           rows=json.load(open(sys.argv[1]))['packages']
           commands={
-            'hello-tur': ('/data/data/com.termux/files/usr/bin/hello-tur', [], 'Hello TUR.'),
+            'b3sum': ('/data/data/com.termux/files/usr/bin/b3sum', ['--version'], 'b3sum'),
+            'dufs': ('/data/data/com.termux/files/usr/bin/dufs', ['--version'], 'dufs'),
             'htop': ('/data/data/com.termux/files/usr/bin/htop', ['--version'], 'htop'),
-            'tree': ('/data/data/com.termux/files/usr/bin/tree', ['--version'], 'tree'),
-            'nano': ('/data/data/com.termux/files/usr/bin/nano', ['--version'], 'GNU nano'),
-            'curl': ('/data/data/com.termux/files/usr/bin/curl', ['--version'], 'curl'),
           }
-          selected=next((r for r in rows if r['name'] in commands), None)
-          if selected is None: raise SystemExit('no predeclared executable canary exists in the exact signed 83-RPM tranche')
-          path,args,expect=commands[selected['name']]
-          selected={**selected,'command_path':path,'command_args':args,'expected_output':expect}
-          open(sys.argv[2],'w').write(json.dumps(selected,sort_keys=True)+'\n')
-          print(json.dumps({'source':selected['source'],'name':selected['name'],'version':selected['version'],
-                            'architecture':selected['architecture'],'command':path,'args':args},sort_keys=True))
+          selected=[]
+          for name,(path,args,expect) in commands.items():
+              matches=[r for r in rows if r['name']==name]
+              if len(matches)!=1: raise SystemExit(f'exact signed tranche must contain one {name} identity; found {len(matches)}')
+              selected.append({**matches[0],'command_path':path,'command_args':args,'expected_output':expect})
+          open(sys.argv[2],'w').write(json.dumps(selected,sort_keys=True,indent=2)+'\n')
+          for row in selected:
+              print(json.dumps({'source':row['source'],'name':row['name'],'version':row['version'],
+                                'architecture':row['architecture'],'command':row['command_path'],
+                                'args':row['command_args']},sort_keys=True))
           PY
-          name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$candidate")"
-          version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate")"
-          arch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["architecture"])' "$candidate")"
-          signed_rpm="$RUNNER_TEMP/tranche-artifact/job-0001-signed/$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); print(p["source"]+"/"+p["rpm_filename"])' "$candidate")"
-          spec="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$signed_rpm")"
-          test "$spec" = "$name-$version-$(rpm -qp --qf '%{RELEASE}' "$signed_rpm").$arch"
-          before="$RUNNER_TEMP/nevra-before.txt"
-          after="$RUNNER_TEMP/nevra-after-install.txt"
-          undone="$RUNNER_TEMP/nevra-after-undo.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$name" > "$RUNNER_TEMP/not-installed.txt" 2>&1 && {
-            echo "canary unexpectedly preinstalled: $name" >&2; exit 1;
-          }
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
-            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$before"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
-            --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "$spec" \
-            2>&1 | tee "$RUNNER_TEMP/dnf-install.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
-            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$after"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$name" \
-            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -Fx "$spec"
-          cmd_path="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["command_path"])' "$candidate")"
-          mapfile -t cmd_args < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["command_args"]))' "$candidate")
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$cmd_path" "${cmd_args[@]}" \
-            2>&1 | tee "$RUNNER_TEMP/package-execution.txt"
-          expected="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["expected_output"])' "$candidate")"
-          grep -F "$expected" "$RUNNER_TEMP/package-execution.txt"
-          txid="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
-            | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0;if(n>max)max=n} END {if(max)print max}')"
-          test -n "$txid"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
-            --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$txid" \
-            2>&1 | tee "$RUNNER_TEMP/dnf-undo.txt"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
-            --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$undone"
-          cmp "$before" "$undone"
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c \
-            'test ! -e "$1" && test ! -L "$1"' sh "$cmd_path"
-          sha256sum "$before" "$after" "$undone" "$candidate" > "$RUNNER_TEMP/runtime-state-sha256sums.txt"
+          : > "$RUNNER_TEMP/runtime-results.tsv"
+          for name in b3sum dufs htop; do
+            candidate="$RUNNER_TEMP/candidate-$name.json"
+            python3 - "$candidates" "$candidate" "$name" <<'PY'
+          import json,sys
+          rows=json.load(open(sys.argv[1]))
+          selected=next(row for row in rows if row['name']==sys.argv[3])
+          open(sys.argv[2],'w').write(json.dumps(selected,sort_keys=True)+'\n')
+          PY
+            version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$candidate")"
+            arch="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["architecture"])' "$candidate")"
+            source="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source"])' "$candidate")"
+            filename="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["rpm_filename"])' "$candidate")"
+            signed_rpm="$RUNNER_TEMP/tranche-artifact/job-0001-signed/$source/$filename"
+            test -s "$signed_rpm"
+            spec="$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$signed_rpm")"
+            test "$(rpm -qp --qf '%{NAME}' "$signed_rpm")" = "$name"
+            test "$(rpm -qp --qf '%{VERSION}' "$signed_rpm")" = "$version"
+            test "$(rpm -qp --qf '%{ARCH}' "$signed_rpm")" = "$arch"
+            command_path="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["command_path"])' "$candidate")"
+            command_arg="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["command_args"][0])' "$candidate")"
+            expected="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["expected_output"])' "$candidate")"
+            before="$RUNNER_TEMP/nevra-before-$name.txt"
+            after="$RUNNER_TEMP/nevra-after-install-$name.txt"
+            undone="$RUNNER_TEMP/nevra-after-undo-$name.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$name" \
+              > "$RUNNER_TEMP/not-installed-$name.txt" 2>&1 && {
+                echo "canary unexpectedly preinstalled: $name" >&2; exit 1;
+              }
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$before"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "$spec" \
+              2>&1 | tee "$RUNNER_TEMP/dnf-install-$name.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$after"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$name" \
+              --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -Fx "$spec"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$command_path" "$command_arg" \
+              2>&1 | tee "$RUNNER_TEMP/package-execution-$name.txt"
+            grep -Fi "$expected" "$RUNNER_TEMP/package-execution-$name.txt"
+            txid="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list \
+              | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0;if(n>max)max=n} END {if(max)print max}')"
+            test -n "$txid"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 \
+              --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$txid" \
+              2>&1 | tee "$RUNNER_TEMP/dnf-undo-$name.txt"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -qa \
+              --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$undone"
+            cmp "$before" "$undone"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- sh -c \
+              'test ! -e "$1" && test ! -L "$1"' sh "$command_path"
+            TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --verifydb \
+              | tee "$RUNNER_TEMP/rpmdb-verify-$name.txt"
+            printf '%s\t%s\t%s\n' "$name" "$spec" "$txid" >> "$RUNNER_TEMP/runtime-results.tsv"
+          done
+          sha256sum "$RUNNER_TEMP/runtime-candidates.json" "$RUNNER_TEMP/runtime-results.tsv" \
+            "$RUNNER_TEMP/nevra-before-"*.txt "$RUNNER_TEMP/nevra-after-install-"*.txt \
+            "$RUNNER_TEMP/nevra-after-undo-"*.txt \
+            > "$RUNNER_TEMP/runtime-state-sha256sums.txt"
           cat > "$RUNNER_TEMP/runtime-result.json" <<EOF
-          {"arch":"aarch64","backend":"Termux Runtime native ARM64 PRoot --isolated=net","package":"$spec","transaction_id":"$txid","rpm_inventory_restored":true,"physical_android":false,"selinux_enforcing_microvm":false}
+          {"arch":"aarch64","backend":"Termux Runtime native ARM64 PRoot --isolated=net","packages":["b3sum","dufs","htop"],"each_transaction_rpm_inventory_restored":true,"physical_android":false,"selinux_enforcing_microvm":false}
           EOF
 
       - name: Retain runtime qualification evidence
@@ -262,9 +285,10 @@ jobs:
           out="$RUNNER_TEMP/arm64-tranche-runtime-evidence"
           mkdir -p "$out"
           for file in runtime-provenance.txt tranche-verification.json tranche-verification.log dnf5-version.txt \
-                      createrepo-termux-*.log runtime-candidate.json runtime-result.json dnf-install.txt \
-                      package-execution.txt dnf-undo.txt nevra-before.txt nevra-after-install.txt \
-                      nevra-after-undo.txt runtime-state-sha256sums.txt; do
+                      createrepo-termux-*.log runtime-candidates.json candidate-*.json runtime-result.json \
+                      runtime-results.tsv dnf-install-*.txt package-execution-*.txt dnf-undo-*.txt \
+                      nevra-before-*.txt nevra-after-install-*.txt nevra-after-undo-*.txt rpmdb-verify-*.txt \
+                      not-installed-*.txt runtime-state-sha256sums.txt; do
             [ ! -f "$RUNNER_TEMP/$file" ] || cp "$RUNNER_TEMP/$file" "$out/"
           done
           echo "run_id=$GITHUB_RUN_ID" > "$out/run.txt"
