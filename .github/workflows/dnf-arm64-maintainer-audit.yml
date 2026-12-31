@@ -124,6 +124,46 @@ jobs:
               --output "$source/repodata/repomd.xml.asc" "$source/repodata/repomd.xml"
             gpg --batch --verify "$source/repodata/repomd.xml.asc" "$source/repodata/repomd.xml"
           done
+          cap_top="$RUNNER_TEMP/bionic-system-rpmbuild"
+          mkdir -p "$cap_top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$work/out/termux-bionic-system"
+          cat > "$cap_top/SPECS/termux-bionic-system.spec" <<'EOF'
+          Name: termux-bionic-system
+          Version: 0.1
+          Release: 1
+          Summary: Qualification record for external Termux Runtime Bionic paths
+          License: Qualification-only
+          BuildArch: noarch
+          AutoReqProv: no
+          Provides: /system/bin/sh
+          Provides: /system/bin/linker64
+
+          %description
+          Test-only capability record. The guest workflow verifies that these
+          paths are real executable Termux Runtime paths before installing it.
+
+          %install
+          mkdir -p %{buildroot}
+
+          %files
+          %ghost /system/bin/sh
+          %ghost /system/bin/linker64
+          EOF
+          rpmbuild --define "_topdir $cap_top" --define '_buildhost qualification' \
+            -bb "$cap_top/SPECS/termux-bionic-system.spec"
+          cap_rpm="$(find "$cap_top/RPMS" -type f -name '*.rpm' -print -quit)"
+          test -n "$cap_rpm"
+          install -m 0644 "$cap_rpm" "$work/out/termux-bionic-system/"
+          cap_rpm="$work/out/termux-bionic-system/$(basename "$cap_rpm")"
+          rpm --addsign "$cap_rpm"
+          rpm --dbpath "$hostdb" -K "$cap_rpm" | tee "$work/bionic-system-capability-signature.txt"
+          bash scripts/mkrepo.sh "$work/out/termux-bionic-system"
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$work/out/termux-bionic-system/repodata/repomd.xml.asc" \
+            "$work/out/termux-bionic-system/repodata/repomd.xml"
+          gpg --batch --verify "$work/out/termux-bionic-system/repodata/repomd.xml.asc" \
+            "$work/out/termux-bionic-system/repodata/repomd.xml"
+          sha256sum "$cap_rpm" > "$work/bionic-system-capability-rpm.sha256"
+          cp "$cap_top/SPECS/termux-bionic-system.spec" "$work/"
           printf '%s\n' "$key_fpr" > "$work/test-signer-fingerprint.txt"
       - name: Preserve signed ARM64 stage before runtime
         if: always()
@@ -196,6 +236,7 @@ jobs:
           install -d "$prefix/var/tmp/dnf-arm64-maintainer-audit"
           cp -a "$work/out/termux-main" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp -a "$work/out/termux-x11" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
+          cp -a "$work/out/termux-bionic-system" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp "$work/public.asc" "$prefix/var/tmp/dnf-arm64-maintainer-audit/public.asc"
           cp "$work/dnf-mixed-dpkg-fixture.deb" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp "$work/dnf-mixed-collision-fixture.deb" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
@@ -223,10 +264,35 @@ jobs:
           gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-maintainer-audit/public.asc
           metadata_expire=0
           EOF
+          cat > "$prefix/etc/yum.repos.d/arm64-bionic-system.repo" <<'EOF'
+          [arm64-bionic-system]
+          name=Signed qualification record for verified external Bionic paths
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-maintainer-audit/termux-bionic-system
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-maintainer-audit/public.asc
+          metadata_expire=0
+          EOF
           runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
           runtime_run dnf5 --version | tee "$RUNNER_TEMP/arm64-dnf5-version.txt"
           runtime_run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/arm64-before-mixed-manager.txt"
+          runtime_run sh -c 'test -x /system/bin/sh && test -x /system/bin/linker64 && ls -l /system/bin/sh /system/bin/linker64' \
+            2>&1 | tee "$RUNNER_TEMP/arm64-bionic-paths-before-provider.txt"
+          if runtime_run rpm -q --whatprovides /system/bin/sh > "$RUNNER_TEMP/arm64-bionic-provider-before.txt" 2>&1; then
+            echo 'FAIL: bootstrap unexpectedly already has a provider; inspect before continuing' >&2
+            exit 1
+          fi
+          runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=arm64-bionic-system \
+            install termux-bionic-system \
+            2>&1 | tee "$RUNNER_TEMP/arm64-bionic-provider-install.txt"
+          runtime_run rpm -q --whatprovides /system/bin/sh \
+            | tee "$RUNNER_TEMP/arm64-bionic-provider-after.txt"
+          grep -F 'termux-bionic-system' "$RUNNER_TEMP/arm64-bionic-provider-after.txt"
+          bionic_history="$(runtime_run dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$bionic_history"
           runtime_run dnf5 --assumeyes --disablerepo='*' \
             --enablerepo=arm64-termux-main,arm64-termux-x11 install dpkg \
             2>&1 | tee "$RUNNER_TEMP/arm64-dpkg-install.txt"
@@ -302,6 +368,9 @@ jobs:
           runtime_run dnf5 --assumeyes --disablerepo='*' \
             --enablerepo=arm64-termux-main,arm64-termux-x11 history undo "$dpkg_history" \
             2>&1 | tee "$RUNNER_TEMP/arm64-dpkg-undo.txt"
+          runtime_run dnf5 --assumeyes --disablerepo='*' \
+            --enablerepo=arm64-bionic-system history undo "$bionic_history" \
+            2>&1 | tee "$RUNNER_TEMP/arm64-bionic-provider-undo.txt"
           runtime_run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/arm64-after-mixed-manager.txt"
           diff -u "$RUNNER_TEMP/arm64-before-mixed-manager.txt" "$RUNNER_TEMP/arm64-after-mixed-manager.txt"
@@ -329,6 +398,7 @@ jobs:
             ${{ runner.temp }}/arm64-dnf5-version.txt
             ${{ runner.temp }}/arm64-yt-dlp-*.txt
             ${{ runner.temp }}/arm64-dpkg-*.txt
+            ${{ runner.temp }}/arm64-bionic-*.txt
             ${{ runner.temp }}/arm64-before-mixed-manager.txt
             ${{ runner.temp }}/arm64-after-mixed-manager.txt
             ${{ runner.temp }}/arm64-rpm-files-*.txt
