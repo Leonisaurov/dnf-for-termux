@@ -115,3 +115,94 @@ dependencies and scriptlets across the 787 ARM64 rows; SELinux-enforcing
 MicroVM behavior; a physical Android phone; graphical Termux:X11; and
 production signing, Pages publication, or a user-facing release. The runtime
 evidence is from a disposable ARM64 PRoot guest, not a phone.
+
+## Bionic system capability and three-package ARM64 run (2026-12-31)
+
+The first fresh-base attempt, run `52907468838`, stopped at stack resolution:
+the published DNF5 package was `5.4.2.1-1`, while the recipe requires
+`5.4.2.1-2`. The old bootstrap transaction run `52907825297` then confirmed
+that `/system/bin/sh` exists in the pinned Bionic runtime but was absent from
+the bootstrap RPM database (`file /system/bin/sh is not owned by any package`).
+The new bootstrap records Android-owned `/system/bin/sh` and
+`/system/bin/linker64` through a signed, metadata-only `termux-bionic-system`
+RPM with ghost entries. It ships no system files. Bootstrap generation checks
+that the RPM database provides both paths; runtime qualification checks the
+actual paths in the pinned guest before querying the providers.
+
+On branch `qualify/arm64-release-foundation-2026-12-31`, commits
+`1f1b257cc73ae69c45e84af09fb6c7242381ba0c`,
+`507f551d2300b55571eff44f1d1ff84ad93256d6`,
+`cf433e5d7db8eee111a81ccef1db7c4e4969684c`, and
+`ea52bc4425f862cf5cffb7cb4bc8b334b2b90d2d` add and exercise this path. The
+bootstrap run `52907969066` succeeded, using the immutable revision-2 DNF5 RPM
+from artifact `18112567673` (wrapper SHA256
+`cc4f2731acca00a24630e40e4ee5f0c85da10b0e2c73295c6c65fc56c4ff0eac`, RPM
+SHA256 `e97c3563b3e6c2ed278dff6fd49138746caef7c959292a2385eff1eb5295a737`,
+test public-key fingerprint `72B84267DB634D5241A415CEFCCEC502A960067C`). The other
+seven published stack RPMs and official signed inputs remained independently
+verified. The generated bootstrap has 107 RPM database rows: 96 APT manifest
+packages, 8 project stack packages, 1 Bionic capability package, and 2 public
+keys. All 13 fmt imports passed and the DNF executable is AArch64 with
+interpreter `/system/bin/linker64`.
+
+The exact new bootstrap artifact is `18305323721`, wrapper SHA256
+`3c982278a361e85153ec8bacb4c08ef186b5cff60c56c8cc52d6759822e3f02e`; the
+inner ZIP SHA256 is
+`3d993a4182b2446c48855cbeac551817bf423262410a919765642c6300583385`. Runtime
+run `52908268710` used that archive and signed tranche artifact `18126805966`
+(wrapper SHA256
+`bb656d77159d87b9c2e45687179f0323a214604ad32fff7565bb529563b28b4a`). The
+tranche verification reports 83 distinct signed RPMs from 7 sources, with 787
+packages indexed across the authenticated source set.
+
+Observed commands and output in native ARM64 Termux Runtime PRoot, with network
+isolation enabled:
+
+```bash
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version
+dnf5 version 5.4.2.1
+libdnf5 version 5.4.2.1
+
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q --whatprovides /system/bin/sh
+termux-bionic-system-1-1.aarch64
+
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install b3sum-1.8.9-0.aarch64
+[RPM]: install b3sum-1.8.9-0.aarch64: success
+Complete!
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- /data/data/com.termux/files/usr/bin/b3sum --version
+b3sum 1.8.9
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo 1
+[RPM]: erase b3sum-1.8.9-0.aarch64: success
+Complete!
+
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install dufs-0.49.0-0.aarch64
+[RPM]: install dufs-0.49.0-0.aarch64: success
+Complete!
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- /data/data/com.termux/files/usr/bin/dufs --version
+dufs 0.49.0
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo 3
+[RPM]: erase dufs-0.49.0-0.aarch64: success
+Complete!
+
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install htop-3.5.3-0.aarch64
+[RPM]: install htop-3.5.3-0.aarch64: success
+Complete!
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- /data/data/com.termux/files/usr/bin/htop --version
+htop 3.5.3
+$ TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo 5
+[RPM]: erase htop-3.5.3-0.aarch64: success
+Complete!
+```
+
+For each of the three transactions, the sorted non-key NEVRA inventory was
+identical before install and after undo (SHA256
+`7f73d715f5caf630b38204abdb02a46db247bec5d6d60a06f06d1e6e519d311d`), the
+installed executable was absent after undo, and `rpm --verifydb` passed. This
+does not prove byte-for-byte filesystem restoration for arbitrary packages.
+Evidence artifact `18307430106` has wrapper SHA256
+`babfd1caccaff8de751442c908fd1174ef324090cb22ae249e0021a92f8a2f12`.
+
+The gate qualifies these three selected package transactions and the bootstrap
+capability fix. It is not full 787-package installation coverage. D-Bus session
+`ListNames`, SELinux-enforcing MicroVM behavior, physical Android, graphics,
+and production release remain unverified.
