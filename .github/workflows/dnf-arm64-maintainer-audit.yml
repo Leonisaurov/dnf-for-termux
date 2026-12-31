@@ -29,6 +29,7 @@ jobs:
       BOOTSTRAP_WRAPPER_SHA256: cc4f2731acca00a24630e40e4ee5f0c85da10b0e2c73295c6c65fc56c4ff0eac
       BOOTSTRAP_INNER_SHA256: 48d0b31dc0d37325453c6ca7c76de161c87bbcaffb8d06c9a693d13ba3346388
       BOOTSTRAP_RPMDB_SHA256: 28b1d30254d64e1ff1d78f9b9ef293f3eae0c4d9f60a14bc5f791cb55896a651
+      TERMUX_PACKAGES_COMMIT: 14b4cf094b98f44f4c012102c31660788d268760
     steps:
       - uses: actions/checkout@v4
       - name: Install tools and run audit regressions
@@ -42,6 +43,40 @@ jobs:
           python3 -m unittest tests.test_deb_rpm_file_conflicts -v
           python3 -m unittest tests.test_termux_python_file_list_patch -v
           python3 -m unittest tests.test_rpm_scriptlet_logs -v
+          python3 -m unittest tests.test_local_built_deb_to_test_rpm -v
+      - name: Build pinned Termux ARM64 RPM revision 5
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/termux-packages-rpm-rev5-arm64"
+          pin=14b4cf094b98f44f4c012102c31660788d268760
+          git clone https://github.com/termux/termux-packages.git "$upstream"
+          git -C "$upstream" checkout --detach "$pin"
+          test "$(git -C "$upstream" rev-parse HEAD)" = "$pin"
+          rm -rf "$upstream/packages/rpm"
+          cp -a packages/rpm "$upstream/packages/rpm"
+          cd "$upstream"
+          TERMUX_DOCKER_EXEC_EXTRA_ARGS='--env TERMUX_PACKAGE_FORMAT=debian' \
+            ./scripts/run-docker.sh -d ./build-package.sh -I -C -a aarch64 rpm
+          deb="$(find "$upstream/output" -maxdepth 1 -type f -name 'rpm_4.18.1-5_aarch64.deb' -print -quit)"
+          test -n "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = rpm
+          test "$(dpkg-deb -f "$deb" Version)" = 4.18.1-5
+          test "$(dpkg-deb -f "$deb" Architecture)" = aarch64
+          mkdir -p "$RUNNER_TEMP/rpm-rev5-arm64-extract"
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/rpm-rev5-arm64-extract"
+          macro="$RUNNER_TEMP/rpm-rev5-arm64-extract/data/data/com.termux/files/usr/lib/rpm/macros.d/macros.termux-scriptlet-path"
+          test -f "$macro"
+          grep -Fx '%_install_script_path /data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$macro"
+          binary="$RUNNER_TEMP/rpm-rev5-arm64-extract/data/data/com.termux/files/usr/bin/rpm"
+          file "$binary" | tee "$RUNNER_TEMP/arm64-rpm-rev5-binary-architecture.txt"
+          grep -Eqi 'ARM aarch64|ARM64' "$RUNNER_TEMP/arm64-rpm-rev5-binary-architecture.txt"
+          sha256sum "$deb" | tee "$RUNNER_TEMP/arm64-rpm-rev5-deb.sha256"
+          cp "$deb" "$RUNNER_TEMP/rpm_4.18.1-5_aarch64.deb"
+          dpkg-deb -f "$deb" Package Version Architecture Depends \
+            | tee "$RUNNER_TEMP/arm64-rpm-rev5-package-control.txt"
+          printf '%s\n' "termux-packages=$pin" 'trust=local-build-test-only' \
+            'architecture=aarch64' "recipe_sha256=$(sha256sum "$GITHUB_WORKSPACE/packages/rpm/build.sh" | awk '{print $1}')" \
+            > "$RUNNER_TEMP/arm64-rpm-rev5-build-provenance.txt"
       - name: Convert signed ARM64 closure and audit DEB scripts
         run: |
           set -euo pipefail
@@ -127,6 +162,48 @@ jobs:
               --output "$source/repodata/repomd.xml.asc" "$source/repodata/repomd.xml"
             gpg --batch --verify "$source/repodata/repomd.xml.asc" "$source/repodata/repomd.xml"
           done
+          # This ARM64 RPM is built locally from the pinned project's RPM recipe.
+          # It is test-signed here and is not represented as upstream APT-signed.
+          rev5_dir="$work/out/termux-rpm-rev5-test"
+          mkdir -p "$rev5_dir"
+          python3 - "$RUNNER_TEMP/rpm_4.18.1-5_aarch64.deb" "$work/local-rpm-rev5" "$TERMUX_PACKAGES_COMMIT" <<'PY'
+          import hashlib, json, os, pathlib, sys
+          repo=pathlib.Path(os.environ['GITHUB_WORKSPACE'])
+          sys.path.insert(0, str(repo/'scripts'))
+          import convert_local_built_deb_to_test_rpm as q
+          deb=pathlib.Path(sys.argv[1]); out=pathlib.Path(sys.argv[2]); out.mkdir(parents=True,exist_ok=True)
+          fields=q.control(deb); digest=q.sha(deb)
+          identity={k: fields.get(k) for k in ('Package','Version','Architecture')}
+          if identity != {'Package':'rpm','Version':'4.18.1-5','Architecture':'aarch64'}:
+              raise SystemExit(f'unexpected local RPM build identity: {identity}')
+          files=q.payload_manifest(deb, out/'manifest-work')
+          (out/'rpm-rev5-local-provenance.json').write_text(json.dumps({
+            'trust':'local-build-test-only','termux_packages_commit':sys.argv[3],
+            'recipe_sha256':hashlib.sha256((repo/'packages/rpm/build.sh').read_bytes()).hexdigest(),
+            'package':identity['Package'],'version':identity['Version'],
+            'architecture':identity['Architecture'],'deb_sha256':digest,
+            'depends':fields.get('Depends','')},indent=2)+'\n')
+          (out/'rpm-rev5-payload-manifest.json').write_text(json.dumps({
+            'deb_sha256':digest,'identity':identity,'files':files},indent=2)+'\n')
+          pathlib.Path(out/'rpm-rev5-deb.sha256').write_text(digest+'  '+deb.name+'\n')
+          PY
+          python3 scripts/convert_local_built_deb_to_test_rpm.py \
+            --deb "$RUNNER_TEMP/rpm_4.18.1-5_aarch64.deb" \
+            --sha256 "$(awk '{print $1}' "$RUNNER_TEMP/arm64-rpm-rev5-deb.sha256")" \
+            --manifest "$work/local-rpm-rev5/rpm-rev5-payload-manifest.json" \
+            --provenance "$work/local-rpm-rev5/rpm-rev5-local-provenance.json" \
+            --arch aarch64 --out "$rev5_dir" --work "$work/local-rpm-rev5/convert" \
+            | tee "$RUNNER_TEMP/arm64-rpm-rev5-conversion.txt"
+          rev5_rpm="$rev5_dir/rpm-4.18.1-5.aarch64.rpm"
+          test "$(rpm --dbpath "$hostdb" -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rev5_rpm")" = rpm-4.18.1-5.aarch64
+          rpm --addsign "$rev5_rpm"
+          rpm --dbpath "$hostdb" -K "$rev5_rpm" | tee "$RUNNER_TEMP/arm64-rpm-rev5-signature.txt"
+          bash scripts/mkrepo.sh "$rev5_dir"
+          gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
+            --output "$rev5_dir/repodata/repomd.xml.asc" "$rev5_dir/repodata/repomd.xml"
+          gpg --batch --verify "$rev5_dir/repodata/repomd.xml.asc" "$rev5_dir/repodata/repomd.xml"
+          sha256sum "$rev5_rpm" | tee "$RUNNER_TEMP/arm64-rpm-rev5-rpm.sha256"
+          rpm --dbpath "$hostdb" -K "$rev5_rpm" | tee -a "$RUNNER_TEMP/arm64-rpm-rev5-signature.txt"
           cap_top="$RUNNER_TEMP/bionic-system-rpmbuild"
           mkdir -p "$cap_top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$work/out/termux-bionic-system"
           cat > "$cap_top/SPECS/termux-bionic-system.spec" <<'EOF'
@@ -176,6 +253,9 @@ jobs:
           path: |
             ${{ runner.temp }}/arm64-audit/
             !${{ runner.temp }}/arm64-audit/work/convert/**/debs/**
+            ${{ runner.temp }}/rpm_4.18.1-5_aarch64.deb
+            ${{ runner.temp }}/arm64-rpm-rev5-*.txt
+            ${{ runner.temp }}/arm64-rpm-rev5-binary-architecture.txt
           compression-level: 0
           retention-days: 90
       - name: Download pinned ARM64 bootstrap
@@ -247,6 +327,7 @@ jobs:
           cp -a "$work/out/termux-main" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp -a "$work/out/termux-x11" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp -a "$work/out/termux-bionic-system" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
+          cp -a "$work/out/termux-rpm-rev5-test" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp "$work/public.asc" "$prefix/var/tmp/dnf-arm64-maintainer-audit/public.asc"
           cp "$work/dnf-mixed-dpkg-fixture.deb" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp "$work/dnf-mixed-collision-fixture.deb" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
@@ -285,8 +366,51 @@ jobs:
           gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-maintainer-audit/public.asc
           metadata_expire=0
           EOF
+          cat > "$prefix/etc/yum.repos.d/arm64-rpm-rev5.repo" <<'EOF'
+          [arm64-rpm-rev5]
+          name=Test-signed local ARM64 RPM revision 5 build
+          baseurl=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-maintainer-audit/termux-rpm-rev5-test
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf-arm64-maintainer-audit/public.asc
+          metadata_expire=0
+          EOF
           runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
           runtime_run dnf5 --version | tee "$RUNNER_TEMP/arm64-dnf5-version.txt"
+          runtime_run dnf5 repoquery --available --disablerepo='*' --enablerepo=arm64-rpm-rev5 \
+            --queryformat='%{name}-%{version}-%{release}.%{arch}' rpm \
+            | tee "$RUNNER_TEMP/arm64-rpm-rev5-repo-candidate.txt"
+          grep -Fx 'rpm-4.18.1-5.aarch64' "$RUNNER_TEMP/arm64-rpm-rev5-repo-candidate.txt"
+          set +e
+          runtime_run dnf5 --assumeno --disablerepo='*' --enablerepo=arm64-rpm-rev5 \
+            install rpm-4.18.1-5.aarch64 > "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt" 2>&1
+          plan_status=$?
+          set -e
+          printf 'assumeno-exit=%s\n' "$plan_status" | tee "$RUNNER_TEMP/arm64-rpm-rev5-plan-status.txt"
+          cat "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"
+          if [ "$plan_status" -gt 1 ]; then echo 'DNF solver/preflight failed'; exit "$plan_status"; fi
+          grep -q 'Transaction Summary' "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"
+          grep -q '4.18.1-5' "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"
+          grep -Eiq 'Upgrading:[[:space:]]+1 package' "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"
+          grep -Eiq 'Replacing:[[:space:]]+1 package' "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"
+          grep -E '^[[:space:]]+rpm[[:space:]]+aarch64[[:space:]]+0:4\.18\.1-5[[:space:]]+arm64-rpm-rev5[[:space:]]' \
+            "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"
+          grep -E '^[[:space:]]+replacing rpm[[:space:]]+aarch64[[:space:]]+0:4\.18\.1-4[[:space:]]' \
+            "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"
+          if grep -Eiq '^[[:space:]]+(Installing|Downgrading|Reinstalling):[[:space:]]+[1-9]|Removing:|Removing unused dependencies:' \
+            "$RUNNER_TEMP/arm64-rpm-rev5-plan.txt"; then
+            echo 'refusing ARM64 RPM upgrade plan with additional package actions'; exit 1
+          fi
+          runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=arm64-rpm-rev5 \
+            install rpm-4.18.1-5.aarch64 2>&1 | tee "$RUNNER_TEMP/arm64-rpm-rev5-install.txt"
+          runtime_run rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' rpm \
+            | tee "$RUNNER_TEMP/arm64-rpm-rev5-installed.txt"
+          grep -Fx 'rpm-4.18.1-5.aarch64' "$RUNNER_TEMP/arm64-rpm-rev5-installed.txt"
+          runtime_run rpm --eval '%{_install_script_path}' | tee "$RUNNER_TEMP/arm64-rpm-rev5-macro.txt"
+          grep -Fx '/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' \
+            "$RUNNER_TEMP/arm64-rpm-rev5-macro.txt"
           runtime_run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/arm64-before-runtime-capability.txt"
           runtime_run sh -c 'test -x /system/bin/sh && test -x /system/bin/linker64 && ls -l /system/bin/sh /system/bin/linker64' \
@@ -392,6 +516,9 @@ jobs:
           ' sh /data/data/com.termux/files/usr/bin/yt-dlp \
             /data/data/com.termux/files/usr/lib/python3.14/site-packages/yt_dlp/__init__.py
           python3 scripts/check_rpm_transaction_logs.py \
+            "$RUNNER_TEMP/arm64-rpm-rev5-install.txt" \
+            "$RUNNER_TEMP/arm64-bionic-provider-install.txt" \
+            "$RUNNER_TEMP/arm64-dpkg-install.txt" "$RUNNER_TEMP/arm64-dpkg-undo.txt" \
             "$RUNNER_TEMP/arm64-yt-dlp-install.txt" "$RUNNER_TEMP/arm64-yt-dlp-runtime.txt" \
             "$RUNNER_TEMP/arm64-yt-dlp-undo.txt"
           echo 'PASS: ARM64 Bionic yt-dlp version/import/ownership/undo and scriptlet log gates.'
@@ -413,6 +540,7 @@ jobs:
             ${{ runner.temp }}/arm64-before-mixed-manager.txt
             ${{ runner.temp }}/arm64-after-mixed-manager.txt
             ${{ runner.temp }}/arm64-rpm-files-*.txt
+            ${{ runner.temp }}/arm64-rpm-rev5-*.txt
             ${{ runner.temp }}/arm64-mixed-*.txt
             ${{ runner.temp }}/arm64-mixed-python-*.txt
           compression-level: 0

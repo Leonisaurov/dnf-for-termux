@@ -19,6 +19,12 @@ class LocalBuiltDebQualificationTests(unittest.TestCase):
     def test_accepts_bound_local_build(self):
         validate(self.sha, self.fields, self.manifest, self.provenance, self.sha)
 
+    def test_accepts_architecture_matched_arm64_local_build(self):
+        fields = {**self.fields, "Architecture": "aarch64"}
+        provenance = {**self.provenance, "architecture": "aarch64"}
+        manifest = {**self.manifest, "identity": {**self.manifest["identity"], "Architecture": "aarch64"}}
+        validate(self.sha, fields, manifest, provenance, self.sha)
+
     def test_rejects_wrong_deb_digest(self):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             validate("d" * 64, self.fields, self.manifest, self.provenance, self.sha)

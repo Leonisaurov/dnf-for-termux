@@ -91,7 +91,7 @@ def main() -> int:
     ap.add_argument("--sha256", required=True)
     ap.add_argument("--manifest", type=Path, required=True)
     ap.add_argument("--provenance", type=Path, required=True)
-    ap.add_argument("--arch", choices=("x86_64",), required=True)
+    ap.add_argument("--arch", choices=("aarch64", "x86_64"), required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--work", type=Path, required=True)
     args = ap.parse_args()
