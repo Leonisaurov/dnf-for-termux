@@ -4,6 +4,6 @@
   "max_packages": 240,
   "max_deb_bytes": 1073741824,
   "packages": {"termux-x11": ["supertux", "xdg-utils"]},
-  "bootstrap_roots": {"termux-main": ["perl", "fortune", "yt-dlp"]},
+  "bootstrap_roots": {"termux-main": ["perl", "fortune", "python-yt-dlp"]},
   "inventory_sources": ["termux-main"]
 }

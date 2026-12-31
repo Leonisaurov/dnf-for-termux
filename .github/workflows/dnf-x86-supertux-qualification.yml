@@ -73,8 +73,8 @@ jobs:
             raise SystemExit('current signed SuperTux data DEB hash differs from the pinned request')
           roots=[p for p in manifest['packages'] if p['source']=='termux-x11' and p['name']=='supertux']
           if len(roots)!=1: raise SystemExit(f'expected one SuperTux executable package, found {len(roots)}')
-          ytdlp=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']=='yt-dlp']
-          if len(ytdlp)!=1: raise SystemExit(f'expected one signed yt-dlp source package, found {len(ytdlp)}')
+          ytdlp=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']=='python-yt-dlp']
+          if len(ytdlp)!=1: raise SystemExit(f'expected one signed python-yt-dlp source package, found {len(ytdlp)}')
           providers=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']=='vulkan-loader-generic']
           if len(providers)!=1: raise SystemExit(f'expected one signed generic Vulkan loader provider, found {len(providers)}')
           provider=providers[0]
@@ -662,8 +662,8 @@ jobs:
             | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/yt-dlp-nevra-before.txt"
           runtime_run "$store" sh -c 'if command -v yt-dlp >/dev/null 2>&1; then echo "yt-dlp already present in bootstrap" >&2; exit 1; fi; if python -c "import yt_dlp" >/dev/null 2>&1; then echo "yt_dlp module already present in bootstrap" >&2; exit 1; fi'
           runtime_run "$store" dnf5 repoquery --disablerepo='*' --enablerepo="$repo_ids" \
-            --qf '%{name}-%{version}-%{release}.%{arch}' yt-dlp | tee "$RUNNER_TEMP/yt-dlp-repoquery.txt"
-          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install yt-dlp \
+            --qf '%{name}-%{version}-%{release}.%{arch}' python-yt-dlp | tee "$RUNNER_TEMP/yt-dlp-repoquery.txt"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install python-yt-dlp \
             2>&1 | tee "$RUNNER_TEMP/yt-dlp-install.txt"
           runtime_run "$store" sh -c '
             unset PYTHONPATH
@@ -681,7 +681,7 @@ jobs:
           yt_dlp_module="$(runtime_run "$store" python -c 'import yt_dlp; print(yt_dlp.__file__)')"
           printf '%s\n' "$yt_dlp_bin" > "$RUNNER_TEMP/yt-dlp-entrypoint-path.txt"
           printf '%s\n' "$yt_dlp_module" > "$RUNNER_TEMP/yt-dlp-module-path.txt"
-          runtime_run "$store" rpm -q --requires yt-dlp | tee "$RUNNER_TEMP/yt-dlp-rpm-requires.txt"
+          runtime_run "$store" rpm -q --requires python-yt-dlp | tee "$RUNNER_TEMP/yt-dlp-rpm-requires.txt"
           ytdlp_history="$(runtime_run "$store" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
           test -n "$ytdlp_history"
           runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$ytdlp_history" \
