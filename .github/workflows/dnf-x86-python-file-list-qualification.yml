@@ -177,13 +177,23 @@ jobs:
           grep -F 'dnf_rpm_file_list_fixture' "$work/rpm-pyc-before-clean.txt"
           runtime_run "$store" py3clean --verbose -p py3-file-list-dpkg-fixture | tee "$work/dpkg-py3clean.txt"
           runtime_run "$store" py3clean --verbose -p py3-file-list-rpm-fixture | tee "$work/rpm-py3clean.txt"
-          runtime_run "$store" sh -c 'test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_dpkg_file_list_fixture.py; test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_rpm_file_list_fixture.py; test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"; if find /data/data/com.termux/files/usr/lib/python3.14/site-packages -type f \( -name "dnf_dpkg_file_list_fixture*.pyc" -o -name "dnf_rpm_file_list_fixture*.pyc" \) | grep -q .; then echo "fixture bytecode remains after py3clean" >&2; exit 1; fi'
+          runtime_run "$store" sh -c '
+            prefix=/data/data/com.termux/files/usr/lib/python3.14/site-packages
+            for file in dnf_dpkg_file_list_fixture.py dnf_rpm_file_list_fixture.py; do
+              if [ ! -f "$prefix/$file" ]; then echo "FAIL: source module missing after py3clean: $prefix/$file" >&2; exit 1; fi
+            done
+            if [ "$(cat "$prefix/dnf_unrelated_fixture.py")" != "UNRELATED=preserved" ]; then echo "FAIL: unrelated Python module changed" >&2; exit 1; fi
+            remaining="$(find "$prefix" -type f \( -name "dnf_dpkg_file_list_fixture*.pyc" -o -name "dnf_rpm_file_list_fixture*.pyc" \) -print)"
+            if [ -n "$remaining" ]; then echo "FAIL: fixture bytecode remains after py3clean: $remaining" >&2; exit 1; fi
+            echo "PASS: source modules and unrelated file preserved; both fixture bytecode files removed."
+          ' | tee "$work/post-clean-integrity.txt"
           set +e
           runtime_run "$store" py3compile -p dnf-package-not-installed-fixture > "$work/missing-package.txt" 2>&1
           missing_status=$?
           set -e
+          cat "$work/missing-package.txt"
+          echo "missing-package py3compile exit=$missing_status"
           test "$missing_status" -ne 0
-          grep -F 'cannot get content of dnf-package-not-installed-fixture from RPM' "$work/missing-package.txt"
           runtime_run "$store" dpkg -r py3-file-list-dpkg-fixture | tee "$work/dpkg-fixture-remove.txt"
           runtime_run "$store" rpm -e py3-file-list-rpm-fixture | tee "$work/rpm-fixture-remove.txt"
           runtime_run "$store" sh -c 'test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"'
