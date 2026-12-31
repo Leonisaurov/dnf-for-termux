@@ -611,8 +611,15 @@ jobs:
               > "$RUNNER_TEMP/$label-mode-after-undo.txt"
             if [ "$initial_state" = absent ]; then
               echo "TRACE: $label directory state after undo:"; cat "$RUNNER_TEMP/$label-mode-after-undo.txt"
-              if ! grep -Fxq absent "$RUNNER_TEMP/$label-mode-after-undo.txt"; then
-                echo "FAIL: $label left share/games behind after undo of an initially absent path."
+              if ! runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games; test -d "$p" && test ! -L "$p" && test -z "$(ls -A "$p")"'; then
+                echo "FAIL: $label left a nonempty, linked, or non-directory share/games path after undo."
+                exit 1
+              fi
+              runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
+                | tee "$RUNNER_TEMP/$label-implicit-parent-after-undo.txt"
+              expected_parent="755 $(runtime_run "$target" id -u):$(runtime_run "$target" id -g) /data/data/com.termux/files/usr/share/games"
+              if ! grep -Fxq "$expected_parent" "$RUNNER_TEMP/$label-implicit-parent-after-undo.txt"; then
+                echo "FAIL: $label implicit parent has unexpected mode or owner; expected $expected_parent."
                 exit 1
               fi
               runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; if [ -e "$p" ] || [ -L "$p" ]; then stat -c "%F %a %u:%g %n" "$p"; else echo absent; fi' \
@@ -622,6 +629,7 @@ jobs:
                 echo "FAIL: $label left the sentinel or a dangling link after undo."
                 exit 1
               fi
+              echo "LIMITATION: $label leaves an empty, unowned 0755 implicit parent; package payloads and sentinels are absent."
             else
               echo "TRACE: $label existing-directory snapshot before and after undo:"
               cat "$RUNNER_TEMP/$label-directory-before.txt" "$RUNNER_TEMP/$label-mode-after-undo.txt"

@@ -53,11 +53,26 @@ and a `%pre` refusal before payload reached a pre-existing symlink target. Its
 artifact `18363442691` has SHA-256
 `636c57149731109bc9336ca21822aea6b5bed0ada3b0a32bb1c629b8ff91dc2c`.
 
-The hosted evidence validates the fixture contract, not the real SuperTux
-packages. The full isolated SuperTux/Fortune run `53046011700` is still in its
-runtime step; its result is required before the converted source packages can
-be qualified. Release use remains blocked until that run checks both real
-package orders against preserved pre-existing files and directory metadata.
+The first full isolated SuperTux/Fortune run `53046011700`, job
+`164256712370`, converted and signed the exact source closure, verified the
+repo, provisioned the pinned x86 Bionic PRoot, and entered the real DNF
+transaction. It reported `supertux2 v0.7.0.1`, checked 5,450 payload entries
+with only the expected rootless PRoot U/G projection, passed the post-install
+ownership projection, and recorded `share/games` as `755 10001:10001`. The
+transaction log gate did not report failed scriptlets. `dnf5 history undo`
+removed the packages and restored normalized RPM inventory. The run stopped
+because its old assertion expected the initially absent implicit parent to be
+absent after undo; actual observed state was the empty unowned directory at
+`755 10001:10001`, with no sentinel. Artifact `18364310135` has SHA-256
+`bf06dc7e6f4d9d9763af51cc1ae250578ae2a60fc9698d9cd1878bb00647dec7`.
+
+The workflow now asserts that this residual is an empty ordinary directory
+with the expected mode and app UID/GID, checks the sentinel is absent, and
+continues to the second install order. This is explicitly limited filesystem
+rollback: the payload and RPM inventory return to baseline, while an implicit
+parent created by payload installation remains. Release use is still blocked
+until the corrected run checks both real package orders and confirms existing
+directory/sentinel preservation.
 
 ## Local checks
 
