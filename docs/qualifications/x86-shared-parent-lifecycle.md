@@ -45,10 +45,19 @@ candidate explicitly treats that residue as a lifecycle limitation; a clean
 RPM inventory rollback is not a claim of full filesystem restoration.
 
 The updated signed fixture uses the same pre-install guard and omits `%dir`.
-Its hosted Bionic run is pending. Release use remains blocked until that run
-passes, the exact converted SuperTux/Fortune RPMs are regenerated under the new
-converter identity, and both real package orders are checked against preserved
-pre-existing files and directory metadata.
+Run `53046386372`, job `164257955604`, passed against pinned x86 Bionic PRoot
+and the qualified bootstrap. It verified both A/B install orders, both payload
+owners, an empty unowned parent after last erase, preservation of an existing
+empty directory and a foreign sentinel, rejection of the conflicting payload,
+and a `%pre` refusal before payload reached a pre-existing symlink target. Its
+artifact `18363442691` has SHA-256
+`636c57149731109bc9336ca21822aea6b5bed0ada3b0a32bb1c629b8ff91dc2c`.
+
+The hosted evidence validates the fixture contract, not the real SuperTux
+packages. The full isolated SuperTux/Fortune run `53046011700` is still in its
+runtime step; its result is required before the converted source packages can
+be qualified. Release use remains blocked until that run checks both real
+package orders against preserved pre-existing files and directory metadata.
 
 ## Local checks
 
