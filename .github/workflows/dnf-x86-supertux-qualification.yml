@@ -545,6 +545,9 @@ jobs:
             test "${#second_packages[@]}" -gt 0
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
               | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-before.txt"
+            runtime_run "$target" sh -c 'test -d /data/data/com.termux/files/usr/share/games && printf "dnf-directory-sentinel-qualification\\n" > /data/data/com.termux/files/usr/share/games/.dnf-sentinel'
+            runtime_run "$target" sha256sum /data/data/com.termux/files/usr/share/games/.dnf-sentinel \
+              > "$RUNNER_TEMP/$label-sentinel-before.txt"
             runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "${first_packages[@]}" \
               2>&1 | tee "$RUNNER_TEMP/$label-first-install.txt"
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
@@ -566,7 +569,12 @@ jobs:
               runtime_run "$target" rpm -q supertux supertux-data fortune vulkan-loader-generic \
                 | tee "$RUNNER_TEMP/$label-installed-nevras.txt"
             else
-              cp "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-second-mode.txt"
+              runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
+                > "$RUNNER_TEMP/$label-second-mode.txt"
+              diff -u "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-second-mode.txt"
+              runtime_run "$target" sha256sum /data/data/com.termux/files/usr/share/games/.dnf-sentinel \
+                > "$RUNNER_TEMP/$label-sentinel-after-rejection.txt"
+              diff -u "$RUNNER_TEMP/$label-sentinel-before.txt" "$RUNNER_TEMP/$label-sentinel-after-rejection.txt"
               if [[ "$label" == supertux-first ]]; then
                 if runtime_run "$target" rpm -q fortune; then echo 'Fortune was partially installed after rejected second transaction'; exit 1; fi
               else
@@ -595,6 +603,10 @@ jobs:
               2>&1 | tee "$RUNNER_TEMP/$label-undo-first.txt"
             runtime_run "$target" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
               > "$RUNNER_TEMP/$label-mode-after-undo.txt"
+            diff -u "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-mode-after-undo.txt"
+            runtime_run "$target" sha256sum /data/data/com.termux/files/usr/share/games/.dnf-sentinel \
+              > "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+            diff -u "$RUNNER_TEMP/$label-sentinel-before.txt" "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
               | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-after-undo.txt"
             diff -u "$RUNNER_TEMP/$label-nevra-before.txt" "$RUNNER_TEMP/$label-nevra-after-undo.txt"
