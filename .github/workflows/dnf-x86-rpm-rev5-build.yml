@@ -224,18 +224,52 @@ jobs:
           runtime_run rpm -q rpm file libandroid-spawn libarchive libbz2 libgcrypt libiconv lua54 liblzma libpopt libsqlite readline zlib zstd \
             | tee "$RUNNER_TEMP/rpm-rev5-core-dependencies.txt"
           runtime_run rpm -ql rpm | tee "$RUNNER_TEMP/rpm-rev5-core-filelist-before.txt"
+          # Fail closed if the candidate would overwrite a payload belonging to another
+          # installed package. Shared directories are allowed; file ownership by rpm
+          # itself is expected for this same-package upgrade.
+          runtime_run rpm -qp --qf '[%{FILEMODES} %{FILENAMES}\n]' \
+            /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/rpm-4.18.1-5.x86_64.rpm \
+            | tee "$RUNNER_TEMP/rpm-rev5-candidate-paths.txt"
+          while read -r file_mode file_path; do
+            [ -n "$file_path" ] || continue
+            if [ $((file_mode & 61440)) -eq 16384 ]; then continue; fi
+            set +e
+            file_owner="$(runtime_run rpm -qf --qf '%{NAME}\n' "$file_path" 2>/dev/null)"
+            owner_status=$?
+            set -e
+            if [ "$owner_status" -eq 0 ] && [ "$file_owner" != rpm ]; then
+              printf 'unsafe candidate overlap: %s owned by %s\n' "$file_path" "$file_owner"
+              exit 1
+            elif [ "$owner_status" -gt 1 ]; then
+              printf 'ownership query failed for candidate path: %s\n' "$file_path"
+              exit "$owner_status"
+            fi
+          done < "$RUNNER_TEMP/rpm-rev5-candidate-paths.txt"
+          set +e
+          runtime_run dnf5 repoquery --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
+            --qf '%{name}-%{version}-%{release}.%{arch}' rpm \
+            | tee "$RUNNER_TEMP/rpm-rev5-repo-candidates.txt"
+          set -e
+          grep -Fx 'rpm-4.18.1-5.x86_64' "$RUNNER_TEMP/rpm-rev5-repo-candidates.txt"
           set +e
           runtime_run dnf5 --assumeno --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
-            install rpm > "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt" 2>&1
+            install rpm-4.18.1-5.x86_64 > "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt" 2>&1
           plan_status=$?
           set -e
-          test "$plan_status" -ne 0
+          printf 'assumeno-exit=%s\n' "$plan_status" | tee "$RUNNER_TEMP/rpm-rev5-plan-status.txt"
+          cat "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          if [ "$plan_status" -gt 1 ]; then echo 'DNF solver/preflight failed'; exit "$plan_status"; fi
+          grep -q 'Transaction Summary' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          grep -q '4.18.1-5' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          grep -Eiq 'Upgrade[[:space:]]+1 Package' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          if grep -Eiq 'Installing:|Install[[:space:]]+[1-9]|Downgrading:|Reinstalling:' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"; then
+            echo 'refusing plan with additional install, downgrade, or reinstall actions'; exit 1
+          fi
           if grep -Eiq 'Removing:|Removing unused dependencies:' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"; then
             echo 'refusing RPM upgrade plan that removes packages'; exit 1
           fi
-          grep -E 'rpm|Transaction Summary|Upgrading|Installing' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
           runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
-            install rpm 2>&1 | tee "$RUNNER_TEMP/rpm-rev5-guest-install.txt"
+            install rpm-4.18.1-5.x86_64 2>&1 | tee "$RUNNER_TEMP/rpm-rev5-guest-install.txt"
           runtime_run rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' rpm \
             | tee "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
           grep -Fx 'rpm 4.18.1-5.x86_64' "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
@@ -300,6 +334,10 @@ jobs:
           name: rpm-4.18.1-5-x86_64-package-guest-evidence-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/rpm_4.18.1-5_x86_64.deb
+            ${{ runner.temp }}/rpm-rev5-fixture/repo/*.rpm
+            ${{ runner.temp }}/rpm-rev5-fixture/repo/public.asc
+            ${{ runner.temp }}/rpm-rev5-fixture/repo/repomd.xml
+            ${{ runner.temp }}/rpm-rev5-fixture/repo/repomd.xml.asc
             ${{ runner.temp }}/rpm-rev5-*.txt
             ${{ runner.temp }}/rpm-rev5-fixture-*.txt
             ${{ runner.temp }}/*scriptlet*.txt
