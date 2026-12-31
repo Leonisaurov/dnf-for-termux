@@ -83,15 +83,16 @@ jobs:
           python3 - "$work/out/source-manifest.json" <<'PY'
           import json,sys
           manifest=json.load(open(sys.argv[1]))
-          def exactly(name):
-            rows=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']==name]
-            if len(rows)!=1: raise SystemExit(f'expected one authenticated termux-main {name} source row, got {len(rows)}')
+          def exactly(name, source):
+            rows=[p for p in manifest['packages'] if p['source']==source and p['name']==name]
+            if len(rows)!=1: raise SystemExit(f'expected one authenticated {source} {name} source row, got {len(rows)}')
             return rows[0]
-          xdg=exactly('xdg-utils')
-          perl=exactly('perl')
-          if xdg['version']!='1.2.1-2' or xdg['deb_sha256']!='1387044bea3f354a9ff04c1c3455cc9bbba67a6f575b880cc7c9b3bf5658fd0c':
+          xdg=exactly('xdg-utils','termux-x11')
+          perl=exactly('perl','termux-main')
+          if xdg['version']!='1.2.1-2' or xdg['architecture']!='all' or xdg['deb_sha256']!='1387044bea3f354a9ff04c1c3455cc9bbba67a6f575b880cc7c9b3bf5658fd0c':
             raise SystemExit(f'xdg-utils source identity changed: {xdg}')
-          if perl['version']!='5.44.0': raise SystemExit(f'Perl runtime differs from pinned CPAN module directory: {perl}')
+          if perl['version']!='5.44.0-1' or perl['architecture']!='x86_64' or perl['deb_sha256']!='328cb59173a6cd01c6ba7c02602da1a45ad138d14b1b46317e931cc35b7aa1c3':
+            raise SystemExit(f'Perl runtime differs from the pinned CPAN module directory: {perl}')
           print(json.dumps({'xdg_utils':xdg,'perl':perl},sort_keys=True))
           PY
           perl_work="$work/perl-bundle-work"
@@ -105,7 +106,7 @@ jobs:
           rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$bundle_rpm" \
             | tee "$work/perl-bundle-nevra.txt"
           grep -Fx 'perl-file-mimeinfo-bundle-0.37-1.noarch' "$work/perl-bundle-nevra.txt"
-          xdg_rpm="$(find "$work/out/termux-main" -maxdepth 1 -type f -name 'xdg-utils-*.rpm' -print -quit)"
+          xdg_rpm="$(find "$work/out/termux-x11" -maxdepth 1 -type f -name 'xdg-utils-*.rpm' -print -quit)"
           test -n "$xdg_rpm"
           rpm -qp --requires "$xdg_rpm" \
             | tee "$work/xdg-utils-requires.txt"
