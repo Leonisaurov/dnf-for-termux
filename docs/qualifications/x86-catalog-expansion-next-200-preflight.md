@@ -177,3 +177,36 @@ checked for this qualification did not contain a `perl-file-mimeinfo` provider.
 Network access must remain isolated, so this scriptlet is not counted as
 successful. SuperTux's full scriptlet and undo gate remains unqualified until
 that source-side dependency/postinstall behavior is resolved.
+
+### Revision-5 package-install boundary and retained failure evidence
+
+The follow-up run `52895553943` at head `bf5a198` rebuilt the exact x86_64
+Debian package and uploaded it before runtime qualification. Package SHA-256:
+`d1cbd8a2db488ec3ef5444440a86b00c828cfe45ceb89ed904ddc988898abc44`; package
+artifact `18300698521`, ZIP SHA-256
+`84d9af53de682dcb966c667a48be54fc972d45e6df51d73dc739fad3e150231f`. The
+failure evidence artifact `18300569194` has ZIP SHA-256
+`0c259ed5e3fdd5d9ef1e8b68269b9d16510dd4fa8bfdbefa3089c91d8c71e532`.
+
+Run `52895553943` built the package, preserved it and provenance, then used the
+pinned x86_64 Bionic PRoot guest. `dpkg -i` unpacked RPM 4.18.1-5 but returned
+exit 1 and left it unconfigured because the fresh RPM bootstrap's dpkg database
+does not mark these already-present runtime packages as installed: `file`,
+`libandroid-spawn`, `libarchive`, `lua54`, `libpopt`, and `libsqlite`. This is a
+package-manager database boundary, not a missing ELF library diagnosis. No
+force flags, fabricated dpkg status, or production sources were used. The
+workflow retained both artifacts and the failure log; subsequent macro/DNF
+fixture checks were correctly skipped. The prior guest macro probe still
+proves the macro behavior when loaded, and the package build proves the
+revision-5 native DEB contains it, but this run does not prove actual package
+installation into the DNF bootstrap or post-install scriptlets from the
+packaged macro.
+
+The next correct integration point is the existing signed-source/bootstrap
+conversion path: bind the locally built DEB's source-build provenance, create a
+separate disposable test-signed RPM through the project's supported package
+conversion process with exact dependency metadata, install it through DNF in a
+fresh bootstrap, and verify baseline files plus macro behavior. Alternatively,
+qualify a complete signed APT dependency closure in the guest dpkg database only
+after proving exact source package bytes and unchanged baseline payloads. Do
+not mark the bootstrap's preexisting RPM packages as dpkg-installed by hand.
