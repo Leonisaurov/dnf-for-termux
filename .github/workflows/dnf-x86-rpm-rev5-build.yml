@@ -59,6 +59,23 @@ jobs:
           printf '%s\n' "termux-packages=$TERMUX_PACKAGES_COMMIT" "architecture=$TERMUX_ARCH" \
             "recipe_revision=$(sed -n 's/^TERMUX_PKG_REVISION=//p' "$GITHUB_WORKSPACE/packages/rpm/build.sh")" \
             > "$RUNNER_TEMP/rpm-rev5-provenance.txt"
+          python3 - "$pkg_file" "$RUNNER_TEMP" "$TERMUX_PACKAGES_COMMIT" <<'PY'
+          import hashlib, json, pathlib, sys
+          sys.path.insert(0, 'scripts')
+          import convert_local_built_deb_to_test_rpm as q
+          deb=pathlib.Path(sys.argv[1]); out=pathlib.Path(sys.argv[2]); commit=sys.argv[3]
+          fields=q.control(deb); digest=q.sha(deb)
+          identity={k: fields.get(k) for k in ('Package','Version','Architecture')}
+          files=q.payload_manifest(deb, out/'manifest-work')
+          (out/'rpm-rev5-local-provenance.json').write_text(json.dumps({
+            'trust':'local-build-test-only','termux_packages_commit':commit,
+            'recipe_sha256':hashlib.sha256(pathlib.Path('packages/rpm/build.sh').read_bytes()).hexdigest(),
+            'package':identity['Package'],'version':identity['Version'],
+            'architecture':identity['Architecture'],'deb_sha256':digest,
+            'depends':fields.get('Depends','')},indent=2)+'\n')
+          (out/'rpm-rev5-payload-manifest.json').write_text(json.dumps({
+            'deb_sha256':digest,'identity':identity,'files':files},indent=2)+'\n')
+          PY
           cp "$pkg_file" "$RUNNER_TEMP/"
       - name: Preserve the built DEB and provenance before guest qualification
         uses: actions/upload-artifact@v4
@@ -92,6 +109,14 @@ jobs:
           rpm --dbpath "$hostdb" --import "$fixture/public.asc"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          deb="$RUNNER_TEMP/rpm_4.18.1-5_x86_64.deb"
+          deb_sha="$(awk '{print $1}' "$RUNNER_TEMP/rpm-rev5-pkg.sha256")"
+          python3 scripts/convert_local_built_deb_to_test_rpm.py \
+            --deb "$deb" --sha256 "$deb_sha" \
+            --manifest "$RUNNER_TEMP/rpm-rev5-payload-manifest.json" \
+            --provenance "$RUNNER_TEMP/rpm-rev5-local-provenance.json" \
+            --arch x86_64 --out "$fixture/repo" --work "$fixture/convert-work" \
+            | tee "$RUNNER_TEMP/rpm-rev5-conversion.txt"
           cat > "$top/SPECS/scriptlet-provider.spec" <<'EOF'
           Name: dnf-scriptlet-probe-provider
           Version: 1
@@ -178,24 +203,7 @@ jobs:
           unzip -oq "$archive" -d "$prefix"
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
           rm -f "$prefix/SYMLINKS.txt"
-          package="$(find "$RUNNER_TEMP" -maxdepth 1 -type f -name 'rpm_4.18.1-5_x86_64.deb' -print -quit)"
-          test -n "$package"
-          mkdir -p "$prefix/tmp/rpm-rev5-qualification"
-          cp "$package" "$prefix/tmp/rpm-rev5-qualification/"
           runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
-          runtime_run dpkg -i /data/data/com.termux/files/usr/tmp/rpm-rev5-qualification/rpm_4.18.1-5_x86_64.deb \
-            2>&1 | tee "$RUNNER_TEMP/rpm-rev5-guest-install.txt"
-          runtime_run dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' rpm \
-            | tee "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
-          grep -Fx 'rpm 4.18.1-5 x86_64' "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
-          runtime_run rpm --eval '%{_install_script_path}' | tee "$RUNNER_TEMP/rpm-rev5-guest-macro.txt"
-          grep -Fx '/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$RUNNER_TEMP/rpm-rev5-guest-macro.txt"
-          runtime_run rpm --version | tee "$RUNNER_TEMP/rpm-rev5-guest-rpm-version.txt"
-          runtime_run dnf5 --version | tee "$RUNNER_TEMP/rpm-rev5-guest-dnf-version.txt"
-          test -x "$prefix/bin/rpm"
-          test -f "$prefix/lib/rpm/macros.d/macros.termux-scriptlet-path"
-          sha256sum "$prefix/bin/rpm" "$prefix/lib/rpm/macros.d/macros.termux-scriptlet-path" \
-            | tee "$RUNNER_TEMP/rpm-rev5-installed-payload-sha256.txt"
           install -d "$prefix/tmp/dnf-scriptlet-probe"
           cp -a "$fixture/repo/." "$prefix/tmp/dnf-scriptlet-probe/"
           cat > "$prefix/etc/yum.repos.d/dnf-scriptlet-probe.repo" <<'EOF'
@@ -209,6 +217,30 @@ jobs:
           gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
           EOF
           runtime_run rpm --import /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
+          runtime_run rpm -qa --qf '[%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n]' | sort \
+            | tee "$RUNNER_TEMP/rpm-rev5-rpmdb-before.txt"
+          runtime_run rpm -q rpm file libandroid-spawn libarchive libbz2 libgcrypt libiconv lua54 liblzma libpopt libsqlite readline zlib zstd \
+            | tee "$RUNNER_TEMP/rpm-rev5-core-dependencies.txt"
+          runtime_run rpm -ql rpm | tee "$RUNNER_TEMP/rpm-rev5-core-filelist-before.txt"
+          set +e
+          runtime_run dnf5 --assumeno --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
+            install rpm > "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt" 2>&1
+          plan_status=$?
+          set -e
+          test "$plan_status" -ne 0
+          if grep -Eiq 'Removing:|Removing unused dependencies:' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"; then
+            echo 'refusing RPM upgrade plan that removes packages'; exit 1
+          fi
+          grep -E 'rpm|Transaction Summary|Upgrading|Installing' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
+            install rpm 2>&1 | tee "$RUNNER_TEMP/rpm-rev5-guest-install.txt"
+          runtime_run rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' rpm \
+            | tee "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
+          grep -Fx 'rpm 4.18.1-5.x86_64' "$RUNNER_TEMP/rpm-rev5-guest-package-status.txt"
+          runtime_run rpm --eval '%{_install_script_path}' | tee "$RUNNER_TEMP/rpm-rev5-guest-macro.txt"
+          grep -Fx '/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$RUNNER_TEMP/rpm-rev5-guest-macro.txt"
+          runtime_run rpm --version | tee "$RUNNER_TEMP/rpm-rev5-guest-rpm-version.txt"
+          runtime_run dnf5 --version | tee "$RUNNER_TEMP/rpm-rev5-guest-dnf-version.txt"
           runtime_uid="$(runtime_run id -u)"; runtime_gid="$(runtime_run id -g)"
           runtime_id="$(runtime_run id)"; runtime_groups="$(runtime_run id -G)"
           helper_sha="$(sha256sum "$top/SOURCES/probe-helper" | awk '{print $1}')"
