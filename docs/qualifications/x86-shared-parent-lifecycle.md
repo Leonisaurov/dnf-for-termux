@@ -66,13 +66,52 @@ absent after undo; actual observed state was the empty unowned directory at
 `755 10001:10001`, with no sentinel. Artifact `18364310135` has SHA-256
 `bf06dc7e6f4d9d9763af51cc1ae250578ae2a60fc9698d9cd1878bb00647dec7`.
 
-The workflow now asserts that this residual is an empty ordinary directory
-with the expected mode and app UID/GID, checks the sentinel is absent, and
-continues to the second install order. This is explicitly limited filesystem
-rollback: the payload and RPM inventory return to baseline, while an implicit
-parent created by payload installation remains. Release use is still blocked
-until the corrected run checks both real package orders and confirms existing
-directory/sentinel preservation.
+The workflow asserts that this residual is an empty ordinary directory with
+the expected mode and app UID/GID, checks the sentinel is absent, and
+continues to the second install order. Run `53048929322`, job `164266266564`,
+passed both real package orders. This is explicitly limited filesystem
+rollback: payload and RPM inventory return to baseline, while an implicit
+parent created by payload installation remains. Full parent lifecycle
+qualification is still pending.
+
+## Strict parent rollback gate
+
+The `share/games` packaging canary is not a full-filesystem rollback gate. A
+separate checker, `scripts/check-directory-lifecycle-snapshot.py`, compares
+before/after JSON snapshots for selected paths. A snapshot records `absent`,
+directory mode and owner, regular-file mode/owner/size/content hash, or
+symlink owner and target. Any changed path fails with exit status 1. This
+detects the currently observed absent-to-empty-directory transition instead
+of accepting it as rollback.
+
+The plain shared `%dir` owner approach was tested and rejected by native RPM
+fixtures in run `53045008400`: the last owner erase removed an initially empty
+directory; a pre-existing directory with a non-default mode was changed to
+0755; and RPM followed a pre-existing symlink while installing payload. A
+generic stateful owner package has not been qualified. To be acceptable it
+must bind its behavior to the exact source/path policy and preserve the
+initial absent/present state, directory mode/owner, foreign contents, and
+symlink refusal across both install orders and DNF undo. The existing fixtures
+show that `%dir` ownership alone does not meet those conditions.
+
+The strict checker intentionally fails on the actual observed state: before
+`share/games` is absent; after undo it is an empty 0755 directory owned by
+PRoot UID/GID 10001:10001. No code or test deletes that residue to manufacture
+a pass. Full parent lifecycle qualification remains pending until a
+source-bound package lifecycle policy passes the strict snapshot gate.
+
+Observed checker output for that state:
+
+```text
+$ python3 scripts/check-directory-lifecycle-snapshot.py --before before.json --after after.json
+FAIL: filesystem state changed: /data/data/com.termux/files/usr/share/games: before={'type': 'absent'}; after={'type': 'directory', 'mode': 493, 'uid': 10001, 'gid': 10001}
+exit status: 1
+```
+
+The strict checker has local positive/negative fixtures for an unchanged
+directory and sentinel, absent-parent residue, changed mode/owner, symlink
+replacement, and same-length file-content changes. It is a separate gate and
+does not change the status of the package transaction canary above.
 
 ## Local checks
 

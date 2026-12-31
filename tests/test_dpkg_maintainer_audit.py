@@ -45,7 +45,18 @@ cpan -Ti File::MimeInfo
     def test_ignores_command_names_embedded_in_path_or_longer_identifier(self):
         text = "/data/data/com.termux/files/usr/share/doc/update-mime-database/readme\n"
         text += "not-update-alternatives extra\n"
+        text += "echo /data/data/com.termux/files/usr/bin/dpkg-query is an example\n"
+        text += "# /data/data/com.termux/files/usr/bin/py3compile -p documentation-only\n"
+        text += "message='\u0024PREFIX/bin/update-alternatives --install example'\n"
         self.assertEqual(AUDIT.findings_in(text), [])
+
+    def test_detects_absolute_prefix_and_wrapped_executable_positions(self):
+        text = "/data/data/com.termux/files/usr/bin/dpkg-query -W package\n"
+        text += '"$PREFIX/bin/py3compile" -p package\n'
+        text += "if ! env FOO=bar /usr/bin/dpkg -L package; then exit 1; fi\n"
+        text += "command db_get example/question\n"
+        found = {item["command"] for item in AUDIT.findings_in(text)}
+        self.assertEqual(found, {"dpkg-query", "py3compile", "dpkg -L", "debconf"})
 
     def test_audits_exact_manifest_bound_deb_and_declarative_triggers(self):
         with tempfile.TemporaryDirectory() as temporary:

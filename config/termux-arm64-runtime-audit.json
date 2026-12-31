@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "arch": "aarch64",
+  "max_packages": 240,
+  "max_deb_bytes": 1073741824,
+  "packages": {"termux-x11": ["xdg-utils"]},
+  "bootstrap_roots": {"termux-main": ["python-yt-dlp", "netcat-openbsd", "at-spi2-core", "dpkg"]},
+  "inventory_sources": ["termux-main"]
+}

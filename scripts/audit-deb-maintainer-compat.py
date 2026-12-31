@@ -8,31 +8,25 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 
 
 COMMANDS = {
-    "dpkg-query": re.compile(r"(?<![A-Za-z0-9_./-])dpkg-query(?![A-Za-z0-9_-])"),
-    "dpkg -L": re.compile(r"(?<![A-Za-z0-9_./-])dpkg\s+-L(?:\s|$)"),
-    "dpkg --compare-versions": re.compile(r"(?<![A-Za-z0-9_./-])dpkg\s+--compare-versions(?:\s|$)"),
-    "dpkg-trigger": re.compile(r"(?<![A-Za-z0-9_./-])dpkg-trigger(?![A-Za-z0-9_-])"),
-    "update-alternatives": re.compile(r"(?<![A-Za-z0-9_./-])update-alternatives(?![A-Za-z0-9_-])"),
-    "py3compile": re.compile(r"(?<![A-Za-z0-9_./-])py3compile(?![A-Za-z0-9_-])"),
-    "py3clean": re.compile(r"(?<![A-Za-z0-9_./-])py3clean(?![A-Za-z0-9_-])"),
-    "ldconfig": re.compile(r"(?<![A-Za-z0-9_./-])ldconfig(?![A-Za-z0-9_-])"),
-    "update-mime-database": re.compile(r"(?<![A-Za-z0-9_./-])update-mime-database(?![A-Za-z0-9_-])"),
-    "update-desktop-database": re.compile(r"(?<![A-Za-z0-9_./-])update-desktop-database(?![A-Za-z0-9_-])"),
-    "gtk-update-icon-cache": re.compile(r"(?<![A-Za-z0-9_./-])gtk-update-icon-cache(?![A-Za-z0-9_-])"),
-    "gtk-query-immodules": re.compile(r"(?<![A-Za-z0-9_./-])gtk-query-immodules(?:-[0-9.]+)?(?![A-Za-z0-9_-])"),
-    "glib-compile-schemas": re.compile(r"(?<![A-Za-z0-9_./-])glib-compile-schemas(?![A-Za-z0-9_-])"),
-    "gdk-pixbuf-query-loaders": re.compile(r"(?<![A-Za-z0-9_./-])gdk-pixbuf-query-loaders(?![A-Za-z0-9_-])"),
-    "dpkg-divert": re.compile(r"(?<![A-Za-z0-9_./-])dpkg-divert(?![A-Za-z0-9_-])"),
-    "dpkg-maintscript-helper": re.compile(r"(?<![A-Za-z0-9_./-])dpkg-maintscript-helper(?![A-Za-z0-9_-])"),
-    "debconf": re.compile(r"(?<![A-Za-z0-9_./-])(?:debconf|db_input|db_go|db_set|db_get)(?![A-Za-z0-9_-])"),
-    "ucf": re.compile(r"(?<![A-Za-z0-9_./-])ucf(?![A-Za-z0-9_-])"),
-    "cpan": re.compile(r"(?<![A-Za-z0-9_./-])cpan(?![A-Za-z0-9_-])"),
+    "dpkg-query", "dpkg -L", "dpkg --compare-versions", "dpkg-trigger",
+    "update-alternatives", "py3compile", "py3clean", "ldconfig",
+    "update-mime-database", "update-desktop-database", "gtk-update-icon-cache",
+    "gtk-query-immodules", "glib-compile-schemas", "gdk-pixbuf-query-loaders",
+    "dpkg-divert", "dpkg-maintscript-helper", "debconf", "ucf", "cpan",
 }
+COMMAND_ALIASES = {
+    "debconf": {"debconf", "db_input", "db_go", "db_set", "db_get"},
+    "gtk-query-immodules": {"gtk-query-immodules", "gtk-query-immodules-2.0",
+                            "gtk-query-immodules-3.0"},
+}
+SHELL_SEPARATORS = {";", "&&", "||", "|", "&", "(", ")"}
+SHELL_KEYWORDS = {"if", "then", "do", "else", "elif", "!"}
 
 # Static source references are classified conservatively. A class is not a
 # claim that every invocation succeeded in a guest; runtime gates remain
@@ -71,11 +65,56 @@ def sha256(path: Path) -> str:
 
 
 def findings_in(text: str) -> list[dict[str, str]]:
+    seen = set()
+    for source_line in text.splitlines():
+        if not source_line.strip() or source_line.lstrip().startswith("#"):
+            continue
+        lexer = shlex.shlex(source_line, posix=True, punctuation_chars=";&|()")
+        lexer.whitespace_split = True
+        lexer.commenters = "#"
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            # Malformed shell is not silently interpreted as a positive call.
+            continue
+        segments = [[]]
+        for token in tokens:
+            if token in SHELL_SEPARATORS:
+                segments.append([])
+            else:
+                segments[-1].append(token)
+        for segment in segments:
+            while segment and segment[0] in SHELL_KEYWORDS:
+                segment = segment[1:]
+            while segment and ("=" in segment[0] and not segment[0].startswith("/")):
+                segment = segment[1:]
+            if segment and segment[0] in {"env", "sudo"}:
+                segment = segment[1:]
+                while segment and ("=" in segment[0] and not segment[0].startswith("/")):
+                    segment = segment[1:]
+            if segment and segment[0] in {"command", "exec"}:
+                segment = segment[1:]
+                while segment and segment[0].startswith("-"):
+                    segment = segment[1:]
+            if not segment:
+                continue
+            basename = segment[0].rsplit("/", 1)[-1]
+            for command in COMMANDS:
+                first = command.split()[0]
+                aliases = COMMAND_ALIASES.get(command, {first})
+                if basename not in aliases:
+                    continue
+                if command == "dpkg -L" and (basename != "dpkg" or len(segment) < 2 or segment[1] != "-L"):
+                    continue
+                if command == "dpkg --compare-versions" and (
+                    basename != "dpkg" or len(segment) < 2 or segment[1] != "--compare-versions"
+                ):
+                    continue
+                seen.add(command)
     findings = []
-    for command, pattern in COMMANDS.items():
-        if pattern.search(text):
-            classification, note = CLASSIFICATION[command]
-            findings.append({"command": command, "classification": classification, "scope": note})
+    for command in sorted(seen):
+        classification, note = CLASSIFICATION[command]
+        findings.append({"command": command, "classification": classification, "scope": note})
     return findings
 
 
@@ -179,8 +218,12 @@ def run(args: argparse.Namespace) -> dict:
                 })
     return {
         "schema": 1,
-        "scan_type": "conservative_command_reference_scan",
-        "scope": "exact selected signed-source dependency closure",
+        "scan_type": "shell_executable_position_scan",
+        "scope": "exact selected signed-source dependency closure; literal executable-position calls only",
+        "limitations": [
+            "dynamic command construction, sourced files outside the audited DEB control archives, and indirect helper execution are not inferred",
+            "declarative trigger files are recorded separately and are not interpreted as shell",
+        ],
         "manifest_sha256": sha256(args.manifest),
         "arch": manifest.get("arch"),
         "manifest_package_count": len(package_reports),

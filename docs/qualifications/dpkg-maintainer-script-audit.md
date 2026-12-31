@@ -14,6 +14,16 @@ a command ran successfully. Runtime qualification remains separate. Package
 logs are checked for command-not-found and scriptlet failures even where RPM
 returns success.
 
+The initial x86 inventory used a literal command-reference scan. That scan
+could miss absolute and `$PREFIX`-qualified executable paths and could count
+documentation mentions. It also did not classify runtime evidence by helper.
+The follow-up ARM64 workflow changes the static scan to shell executable
+positions, adds positive fixtures for absolute and `$PREFIX` paths and
+negative fixtures for comments/documentation, and sends yt-dlp install,
+runtime, and undo transcripts through the same scriptlet-log checker. Those
+new checks are pending their hosted run and do not retroactively strengthen
+the earlier x86 inventory.
+
 The current classifications are deliberately narrow:
 
 | Reference | Current classification |
