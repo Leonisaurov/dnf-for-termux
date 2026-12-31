@@ -60,6 +60,16 @@ jobs:
             "recipe_revision=$(sed -n 's/^TERMUX_PKG_REVISION=//p' "$GITHUB_WORKSPACE/packages/rpm/build.sh")" \
             > "$RUNNER_TEMP/rpm-rev5-provenance.txt"
           cp "$pkg_file" "$RUNNER_TEMP/"
+      - name: Preserve the built DEB and provenance before guest qualification
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpm-4.18.1-5-x86_64-deb-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/rpm_4.18.1-5_x86_64.deb
+            ${{ runner.temp }}/rpm-rev5-*.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
       - name: Install the built package and run DNF scriptlet fixture in pinned Bionic
         env:
           GH_TOKEN: ${{ github.token }}
@@ -250,13 +260,18 @@ jobs:
           runtime_run rpm --verifydb
           printf '%s\n' 'PASS: native x86_64 Debian package installed inside pinned Bionic guest; packaged RPM macro loaded.'
       - name: Upload native package and guest evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rpm-4.18.1-5-x86_64-package-guest-qualification
+          name: rpm-4.18.1-5-x86_64-package-guest-evidence-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/rpm_4.18.1-5_x86_64.deb
             ${{ runner.temp }}/rpm-rev5-*.txt
             ${{ runner.temp }}/rpm-rev5-fixture-*.txt
+            ${{ runner.temp }}/*scriptlet*.txt
+            ${{ runner.temp }}/rpm-rev5-guest-*.txt
+            ${{ runner.temp }}/rpm-rev5-fixture-install.txt
+            ${{ runner.temp }}/rpm-rev5-fixture-undo.txt
             ${{ runner.temp }}/rpm-rev5-pkg.sha256
           if-no-files-found: error
           compression-level: 0
