@@ -73,6 +73,52 @@ jobs:
           rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/py3-file-list-rpm-fixture.spec"
           rpm_file="$(find "$work/rpmbuild/RPMS" -name 'py3-file-list-rpm-fixture-*.rpm' -print -quit)"
           test -s "$rpm_file"
+          for suffix in a b; do
+            shared_name="dnf-shared-parent-$suffix"
+            source_file="$work/rpmbuild/SOURCES/$shared_name.txt"
+            printf 'fixture %s\n' "$suffix" > "$source_file"
+            cat > "$work/rpmbuild/SPECS/$shared_name.spec" <<EOF
+          Name: $shared_name
+          Version: 1.0
+          Release: 1
+          Summary: signed shared directory lifecycle fixture $suffix
+          License: MIT
+          BuildArch: noarch
+          %description
+          Qualification-only package owning a common directory with a peer package.
+          %install
+          install -D -m 0644 %{_sourcedir}/$shared_name.txt %{buildroot}/data/data/com.termux/files/usr/share/games/$shared_name.txt
+          install -d -m 0755 %{buildroot}/data/data/com.termux/files/usr/share/games
+          %files
+          %dir %attr(0755,root,root) /data/data/com.termux/files/usr/share/games
+          /data/data/com.termux/files/usr/share/games/$shared_name.txt
+          EOF
+            rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/$shared_name.spec"
+          done
+          shared_a="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-a-*.rpm' -print -quit)"
+          shared_b="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-b-*.rpm' -print -quit)"
+          test -s "$shared_a" && test -s "$shared_b"
+          printf 'must not install\n' > "$work/rpmbuild/SOURCES/dnf-shared-parent-fail.txt"
+          cat > "$work/rpmbuild/SPECS/dnf-shared-parent-fail.spec" <<'EOF'
+          Name: dnf-shared-parent-fail
+          Version: 1.0
+          Release: 1
+          Summary: failing pre-install shared directory fixture
+          License: MIT
+          BuildArch: noarch
+          %description
+          A signed package whose pre-install script deliberately fails.
+          %pre
+          echo intentional shared-directory fixture failure >&2
+          exit 42
+          %install
+          install -D -m 0644 %{_sourcedir}/dnf-shared-parent-fail.txt %{buildroot}/data/data/com.termux/files/usr/share/games/dnf-shared-parent-fail.txt
+          %files
+          /data/data/com.termux/files/usr/share/games/dnf-shared-parent-fail.txt
+          EOF
+          rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/dnf-shared-parent-fail.spec"
+          shared_fail="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-fail-*.rpm' -print -quit)"
+          test -s "$shared_fail"
           export GNUPGHOME="$work/gnupg"
           chmod 700 "$GNUPGHOME"
           gpg --batch --pinentry-mode loopback --passphrase '' \
@@ -85,18 +131,22 @@ jobs:
           rpm --dbpath "$HOME/rpmdb" --import "$work/public.asc"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
-          rpm --addsign "$rpm_file"
-          rpm --dbpath "$HOME/rpmdb" -K "$rpm_file" | tee "$work/rpm-fixture-signature.txt"
-          grep -F 'digests signatures OK' "$work/rpm-fixture-signature.txt"
+          for file in "$rpm_file" "$shared_a" "$shared_b" "$shared_fail"; do
+            rpm --addsign "$file"
+            signature_log="$work/$(basename "$file").signature.txt"
+            rpm --dbpath "$HOME/rpmdb" -K "$file" | tee "$signature_log"
+            grep -F 'digests signatures OK' "$signature_log"
+          done
           gpg --batch --armor --detach-sign --local-user "$key_fpr" \
             --output "$work/py3-file-list-dpkg-fixture.deb.asc" "$work/py3-file-list-dpkg-fixture.deb"
           gpg --batch --verify "$work/py3-file-list-dpkg-fixture.deb.asc" "$work/py3-file-list-dpkg-fixture.deb"
-          sha256sum "$work/py3-file-list-dpkg-fixture.deb" "$rpm_file" "$work/public.asc" \
+          sha256sum "$work/py3-file-list-dpkg-fixture.deb" "$rpm_file" "$shared_a" "$shared_b" "$shared_fail" "$work/public.asc" \
             | tee "$work/fixture-sha256.txt"
           printf '%s\n' "$key_fpr" > "$work/test-key-fingerprint.txt"
           mkdir -p "$work/runtime-input"
           cp "$work/py3-file-list-dpkg-fixture.deb" "$work/py3-file-list-dpkg-fixture.deb.asc" \
-            "$rpm_file" "$work/public.asc" "$work/fixture-sha256.txt" "$work/test-key-fingerprint.txt" \
+            "$rpm_file" "$shared_a" "$shared_b" "$shared_fail" "$work/public.asc" \
+            "$work/fixture-sha256.txt" "$work/test-key-fingerprint.txt" \
             "$work/runtime-input/"
       - name: Download and verify the pinned x86 Bionic bootstrap
         env:
@@ -212,6 +262,128 @@ jobs:
           runtime_run "$store" rpm -e py3-file-list-rpm-fixture | tee "$work/rpm-fixture-remove.txt"
           runtime_run "$store" sh -c 'test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"'
           echo 'PASS: real py3compile/py3clean used dpkg for a dpkg package and RPM for a signed RPM package; missing and unrelated files behaved as expected.'
+          shared_a="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-a-*.rpm' -print -quit)"
+          shared_b="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-b-*.rpm' -print -quit)"
+          shared_fail="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-fail-*.rpm' -print -quit)"
+          cp "$shared_a" "$prefix/tmp/shared-a.rpm"
+          cp "$shared_b" "$prefix/tmp/shared-b.rpm"
+          cp "$shared_fail" "$prefix/tmp/shared-fail.rpm"
+          for file in shared-a.rpm shared-b.rpm shared-fail.rpm; do
+            runtime_run "$store" rpm -K "/data/data/com.termux/files/usr/tmp/$file" \
+              | tee "$work/$file.guest-signature.txt"
+            grep -F 'digests signatures OK' "$work/$file.guest-signature.txt"
+          done
+          shared_run() { TERMUX_RUNTIME_STORE="$1" "$runtime" run --backend proot --isolated=net -- "${@:2}"; }
+          shared_path=/data/data/com.termux/files/usr/share/games
+          lifecycle_failures=0
+          run_shared_owner_order() {
+            local label="$1" first="$2" first_name="$3" second="$4" second_name="$5"
+            local case_store="$RUNNER_TEMP/$label-store"
+            cp -a "$store" "$case_store"
+            shared_run "$case_store" sh -c '[ ! -e /data/data/com.termux/files/usr/share/games ] && [ ! -L /data/data/com.termux/files/usr/share/games ]'
+            shared_run "$case_store" rpm -i "/data/data/com.termux/files/usr/tmp/$first" \
+              | tee "$work/$label-first-install.txt"
+            shared_run "$case_store" rpm -i "/data/data/com.termux/files/usr/tmp/$second" \
+              | tee "$work/$label-second-install.txt"
+            shared_run "$case_store" rpm -qf "$shared_path" | sort | tee "$work/$label-owners-both.txt"
+            if ! grep -Fxq 'dnf-shared-parent-a-1.0-1.noarch' "$work/$label-owners-both.txt" \
+              || ! grep -Fxq 'dnf-shared-parent-b-1.0-1.noarch' "$work/$label-owners-both.txt"; then
+              echo "FAIL: $label did not register both RPMs as owners of share/games."
+              lifecycle_failures=$((lifecycle_failures+1))
+            fi
+            shared_run "$case_store" rpm -e "$first_name" | tee "$work/$label-first-erase.txt"
+            if ! shared_run "$case_store" sh -c 'test -d /data/data/com.termux/files/usr/share/games'; then
+              echo "FAIL: $label removed share/games while its second RPM owner remained."
+              lifecycle_failures=$((lifecycle_failures+1))
+            fi
+            shared_run "$case_store" rpm -qf "$shared_path" | tee "$work/$label-owners-one.txt"
+            if ! grep -Fxq "dnf-shared-parent-$second_name-1.0-1.noarch" "$work/$label-owners-one.txt"; then
+              echo "FAIL: $label did not leave the expected owner after the first erase."
+              lifecycle_failures=$((lifecycle_failures+1))
+            fi
+            shared_run "$case_store" rpm -e "$second_name" | tee "$work/$label-second-erase.txt"
+            shared_run "$case_store" sh -c 'if [ -e /data/data/com.termux/files/usr/share/games ] || [ -L /data/data/com.termux/files/usr/share/games ]; then echo present; else echo absent; fi' \
+              | tee "$work/$label-final-path.txt"
+            if grep -Fxq absent "$work/$label-final-path.txt"; then
+              echo "PASS: $label retained the shared directory for its remaining RPM owner and removed it with the last owner."
+            else
+              echo "FAIL: $label left a directory after erasing the last RPM owner: $(cat "$work/$label-final-path.txt")"
+              lifecycle_failures=$((lifecycle_failures+1))
+            fi
+          }
+          run_shared_owner_order shared-a-first shared-a.rpm a shared-b.rpm b
+          run_shared_owner_order shared-b-first shared-b.rpm b shared-a.rpm a
+          existing_empty="$RUNNER_TEMP/shared-existing-empty-store"
+          cp -a "$store" "$existing_empty"
+          shared_run "$existing_empty" sh -c 'mkdir -m 0711 /data/data/com.termux/files/usr/share/games; stat -c "%F %a %u:%g" /data/data/com.termux/files/usr/share/games' \
+            | tee "$work/existing-empty-before.txt"
+          shared_run "$existing_empty" rpm -i /data/data/com.termux/files/usr/tmp/shared-a.rpm \
+            | tee "$work/existing-empty-a-install.txt"
+          shared_run "$existing_empty" rpm -i /data/data/com.termux/files/usr/tmp/shared-b.rpm \
+            | tee "$work/existing-empty-b-install.txt"
+          shared_run "$existing_empty" rpm -e dnf-shared-parent-a dnf-shared-parent-b \
+            | tee "$work/existing-empty-erase.txt"
+          shared_run "$existing_empty" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%F %a %u:%g" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
+            | tee "$work/existing-empty-after.txt"
+          if ! diff -u "$work/existing-empty-before.txt" "$work/existing-empty-after.txt"; then
+            echo 'FAIL: RPM did not preserve the initially empty shared directory identity/mode.'
+            lifecycle_failures=$((lifecycle_failures+1))
+          fi
+          sentinel_store="$RUNNER_TEMP/shared-sentinel-store"
+          cp -a "$store" "$sentinel_store"
+          shared_run "$sentinel_store" sh -c 'mkdir -m 0711 /data/data/com.termux/files/usr/share/games; printf "foreign sentinel\n" > /data/data/com.termux/files/usr/share/games/.foreign-sentinel; chmod 0640 /data/data/com.termux/files/usr/share/games/.foreign-sentinel'
+          shared_run "$sentinel_store" sh -c 'stat -c "%F %a %u:%g" /data/data/com.termux/files/usr/share/games; sha256sum /data/data/com.termux/files/usr/share/games/.foreign-sentinel' \
+            > "$work/sentinel-before.txt"
+          shared_run "$sentinel_store" rpm -i /data/data/com.termux/files/usr/tmp/shared-a.rpm \
+            | tee "$work/sentinel-a-install.txt"
+          shared_run "$sentinel_store" rpm -i /data/data/com.termux/files/usr/tmp/shared-b.rpm \
+            | tee "$work/sentinel-b-install.txt"
+          set +e
+          shared_run "$sentinel_store" rpm -i /data/data/com.termux/files/usr/tmp/shared-fail.rpm \
+            > "$work/failing-preinstall.txt" 2>&1
+          failed_install_status=$?
+          set -e
+          cat "$work/failing-preinstall.txt"
+          echo "failing pre-install fixture launcher exit=$failed_install_status"
+          grep -F 'intentional shared-directory fixture failure' "$work/failing-preinstall.txt"
+          if shared_run "$sentinel_store" rpm -q dnf-shared-parent-fail; then
+            echo 'FAIL: deliberately failing pre-install package was registered.'
+            lifecycle_failures=$((lifecycle_failures+1))
+          fi
+          shared_run "$sentinel_store" rpm -e dnf-shared-parent-a dnf-shared-parent-b \
+            | tee "$work/sentinel-erase.txt"
+          shared_run "$sentinel_store" sh -c 'stat -c "%F %a %u:%g" /data/data/com.termux/files/usr/share/games; sha256sum /data/data/com.termux/files/usr/share/games/.foreign-sentinel' \
+            > "$work/sentinel-after.txt"
+          if ! diff -u "$work/sentinel-before.txt" "$work/sentinel-after.txt"; then
+            echo 'FAIL: shared-directory transaction changed a foreign sentinel or its parent metadata.'
+            lifecycle_failures=$((lifecycle_failures+1))
+          fi
+          symlink_store="$RUNNER_TEMP/shared-symlink-store"
+          cp -a "$store" "$symlink_store"
+          shared_run "$symlink_store" sh -c 'mkdir -p /data/data/com.termux/files/usr/tmp/shared-target; ln -s /data/data/com.termux/files/usr/tmp/shared-target /data/data/com.termux/files/usr/share/games; readlink /data/data/com.termux/files/usr/share/games' \
+            | tee "$work/symlink-before.txt"
+          set +e
+          shared_run "$symlink_store" rpm -i /data/data/com.termux/files/usr/tmp/shared-a.rpm \
+            > "$work/symlink-install.txt" 2>&1
+          symlink_install_status=$?
+          set -e
+          cat "$work/symlink-install.txt"
+          echo "symlink-conflict install launcher exit=$symlink_install_status"
+          shared_run "$symlink_store" sh -c 'test -L /data/data/com.termux/files/usr/share/games && readlink /data/data/com.termux/files/usr/share/games' \
+            | tee "$work/symlink-after.txt"
+          if ! diff -u "$work/symlink-before.txt" "$work/symlink-after.txt"; then
+            echo 'FAIL: shared-directory RPM changed a pre-existing symlink.'
+            lifecycle_failures=$((lifecycle_failures+1))
+          fi
+          if shared_run "$symlink_store" rpm -q dnf-shared-parent-a; then
+            echo 'FAIL: RPM installed through a pre-existing symlink at the shared parent.'
+            lifecycle_failures=$((lifecycle_failures+1))
+          fi
+          if [ "$lifecycle_failures" -ne 0 ]; then
+            echo "FAIL: signed shared-directory lifecycle had $lifecycle_failures failing assertion(s)."
+            exit 1
+          fi
+          echo 'PASS: signed shared-directory fixture ownership, pre-existing state, sentinel, symlink, and failure scenarios.'
       - name: Upload fixture and runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
