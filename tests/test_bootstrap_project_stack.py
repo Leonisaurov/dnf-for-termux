@@ -131,7 +131,7 @@ class BootstrapWiringTests(unittest.TestCase):
         self.assertIn('sha256sum "$PROJECT_RPM_OVERRIDE"', override)
         self.assertIn('rpm -K --define "_dbpath $HOME/rpmdb" "$PROJECT_RPM_OVERRIDE"', override)
         self.assertIn("dnf5-*.aarch64", override)
-        self.assertIn('download_project_rpms\n  apply_project_rpm_override\n  populate_rpmdb', script)
+        self.assertIn('download_project_rpms\n  create_bionic_system_capability_rpm\n  apply_project_rpm_override\n  populate_rpmdb', script)
         self.assertIn('rpm --root "$ROOTFS" --dbpath "$DBREL" --import "$PROJECT_RPM_OVERRIDE_KEY"', script)
 
     def test_project_repo_key_is_imported_before_local_rpm_signature_checks(self):
@@ -142,6 +142,19 @@ class BootstrapWiringTests(unittest.TestCase):
         signature_check = download.index('rpm -K --define "_dbpath $HOME/rpmdb" "$WORK/rpms-project/"*.rpm')
         self.assertLess(pin, rpm_import)
         self.assertLess(rpm_import, signature_check)
+
+    def test_bootstrap_records_only_runtime_verified_bionic_system_paths(self):
+        script = (ROOT / "scripts/generate-bootstrap-dnf5.sh").read_text()
+        provider = script.split("create_bionic_system_capability_rpm() {", 1)[1].split("# Replace exactly one project RPM", 1)[0]
+        self.assertIn("BuildArch: $ARCH", provider)
+        self.assertIn("Provides: /system/bin/sh", provider)
+        self.assertIn("Provides: /system/bin/linker64", provider)
+        self.assertIn("%ghost /system/bin/sh", provider)
+        self.assertIn("%ghost /system/bin/linker64", provider)
+        self.assertNotIn("%install\nmkdir -p %{buildroot}/system", provider)
+        populate = script.split("populate_rpmdb() {", 1)[1].split("# --- PASO 7:", 1)[0]
+        self.assertIn("--whatprovides /system/bin/sh", populate)
+        self.assertIn("--whatprovides /system/bin/linker64", populate)
 
 
 class PublishedRepodataTests(unittest.TestCase):

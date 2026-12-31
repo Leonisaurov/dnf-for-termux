@@ -368,6 +368,53 @@ download_project_rpms() {
   log "  OK: $nr .rpm del proyecto descargados"
 }
 
+# Android supplies these paths outside Termux's PREFIX. Converted RPMs may
+# correctly declare /system/bin/sh as the interpreter for native shell
+# scriptlets, but the staged RPM database still needs an explicit provider so
+# DNF can solve those dependencies. This metadata-only package records that
+# platform contract; the Android runtime qualification must verify both paths
+# before it is used. It owns no shipped payload.
+create_bionic_system_capability_rpm() {
+  local top="$WORK/bionic-system-rpm"
+  local spec="$top/termux-bionic-system.spec"
+  local capability_rpm="$top/RPMS/$ARCH/termux-bionic-system-1-1.$ARCH.rpm"
+  mkdir -p "$top/SOURCES" "$top/SPECS" "$top/BUILD" "$top/RPMS" "$top/SRPMS"
+  cat > "$spec" <<EOF
+Name: termux-bionic-system
+Version: 1
+Release: 1
+Summary: Android Bionic system paths required by Termux RPM scriptlets
+License: Public Domain
+BuildArch: $ARCH
+Provides: /system/bin/sh
+Provides: /system/bin/linker64
+
+%description
+Metadata record for Android-provided Bionic paths. Runtime qualification must
+verify these paths in the pinned Termux Runtime rootfs; this RPM ships no files.
+
+%prep
+
+%build
+
+%install
+mkdir -p %{buildroot}
+
+%files
+%ghost /system/bin/sh
+%ghost /system/bin/linker64
+EOF
+  rpmbuild -bb --define "_topdir $top" "$spec" \
+    || die "no se pudo construir el proveedor de capacidades Bionic para $ARCH"
+  [ -s "$capability_rpm" ] || die "falta el RPM proveedor de capacidades Bionic"
+  rpm --addsign "$capability_rpm" \
+    || die "no se pudo firmar el proveedor de capacidades Bionic"
+  [ "$(rpm -K --define "_dbpath $HOME/rpmdb" "$capability_rpm" | grep -c 'signatures OK' || true)" -eq 1 ] \
+    || die "la firma del proveedor de capacidades Bionic no pasó verificación"
+  cp "$capability_rpm" "$WORK/rpms-project/"
+  log "  proveedor Bionic firmado: /system/bin/sh y /system/bin/linker64 ($ARCH)"
+}
+
 # Replace exactly one project RPM only after both the signed repository stack
 # and the qualification-built replacement have independently passed checks.
 apply_project_rpm_override() {
@@ -402,6 +449,12 @@ populate_rpmdb() {
         --ignorearch --nodeps --noscripts --replacefiles \
         "$WORK/rpms/"*.rpm "$WORK/rpms-project/"*.rpm \
     || die "rpm -ivh (población) falló"
+  $SUDO rpm -q --root "$ROOTFS" --dbpath "$DBREL" --whatprovides /system/bin/sh \
+    | grep -F 'termux-bionic-system-' >/dev/null \
+    || die "la rpmdb no registra el proveedor de /system/bin/sh"
+  $SUDO rpm -q --root "$ROOTFS" --dbpath "$DBREL" --whatprovides /system/bin/linker64 \
+    | grep -F 'termux-bionic-system-' >/dev/null \
+    || die "la rpmdb no registra el proveedor del linker Bionic"
   # Importar en la rpmdb del rootfs los mismos bytes cuya huella se fijó antes
   # de verificar repomd/catalog (gpgcheck sin prompt en el dispositivo).
   [ -s "$WORK/termux-rpm.gpg" ] \
@@ -637,18 +690,18 @@ verify_outputs() {
   cmp -s "$root_inventory" "$archive_inventory" \
     || die "el inventario NEVRA de la rpmdb extraída difiere del rootfs"
   # Coherencia rpmdb (CA): TODO lo que el bootstrap instala debe estar en la
-  # rpmdb. instalados = manifest (cierre APT) + stack (gh-pages) + las
-  # gpg-pubkey importadas. Assert ≥ manifest+stack: tolera claves gpg extra no
-  # deterministas; el desglose exacto y los huérfanos salen después como avisos.
+  # rpmdb. instalados = manifest (cierre APT) + stack (gh-pages) + proveedor
+  # metadata-only Bionic + gpg-pubkey importadas. Se permiten claves extra;
+  # el desglose exacto y los huérfanos salen después como avisos.
   local count_manifest count_stack expected
   local installed_n manifest_n known_n orphans missing
   count_manifest="$(wc -l < "$WORK/manifest.txt")"
-  count_stack="${#PROJECT_STACK[@]}"
+  count_stack=$(( ${#PROJECT_STACK[@]} + 1 ))
   expected=$((count_manifest + count_stack))
   if [ "$count" -lt "$expected" ]; then
-    die "coherencia rpmdb rota: $count instalados < $expected esperados ($count_manifest manifest + $count_stack stack + $npub gpg-pubkey)"
+    die "coherencia rpmdb rota: $count instalados < $expected esperados ($count_manifest manifest + $((count_stack - 1)) stack + 1 proveedor Bionic + $npub gpg-pubkey)"
   fi
-  log "  coherencia rpmdb: $count = $count_manifest manifest + $count_stack stack + $npub gpg-pubkey (+$((count - expected - npub)) extra)"
+  log "  coherencia rpmdb: $count = $count_manifest manifest + $((count_stack - 1)) stack + 1 proveedor Bionic + $npub gpg-pubkey (+$((count - expected - npub)) extra)"
   # Desglose por nombre: huérfanos instalados (fuera de manifest+stack+gpg) y
   # paquetes del manifest que NO están instalados. Solo avisos: el assert ≥ ya
   # cubre lo crítico; esto deja evidencia en el log para el resumen.
@@ -658,7 +711,7 @@ verify_outputs() {
   $SUDO rpm -qa --root "$ROOTFS" --dbpath "$DBREL" --qf '%{NAME}\n' 2>/dev/null | sort -u > "$installed_n"
   cut -d'|' -f1 "$WORK/manifest.txt" | sort -u > "$manifest_n"
   cat "$manifest_n" > "$known_n"
-  printf '%s\n' "${PROJECT_STACK[@]}" >> "$known_n"
+  printf '%s\n' "${PROJECT_STACK[@]}" termux-bionic-system >> "$known_n"
   sort -u -o "$known_n" "$known_n"
   orphans="$(comm -23 "$installed_n" "$known_n" | grep -v '^gpg-pubkey-' || true)"
   missing="$(comm -23 "$manifest_n" "$installed_n" || true)"
@@ -744,6 +797,7 @@ main() {
     exit 0
   fi
   download_project_rpms
+  create_bionic_system_capability_rpm
   apply_project_rpm_override
   populate_rpmdb
   configure_dnf5

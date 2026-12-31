@@ -1,6 +1,13 @@
 name: bootstrap-qualification
 
 on:
+  push:
+    branches:
+      - qualify/arm64-release-foundation-2026-12-31
+    paths:
+      - ".github/workflows/bootstrap-qualification.yml"
+      - "scripts/generate-bootstrap-dnf5.sh"
+      - "tests/test_bootstrap_project_stack.py"
   pull_request:
     paths:
       - ".github/workflows/bootstrap-qualification.yml"
