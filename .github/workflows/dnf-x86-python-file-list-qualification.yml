@@ -103,18 +103,15 @@ jobs:
           Name: dnf-shared-parent-fail
           Version: 1.0
           Release: 1
-          Summary: failing pre-install shared directory fixture
+          Summary: conflicting shared directory file fixture
           License: MIT
           BuildArch: noarch
           %description
-          A signed package whose pre-install script deliberately fails.
-          %pre
-          echo intentional shared-directory fixture failure >&2
-          exit 42
+          A signed package that deliberately collides with a peer-owned file.
           %install
-          install -D -m 0644 %{_sourcedir}/dnf-shared-parent-fail.txt %{buildroot}/data/data/com.termux/files/usr/share/games/dnf-shared-parent-fail.txt
+          install -D -m 0644 %{_sourcedir}/dnf-shared-parent-fail.txt %{buildroot}/data/data/com.termux/files/usr/share/games/dnf-shared-parent-a.txt
           %files
-          /data/data/com.termux/files/usr/share/games/dnf-shared-parent-fail.txt
+          /data/data/com.termux/files/usr/share/games/dnf-shared-parent-a.txt
           EOF
           rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/dnf-shared-parent-fail.spec"
           shared_fail="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-fail-*.rpm' -print -quit)"
@@ -340,12 +337,13 @@ jobs:
             | tee "$work/sentinel-b-install.txt"
           set +e
           shared_run "$sentinel_store" rpm -i /data/data/com.termux/files/usr/tmp/shared-fail.rpm \
-            > "$work/failing-preinstall.txt" 2>&1
+            > "$work/conflicting-install.txt" 2>&1
           failed_install_status=$?
           set -e
-          cat "$work/failing-preinstall.txt"
-          echo "failing pre-install fixture launcher exit=$failed_install_status"
-          grep -F 'intentional shared-directory fixture failure' "$work/failing-preinstall.txt"
+          cat "$work/conflicting-install.txt"
+          echo "conflicting shared-file install launcher exit=$failed_install_status"
+          grep -F '/data/data/com.termux/files/usr/share/games/dnf-shared-parent-a.txt' "$work/conflicting-install.txt"
+          grep -F 'conflicts with file from package' "$work/conflicting-install.txt"
           if shared_run "$sentinel_store" rpm -q dnf-shared-parent-fail; then
             echo 'FAIL: deliberately failing pre-install package was registered.'
             lifecycle_failures=$((lifecycle_failures+1))
