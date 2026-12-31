@@ -31,7 +31,8 @@ class CoinstallDirectoryPolicyTests(unittest.TestCase):
             {key: value for key, value in b.items() if key != "source_tar_mode"}]}
         active = VERIFY.active_policy(policy, manifest)
         self.assertEqual([row["path"] for row in active["paths"]], ["/prefix/include/elfutils"])
-        active = VERIFY.active_policy(policy, {"arch": "x86_64", "packages": [manifest["packages"][0]]})
+        with self.assertRaisesRegex(ValueError, "claim is absent from signed manifest"):
+            VERIFY.active_policy(policy, {"arch": "x86_64", "packages": [manifest["packages"][0]]})
         with self.assertRaisesRegex(ValueError, "absent from selected closures"):
             VERIFY.verify_selected_closures(active, {"arch": "x86_64", "root_closures": []})
         VERIFY.verify_selected_closures(active, {"arch": "x86_64", "root_closures": [
@@ -46,6 +47,19 @@ class CoinstallDirectoryPolicyTests(unittest.TestCase):
         self.assertEqual(VERIFY.permission_bits("drwxr-xr-x"), 0o755)
         with self.assertRaisesRegex(ValueError, "expected directory"):
             VERIFY.permission_bits("-rwxr-xr-x")
+
+    def test_supertux_shared_parent_policy_pins_both_exact_source_identities(self):
+        policy=json.loads((ROOT / "config/termux-x86-supertux-shared-directory-policy.json").read_text())
+        self.assertEqual(policy["architecture"], "x86_64")
+        self.assertEqual(len(policy["paths"]), 1)
+        row=policy["paths"][0]
+        self.assertEqual(row["path"], "/data/data/com.termux/files/usr/share/games")
+        claims={(c["source"],c["name"],c["version"],c["architecture"],c["deb_sha256"],c["source_tar_mode"])
+                for c in row["claims"]}
+        self.assertEqual(claims, {
+            ("termux-main","fortune","1.2-2","x86_64","2210e2a43ba1fbe6223ef40e2c1f0e5aee590dc5ceda8675c87e7c53cf41ef20","0700"),
+            ("termux-x11","supertux-data","0.7.0.2+really0.7.0.1","all","93f3f550fc41905bce304be0c58cd075861419d36e20aa64c634a712ecd4eb4c","0755"),
+        })
 
     def test_extra_roots_require_complete_unique_current_signed_closures(self):
         snapshot = {"termux-main": {"inrelease_sha256": "a" * 64}}

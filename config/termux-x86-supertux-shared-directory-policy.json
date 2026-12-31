@@ -1,0 +1,29 @@
+{
+  "architecture": "x86_64",
+  "paths": [
+    {
+      "claims": [
+        {
+          "architecture": "x86_64",
+          "deb_sha256": "2210e2a43ba1fbe6223ef40e2c1f0e5aee590dc5ceda8675c87e7c53cf41ef20",
+          "name": "fortune",
+          "source": "termux-main",
+          "source_tar_mode": "0700",
+          "version": "1.2-2"
+        },
+        {
+          "architecture": "all",
+          "deb_sha256": "93f3f550fc41905bce304be0c58cd075861419d36e20aa64c634a712ecd4eb4c",
+          "name": "supertux-data",
+          "source": "termux-x11",
+          "source_tar_mode": "0755",
+          "version": "0.7.0.2+really0.7.0.1"
+        }
+      ],
+      "path": "/data/data/com.termux/files/usr/share/games"
+    }
+  ],
+  "purpose": "This qualification-only policy omits RPM ownership for the one shared directory whose authenticated source DEBs specify different modes. It does not rewrite either source payload or assign a canonical mode. RPM package file conflicts are still checked; the runtime gate must verify both install orders, shared-directory preservation, and rollback state before this rule can be used for a release lane.",
+  "schema": 1,
+  "source_registry": "termux-main/termux-x11 signed-index rows; exact DEB SHA256s pinned in claims"
+}

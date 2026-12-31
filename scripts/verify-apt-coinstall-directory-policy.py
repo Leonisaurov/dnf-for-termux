@@ -34,6 +34,9 @@ def active_policy(policy: dict, manifest: dict) -> dict:
         modes = {claim.get("source_tar_mode") for claim in claims}
         if len(claim_ids) < 2 or len(modes) < 2:
             raise ValueError("policy path does not describe a multi-package mode conflict")
+        missing = claim_ids - present
+        if missing:
+            raise ValueError(f"directory policy claim is absent from signed manifest: {sorted(missing)}")
         active.append({"path": row["path"], "claims": claims})
     return {"schema": 1, "architecture": "x86_64", "source_registry": policy["source_registry"],
             "paths": active}

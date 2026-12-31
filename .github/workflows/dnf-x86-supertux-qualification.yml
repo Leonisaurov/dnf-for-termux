@@ -5,9 +5,11 @@ on:
     branches:
       - qualify/x86-coinstall-persist-2026-12-29
       - qualify/x86-release-candidate-2026-12-31
+      - qualify/x86-supertux-parent-policy-2026-12-31
     paths:
       - .github/workflows/dnf-x86-supertux-qualification.yml
       - config/termux-x86-supertux-canary.json
+      - config/termux-x86-supertux-shared-directory-policy.json
       - config/perl-file-mimeinfo-bundle.json
       - scripts/termux-apt-to-rpm.py
       - scripts/termux-apt-source-canary.py
@@ -55,7 +57,8 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/supertux"
           mkdir -p "$work/out"
-          python3 scripts/termux-apt-source-canary.py --config config/termux-apt-sources.json \
+          TERMUX_X86_COINSTALL_DIRECTORY_POLICY=config/termux-x86-supertux-shared-directory-policy.json \
+            python3 scripts/termux-apt-source-canary.py --config config/termux-apt-sources.json \
             --plan config/termux-x86-supertux-canary.json --arch x86_64 \
             --work "$work/work" --out "$work/out" | tee "$work/conversion-result.txt"
           python3 - "$work/out/source-manifest.json" <<'PY'
@@ -164,6 +167,31 @@ jobs:
           cp "$manifest" "$work/fortune-source-manifest-signed.json"
           cp "$signature" "$work/fortune-source-manifest-signed.json.asc"
           cp "$public" "$work/fortune-source-public.asc"
+          python3 - "$work/out/source-manifest.json" "$manifest" "$work/coinstall-policy-manifest.json" <<'PY'
+          import json,sys
+          main=json.load(open(sys.argv[1])); fortune=json.load(open(sys.argv[2]))
+          identities={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256'])
+                      for p in main['packages']}
+          rows=list(main['packages'])
+          for p in fortune['packages']:
+            if p['source']=='termux-main' and p['name']=='fortune' and p['version']=='1.2-2' and p['architecture']=='x86_64':
+              key=(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256'])
+              if key not in identities: rows.append(p); identities.add(key)
+          if not any(p['source']=='termux-main' and p['name']=='fortune' for p in rows):
+            raise SystemExit('exact signed Fortune source identity missing from policy manifest')
+          if not any(p['source']=='termux-x11' and p['name']=='supertux-data' for p in rows):
+            raise SystemExit('exact signed SuperTux data source identity missing from policy manifest')
+          json.dump({'arch':'x86_64','packages':rows},open(sys.argv[3],'w'),sort_keys=True)
+          print(f'coinstall-policy manifest: {len(rows)} exact identities (SuperTux closure plus signed Fortune)')
+          PY
+          python3 scripts/verify-apt-coinstall-directory-policy.py \
+            --policy config/termux-x86-supertux-shared-directory-policy.json \
+            --manifest "$work/coinstall-policy-manifest.json" \
+            --config config/termux-apt-sources.json \
+            --active-policy "$work/active-coinstall-directory-policy.json" \
+            --evidence "$work/coinstall-directory-source-evidence.json" \
+            --deb-dir "$work/coinstall-source-debs" | tee "$work/coinstall-directory-source-verification.txt"
+          grep -F '/data/data/com.termux/files/usr/share/games' "$work/coinstall-directory-source-evidence.json"
           fortune_rpm="$(find "$work/fortune" -type f -name 'fortune-1.2-2.x86_64.rpm' -print -quit)"
           test -n "$fortune_rpm"
           row="$(python3 - "$manifest" <<'PY'
@@ -187,8 +215,12 @@ jobs:
             rpm -qp --qf '[%{FILEMODES} %{FILENAMES}\n]' "$fortune_rpm"; } \
             | awk '$2=="/data/data/com.termux/files/usr/share/games" {print}' \
             | tee "$work/share-games-mode-preflight.txt"
-          grep -Fx '16877 /data/data/com.termux/files/usr/share/games' "$work/share-games-mode-preflight.txt"
-          grep -Fx '16832 /data/data/com.termux/files/usr/share/games' "$work/share-games-mode-preflight.txt"
+          if [ -s "$work/share-games-mode-preflight.txt" ]; then
+            echo 'shared directory ownership was not omitted despite source-bound coinstall policy'
+            exit 1
+          fi
+          grep -F 'source_tar_mode": "0700"' "$work/coinstall-directory-source-evidence.json"
+          grep -F 'source_tar_mode": "0755"' "$work/coinstall-directory-source-evidence.json"
           export GNUPGHOME="$RUNNER_TEMP/supertux-test-gpg"
           install -d -m 700 "$GNUPGHOME"
           gpg --batch --pinentry-mode loopback --passphrase '' \
@@ -537,6 +569,7 @@ jobs:
           cp -a "$RUNNER_TEMP/supertux-base" "$RUNNER_TEMP/supertux-order-b"
           run_order() {
             local target="$1" label="$2"; shift 2
+            local initial_state="$1"; shift
             local first_packages=()
             while [ "$#" -gt 0 ] && [ "$1" != -- ]; do first_packages+=("$1"); shift; done
             test "$#" -gt 1
@@ -545,9 +578,20 @@ jobs:
             test "${#second_packages[@]}" -gt 0
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
               | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-before.txt"
-            runtime_run "$target" sh -c 'test -d /data/data/com.termux/files/usr/share/games && printf "dnf-directory-sentinel-qualification\\n" > /data/data/com.termux/files/usr/share/games/.dnf-sentinel'
-            runtime_run "$target" sha256sum /data/data/com.termux/files/usr/share/games/.dnf-sentinel \
+            if [ "$initial_state" = existing ]; then
+              runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games; if [ -e "$p" ] || [ -L "$p" ]; then echo "existing-directory fixture unexpectedly present in clean bootstrap" >&2; exit 1; fi; mkdir -m 0750 "$p"; printf "preexisting-dnf-directory-sentinel\\n" > "$p/.dnf-sentinel"; chmod 0640 "$p/.dnf-sentinel"'
+            elif [ "$initial_state" != absent ]; then
+              echo "invalid directory fixture state: $initial_state"; exit 1
+            else
+              runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games; if [ -e "$p" ] || [ -L "$p" ]; then echo "absent-directory fixture unexpectedly present in clean bootstrap" >&2; exit 1; fi'
+            fi
+            runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games; if [ -L "$p" ]; then stat -c "symlink %a %u:%g %N" "$p"; elif [ -d "$p" ]; then stat -c "%a %u:%g %n" "$p"; elif [ -e "$p" ]; then stat -c "other %F %a %u:%g %n" "$p"; else echo absent; fi' \
+              > "$RUNNER_TEMP/$label-directory-before.txt"
+            runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; if [ -L "$p" ]; then stat -c "symlink %a %u:%g %N" "$p"; elif [ -f "$p" ]; then stat -c "file %a %u:%g %s %n" "$p"; sha256sum "$p"; elif [ -e "$p" ]; then stat -c "other %F %a %u:%g %n" "$p"; else echo absent; fi' \
               > "$RUNNER_TEMP/$label-sentinel-before.txt"
+            if [ "$initial_state" = existing ]; then
+              grep -Fx 'preexisting-dnf-directory-sentinel' <(runtime_run "$target" cat /data/data/com.termux/files/usr/share/games/.dnf-sentinel)
+            fi
             runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "${first_packages[@]}" \
               2>&1 | tee "$RUNNER_TEMP/$label-first-install.txt"
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
@@ -557,6 +601,14 @@ jobs:
             test -n "$first_history"
             runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
               > "$RUNNER_TEMP/$label-first-mode.txt"
+            if [ "$initial_state" = existing ]; then
+              diff -u "$RUNNER_TEMP/$label-directory-before.txt" "$RUNNER_TEMP/$label-first-mode.txt"
+            fi
+            if [ "$initial_state" = absent ]; then
+              runtime_run "$target" sh -c 'printf "dnf-directory-sentinel-qualification\\n" > /data/data/com.termux/files/usr/share/games/.dnf-sentinel'
+            fi
+            runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; stat -c "file %a %u:%g %s %n" "$p"; sha256sum "$p"' \
+              > "$RUNNER_TEMP/$label-sentinel-after-first.txt"
             set +e
             runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install "${second_packages[@]}" \
               2>&1 | tee "$RUNNER_TEMP/$label-second-install.txt"
@@ -566,54 +618,60 @@ jobs:
             if [ "$second_status" -eq 0 ]; then
               runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
                 > "$RUNNER_TEMP/$label-second-mode.txt"
+              diff -u "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-second-mode.txt"
+              runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; stat -c "file %a %u:%g %s %n" "$p"; sha256sum "$p"' \
+                > "$RUNNER_TEMP/$label-sentinel-after-second.txt"
+              diff -u "$RUNNER_TEMP/$label-sentinel-after-first.txt" "$RUNNER_TEMP/$label-sentinel-after-second.txt"
               runtime_run "$target" rpm -q supertux supertux-data fortune vulkan-loader-generic \
                 | tee "$RUNNER_TEMP/$label-installed-nevras.txt"
             else
-              runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
-                > "$RUNNER_TEMP/$label-second-mode.txt"
-              diff -u "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-second-mode.txt"
-              runtime_run "$target" sha256sum /data/data/com.termux/files/usr/share/games/.dnf-sentinel \
-                > "$RUNNER_TEMP/$label-sentinel-after-rejection.txt"
-              diff -u "$RUNNER_TEMP/$label-sentinel-before.txt" "$RUNNER_TEMP/$label-sentinel-after-rejection.txt"
-              if [[ "$label" == supertux-first ]]; then
-                if runtime_run "$target" rpm -q fortune; then echo 'Fortune was partially installed after rejected second transaction'; exit 1; fi
-              else
-                if runtime_run "$target" rpm -q supertux supertux-data vulkan-loader-generic; then
-                  echo 'SuperTux/Vulkan was partially installed after rejected second transaction'; exit 1
-                fi
-              fi
-              runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
-                | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-after-rejected-second.txt"
-              diff -u "$RUNNER_TEMP/$label-nevra-after-first.txt" "$RUNNER_TEMP/$label-nevra-after-rejected-second.txt"
-              if ! grep -Eqi 'conflict|file.*already|shared directory' "$RUNNER_TEMP/$label-second-install.txt"; then
-                echo 'Second transaction failed without the expected file/shared-directory conflict'; exit 1
-              fi
-              echo "EXPECTED NEGATIVE: $label second install rejected for the known shared-directory conflict; first transaction inventory remained unchanged."
-              runtime_run "$target" rpm -q supertux supertux-data fortune vulkan-loader-generic \
-                > "$RUNNER_TEMP/$label-installed-nevras.txt" 2>&1 || true
+              echo "Second package order failed under the source-bound shared-directory policy (exit $second_status)"; exit 1
             fi
-            if [ "$second_status" -eq 0 ]; then
-              local newest
-              newest="$(runtime_run "$target" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
-              test -n "$newest" && test "$newest" != "$first_history"
-              runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$newest" \
-                2>&1 | tee "$RUNNER_TEMP/$label-undo-second.txt"
+            local newest
+            newest="$(runtime_run "$target" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+            test -n "$newest" && test "$newest" != "$first_history"
+            runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$newest" \
+              2>&1 | tee "$RUNNER_TEMP/$label-undo-second.txt"
+            if [ "$label" = supertux-first ]; then
+              runtime_run "$target" rpm -q supertux supertux-data vulkan-loader-generic
+              if runtime_run "$target" rpm -q fortune; then echo 'Fortune remained after undoing the second transaction'; exit 1; fi
+            else
+              runtime_run "$target" rpm -q fortune
+              if runtime_run "$target" rpm -q supertux supertux-data vulkan-loader-generic; then
+                echo 'SuperTux/Vulkan remained after undoing the second transaction'; exit 1
+              fi
+            fi
+            runtime_run "$target" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
+              > "$RUNNER_TEMP/$label-mode-after-undo-second.txt"
+            diff -u "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-mode-after-undo-second.txt"
+            runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; stat -c "file %a %u:%g %s %n" "$p"; sha256sum "$p"' \
+              > "$RUNNER_TEMP/$label-sentinel-after-undo-second.txt"
+            diff -u "$RUNNER_TEMP/$label-sentinel-after-first.txt" "$RUNNER_TEMP/$label-sentinel-after-undo-second.txt"
+            if [ "$initial_state" = absent ]; then
+              runtime_run "$target" rm -f /data/data/com.termux/files/usr/share/games/.dnf-sentinel
             fi
             runtime_run "$target" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$first_history" \
               2>&1 | tee "$RUNNER_TEMP/$label-undo-first.txt"
             runtime_run "$target" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ]; then stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games; else echo absent; fi' \
               > "$RUNNER_TEMP/$label-mode-after-undo.txt"
-            diff -u "$RUNNER_TEMP/$label-first-mode.txt" "$RUNNER_TEMP/$label-mode-after-undo.txt"
-            runtime_run "$target" sha256sum /data/data/com.termux/files/usr/share/games/.dnf-sentinel \
-              > "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
-            diff -u "$RUNNER_TEMP/$label-sentinel-before.txt" "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+            if [ "$initial_state" = absent ]; then
+              grep -Fx absent "$RUNNER_TEMP/$label-mode-after-undo.txt"
+              runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; if [ -e "$p" ] || [ -L "$p" ]; then stat -c "%F %a %u:%g %n" "$p"; else echo absent; fi' \
+                > "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+              grep -Fx absent "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+            else
+              diff -u "$RUNNER_TEMP/$label-directory-before.txt" "$RUNNER_TEMP/$label-mode-after-undo.txt"
+              runtime_run "$target" sh -c 'p=/data/data/com.termux/files/usr/share/games/.dnf-sentinel; stat -c "file %a %u:%g %s %n" "$p"; sha256sum "$p"' \
+                > "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+              diff -u "$RUNNER_TEMP/$label-sentinel-before.txt" "$RUNNER_TEMP/$label-sentinel-after-undo.txt"
+            fi
             runtime_run "$target" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
               | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/$label-nevra-after-undo.txt"
             diff -u "$RUNNER_TEMP/$label-nevra-before.txt" "$RUNNER_TEMP/$label-nevra-after-undo.txt"
             echo "PASS: $label removed the first transaction and restored the normalized RPM inventory."
           }
-          run_order "$RUNNER_TEMP/supertux-order-a" supertux-first supertux vulkan-loader-generic -- fortune
-          run_order "$RUNNER_TEMP/supertux-order-b" fortune-first fortune -- supertux vulkan-loader-generic
+          run_order "$RUNNER_TEMP/supertux-order-a" supertux-first absent supertux vulkan-loader-generic -- fortune
+          run_order "$RUNNER_TEMP/supertux-order-b" fortune-first existing fortune -- supertux vulkan-loader-generic
           python3 -m unittest tests.test_rpm_scriptlet_logs -v
           transaction_logs=("$RUNNER_TEMP/supertux-install.txt" "$RUNNER_TEMP/supertux-undo.txt")
           for pattern in '*-first-install.txt' '*-second-install.txt' '*-undo-first.txt' '*-undo-second.txt'; do
@@ -637,6 +695,7 @@ jobs:
             ${{ runner.temp }}/supertux/rev5-rpm-signature.txt
             ${{ runner.temp }}/supertux/rpm-signatures.txt
             ${{ runner.temp }}/supertux/share-games-mode-preflight.txt
+            ${{ runner.temp }}/supertux/coinstall-*
             ${{ runner.temp }}/supertux/public.asc
             ${{ runner.temp }}/supertux/rev5-public.asc
             ${{ runner.temp }}/supertux/signer.txt
