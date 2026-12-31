@@ -104,6 +104,7 @@ jobs:
             --quick-generate-key 'DNF RPM revision 5 guest fixture <rpm5@invalid>' rsa3072 sign 1d
           key_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
           test -n "$key_fpr"
+          printf '%s\n' "$key_fpr" > "$RUNNER_TEMP/rpm-rev5-signer-fingerprint.txt"
           gpg --batch --armor --export "$key_fpr" > "$fixture/public.asc"
           hostdb="$fixture/host-rpmdb"
           install -d -m 700 "$hostdb"
@@ -177,6 +178,7 @@ jobs:
           cp "$top"/RPMS/noarch/*.rpm "$fixture/repo/"
           for rpm_file in "$fixture/repo"/*.rpm; do rpm --resign "$rpm_file"; rpm --dbpath "$hostdb" -K "$rpm_file"; done
           cp "$fixture/public.asc" "$fixture/repo/"
+          cp "$RUNNER_TEMP/rpm-rev5-signer-fingerprint.txt" "$fixture/repo/"
           createrepo_c "$fixture/repo"
           gpg --batch --yes --armor --detach-sign --local-user "$key_fpr" \
             --output "$fixture/repo/repodata/repomd.xml.asc" "$fixture/repo/repodata/repomd.xml"
@@ -219,6 +221,27 @@ jobs:
           gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
           EOF
           runtime_run rpm --import /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/public.asc
+          # DNF5/librepo's supported cold repository-key path reports the first
+          # signature miss while importing the pinned public key; refresh after
+          # that trust decision and require a clean second verification.
+          cold_cache=/data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/dnf-cache
+          runtime_run dnf5 --assumeyes --setopt="cachedir=$cold_cache" \
+            --disablerepo='*' --enablerepo=dnf-scriptlet-probe makecache \
+            2>&1 | tee "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
+          grep -F 'Bad GPG signature' "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
+          grep -F "Fingerprint: $key_fpr" "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
+          grep -F 'The key was successfully imported.' "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
+          grep -F 'Metadata cache created.' "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
+          runtime_run dnf5 --setopt="cachedir=$cold_cache" --disablerepo='*' \
+            --enablerepo=dnf-scriptlet-probe clean metadata \
+            2>&1 | tee "$RUNNER_TEMP/rpm-rev5-cold-key-clean.txt"
+          runtime_run dnf5 --assumeyes --setopt="cachedir=$cold_cache" \
+            --disablerepo='*' --enablerepo=dnf-scriptlet-probe makecache \
+            2>&1 | tee "$RUNNER_TEMP/rpm-rev5-cold-key-followup.txt"
+          if grep -F 'Bad GPG signature' "$RUNNER_TEMP/rpm-rev5-cold-key-followup.txt"; then
+            echo 'repository metadata signature still fails after pinned key import'; exit 1
+          fi
+          grep -F 'Metadata cache created.' "$RUNNER_TEMP/rpm-rev5-cold-key-followup.txt"
           runtime_run rpm -qa --qf '[%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n]' | sort \
             | tee "$RUNNER_TEMP/rpm-rev5-rpmdb-before.txt"
           runtime_run rpm -q rpm file libandroid-spawn libarchive libbz2 libgcrypt libiconv lua54 liblzma libpopt libsqlite readline zlib zstd \
@@ -336,8 +359,7 @@ jobs:
             ${{ runner.temp }}/rpm_4.18.1-5_x86_64.deb
             ${{ runner.temp }}/rpm-rev5-fixture/repo/*.rpm
             ${{ runner.temp }}/rpm-rev5-fixture/repo/public.asc
-            ${{ runner.temp }}/rpm-rev5-fixture/repo/repomd.xml
-            ${{ runner.temp }}/rpm-rev5-fixture/repo/repomd.xml.asc
+            ${{ runner.temp }}/rpm-rev5-fixture/repo/repodata/**
             ${{ runner.temp }}/rpm-rev5-*.txt
             ${{ runner.temp }}/rpm-rev5-fixture-*.txt
             ${{ runner.temp }}/*scriptlet*.txt
