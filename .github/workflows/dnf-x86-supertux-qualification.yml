@@ -161,6 +161,9 @@ jobs:
           GNUPGHOME="$gpg_home" gpg --batch --with-colons --show-keys "$public" \
             | awk -F: '$1=="fpr" {print $10; exit}' | grep -Fx "$FORTUNE_SIGNER_FINGERPRINT"
           GNUPGHOME="$gpg_home" gpg --batch --verify "$signature" "$manifest"
+          cp "$manifest" "$work/fortune-source-manifest-signed.json"
+          cp "$signature" "$work/fortune-source-manifest-signed.json.asc"
+          cp "$public" "$work/fortune-source-public.asc"
           fortune_rpm="$(find "$work/fortune" -type f -name 'fortune-1.2-2.x86_64.rpm' -print -quit)"
           test -n "$fortune_rpm"
           row="$(python3 - "$manifest" <<'PY'
@@ -224,6 +227,10 @@ jobs:
               rpm --dbpath "$hostdb" -K "$file" | tee -a "$work/rpm-signatures.txt"
             fi
           done
+          python3 scripts/termux-apt-source-canary.py --finalize-signed-manifest --out "$work/out" \
+            | tee "$work/finalized-source-manifest.txt"
+          sha256sum "$work/out/termux-main/perl-file-mimeinfo-bundle-0.37-1.noarch.rpm" \
+            | tee "$work/perl-bundle-rpm-sha256.txt"
           public_bundle="$RUNNER_TEMP/supertux-public-bundle.asc"
           cat "$public" "$rev5_key" "$public_new" > "$public_bundle"
           mkdir -p "$work/repo"
@@ -594,6 +601,12 @@ jobs:
             ${{ runner.temp }}/supertux/out/
             ${{ runner.temp }}/supertux/source-manifest.json
             ${{ runner.temp }}/supertux/source-manifest.json.asc
+            ${{ runner.temp }}/supertux/fortune-source-manifest-signed.json
+            ${{ runner.temp }}/supertux/fortune-source-manifest-signed.json.asc
+            ${{ runner.temp }}/supertux/fortune-source-public.asc
+            ${{ runner.temp }}/supertux/perl-bundle-rpm-sha256.txt
+            ${{ runner.temp }}/supertux/rev5-rpm-signature.txt
+            ${{ runner.temp }}/supertux/rpm-signatures.txt
             ${{ runner.temp }}/supertux/share-games-mode-preflight.txt
             ${{ runner.temp }}/supertux/public.asc
             ${{ runner.temp }}/supertux/rev5-public.asc
