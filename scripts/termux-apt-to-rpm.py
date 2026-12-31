@@ -767,6 +767,40 @@ def coinstall_directory_policy_identity(arch: str) -> dict:
     return {"sha256": sha256(policy_path), "paths": sorted(paths)}
 
 
+def coinstall_directory_preflight_paths(payload: Path, arch: str) -> list[str]:
+    """Return policy directories whose descendants this package will install.
+
+    Directory entries omitted from RPM metadata avoid mode/erase damage to a
+    shared parent, but RPM otherwise follows an existing symlink while writing
+    child payloads. Add a package %pre guard for every affected path component.
+    The guard is runtime-specific and only applies when this package actually
+    carries a descendant below a policy path.
+    """
+    configured = coinstall_directory_policy_identity(arch)["paths"]
+    guarded = []
+    for shared_path in configured:
+        target = payload.joinpath(*PurePosixPath(shared_path.lstrip("/")).parts)
+        if target.exists() or target.is_symlink():
+            guarded.append(shared_path)
+    return guarded
+
+
+def coinstall_directory_preflight_body(paths: list[str]) -> str:
+    """Build a shell %pre check rejecting symlink/non-directory path parents."""
+    checks = []
+    for shared_path in sorted(set(paths)):
+        relative = PurePosixPath(shared_path).relative_to(PurePosixPath(TERMUX_PREFIX))
+        current = PurePosixPath(TERMUX_PREFIX)
+        for component in relative.parts:
+            current /= component
+            value = shlex.quote(current.as_posix())
+            checks.extend([
+                f'if [ -L {value} ]; then echo "refusing symlink directory component: {value}" >&2; exit 1; fi',
+                f'if [ -e {value} ] && [ ! -d {value} ]; then echo "refusing non-directory component: {value}" >&2; exit 1; fi',
+            ])
+    return "\n".join(checks)
+
+
 def scriptlet_parts(
     package_name: str, control_dir: Path, filename: str
 ) -> tuple[str, str] | None:
@@ -886,12 +920,17 @@ def scriptlet_parts(
 
 def add_scriptlet(
     spec: list[str], control_dir: Path, package_name: str,
-    filename: str, section: str, phase: str
+    filename: str, section: str, phase: str, extra_pre_body: str = ""
 ) -> None:
     parts = scriptlet_parts(package_name, control_dir, filename)
     if parts is None:
-        return
-    rpm_interpreter, body = parts
+        if phase != "pre" or not extra_pre_body:
+            return
+        rpm_interpreter, body = "/system/bin/sh", ""
+    else:
+        rpm_interpreter, body = parts
+    if phase == "pre" and extra_pre_body:
+        body = extra_pre_body + ("\n" + body if body else "")
     if phase == "pre":
         if package_name in DPKG_COMPARE_PACKAGES and filename == "preinst":
             args = (
@@ -974,10 +1013,14 @@ def conversion_revision(arch: str) -> str:
     policy = roster_path.read_bytes()
     shared_path = bootstrap_shared_directories_path(arch)
     shared_policy = shared_path.read_bytes() if shared_path else b""
+    coinstall_policy = json.dumps(
+        coinstall_directory_policy_identity(arch), sort_keys=True, separators=(",", ":")
+    ).encode()
     return hashlib.sha256(
         code + b"\0target-arch\0" + arch.encode() + b"\0bootstrap-target-policy\0"
         + target_policy + b"\0bootstrap-owned-directories\0" + policy
         + b"\0bootstrap-shared-directories\0" + shared_policy
+        + b"\0coinstall-directory-policy\0" + coinstall_policy
     ).hexdigest()
 
 
@@ -1216,6 +1259,10 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
         spec.append("Requires: termux-update-alternatives")
     for requirement in supplemental_rpm_requirements(name):
         spec.append(f"Requires: {requirement}")
+    shared_preflight_paths = coinstall_directory_preflight_paths(payload, arch)
+    shared_preflight = coinstall_directory_preflight_body(shared_preflight_paths)
+    if shared_preflight:
+        spec.append("Requires(pre): termux-bionic-system")
     spec.extend(
         [
             "",
@@ -1236,7 +1283,7 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
             "",
         ]
     )
-    add_scriptlet(spec, control_dir, name, "preinst", "pre", "pre")
+    add_scriptlet(spec, control_dir, name, "preinst", "pre", "pre", shared_preflight)
     add_scriptlet(spec, control_dir, name, "postinst", "post", "post")
     add_scriptlet(spec, control_dir, name, "prerm", "preun", "preun")
     add_scriptlet(spec, control_dir, name, "postrm", "postun", "postun")

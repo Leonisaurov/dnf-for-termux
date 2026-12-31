@@ -152,9 +152,16 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
                     {'source_tar_mode':'0700'},{'source_tar_mode':'0755'}]}]}))
             with mock.patch.dict('os.environ',{'TERMUX_X86_COINSTALL_DIRECTORY_POLICY':str(policy)}):
                 first=APT.coinstall_directory_policy_identity('x86_64')
+                first_revision=APT.conversion_revision('x86_64')
                 with self.assertRaisesRegex(APT.ConversionError,'only valid for x86_64'):
                     APT.coinstall_directory_policy_identity('aarch64')
             self.assertEqual(first['paths'],['/data/data/com.termux/files/usr/glibc'])
+            policy.write_text(json.dumps({'schema':1,'architecture':'x86_64','paths':[
+                {'path':'/data/data/com.termux/files/usr/glibc/bin','claims':[
+                    {'source_tar_mode':'0700'},{'source_tar_mode':'0755'}]}]}))
+            with mock.patch.dict('os.environ',{'TERMUX_X86_COINSTALL_DIRECTORY_POLICY':str(policy)}):
+                second_revision=APT.conversion_revision('x86_64')
+            self.assertNotEqual(first_revision,second_revision)
             policy.write_text(json.dumps({'schema':1,'architecture':'x86_64','paths':[
                 {'path':'/data/data/com.termux/files/usr/glibc','claims':[
                     {'source_tar_mode':'0700'},{'source_tar_mode':'0700'}]}]}))
@@ -162,6 +169,66 @@ class BootstrapDirectoryPolicyTests(unittest.TestCase):
                 with self.assertRaisesRegex(APT.ConversionError,'non-conflicting path'):
                     APT.coinstall_directory_policy_identity('x86_64')
         self.assertNotEqual(APT.conversion_revision("aarch64"), APT.conversion_revision("x86_64"))
+
+    def test_coinstall_policy_adds_preflight_only_for_packages_below_shared_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            policy = root / "policy.json"
+            prefix = "/data/data/com.termux/files/usr"
+            shared = prefix + "/share/games"
+            policy.write_text(json.dumps({"schema": 1, "architecture": "x86_64", "paths": [
+                {"path": shared, "claims": [
+                    {"source_tar_mode": "0700"}, {"source_tar_mode": "0755"}
+                ]}
+            ]}))
+            payload = root / "payload"
+            child = payload / shared.lstrip("/") / "example.dat"
+            child.parent.mkdir(parents=True)
+            child.write_text("fixture")
+            with mock.patch.dict("os.environ", {"TERMUX_X86_COINSTALL_DIRECTORY_POLICY": str(policy)}):
+                paths = APT.coinstall_directory_preflight_paths(payload, "x86_64")
+                body = APT.coinstall_directory_preflight_body(paths)
+                unrelated = root / "unrelated"
+                unrelated.mkdir()
+                self.assertEqual(APT.coinstall_directory_preflight_paths(unrelated, "x86_64"), [])
+            self.assertEqual(paths, [shared])
+            self.assertIn("[ -L /data/data/com.termux/files/usr/share ]", body)
+            self.assertIn("[ -L /data/data/com.termux/files/usr/share/games ]", body)
+            self.assertIn("[ ! -d /data/data/com.termux/files/usr/share/games ]", body)
+
+    def test_coinstall_preflight_covers_dangling_payload_parent_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            policy = root / "policy.json"
+            shared = "/data/data/com.termux/files/usr/share/games"
+            policy.write_text(json.dumps({"schema": 1, "architecture": "x86_64", "paths": [
+                {"path": shared, "claims": [
+                    {"source_tar_mode": "0700"}, {"source_tar_mode": "0755"}
+                ]}
+            ]}))
+            payload = root / "payload"
+            parent = payload / shared.lstrip("/")
+            parent.parent.mkdir(parents=True)
+            parent.symlink_to("missing-target")
+            with mock.patch.dict("os.environ", {"TERMUX_X86_COINSTALL_DIRECTORY_POLICY": str(policy)}):
+                paths = APT.coinstall_directory_preflight_paths(payload, "x86_64")
+            self.assertEqual(paths, [shared])
+            self.assertIn("refusing symlink directory component", APT.coinstall_directory_preflight_body(paths))
+
+    def test_coinstall_preflight_emits_a_native_bionic_pre_scriptlet(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            control = root / "control"
+            control.mkdir()
+            path = "/data/data/com.termux/files/usr/share/games"
+            spec = []
+            body = APT.coinstall_directory_preflight_body([path])
+            APT.add_scriptlet(spec, control, "fixture", "preinst", "pre", "pre", body)
+        rendered = "\n".join(spec)
+        self.assertIn("%pre -p /system/bin/sh", rendered)
+        self.assertIn("refusing symlink directory component", rendered)
+        self.assertIn("refusing non-directory component", rendered)
+        self.assertIn("/data/data/com.termux/files/usr/share/games", rendered)
 
     def test_x86_roster_digest_drift_fails_closed(self):
         with tempfile.TemporaryDirectory() as temporary:

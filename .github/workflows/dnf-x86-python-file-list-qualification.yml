@@ -9,6 +9,9 @@ on:
       - compat/termux-python/0001-debpython-rpm-file-list.patch
       - tests/fixtures/termux-debpython-files.py
       - tests/test_termux_python_file_list_patch.py
+      - tests/test_termux_bootstrap_directory_policy.py
+      - scripts/termux-apt-to-rpm.py
+      - config/termux-x86-supertux-shared-directory-policy.json
 
 permissions:
   actions: read
@@ -26,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run patch and fail-closed unit tests
-        run: python3 -m unittest tests.test_termux_python_file_list_patch -v
+        run: python3 -m unittest tests.test_termux_python_file_list_patch tests.test_termux_bootstrap_directory_policy -v
       - name: Install small fixture builders
         run: |
           set -euo pipefail
@@ -84,14 +87,18 @@ jobs:
           Summary: signed shared directory lifecycle fixture $suffix
           License: MIT
           BuildArch: noarch
+          Requires(pre): termux-bionic-system
           %description
           Qualification-only package owning a common directory with a peer package.
           %install
           install -D -m 0644 %{_sourcedir}/$shared_name.txt %{buildroot}/data/data/com.termux/files/usr/share/games/$shared_name.txt
-          install -d -m 0755 %{buildroot}/data/data/com.termux/files/usr/share/games
           %files
-          %dir %attr(0755,root,root) /data/data/com.termux/files/usr/share/games
           /data/data/com.termux/files/usr/share/games/$shared_name.txt
+          %pre -p /system/bin/sh
+          for path in /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/games; do
+            if [ -L "$path" ]; then echo "refusing symlink directory component: $path" >&2; exit 1; fi
+            if [ -e "$path" ] && [ ! -d "$path" ]; then echo "refusing non-directory component: $path" >&2; exit 1; fi
+          done
           EOF
             rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/$shared_name.spec"
           done
@@ -106,12 +113,18 @@ jobs:
           Summary: conflicting shared directory file fixture
           License: MIT
           BuildArch: noarch
+          Requires(pre): termux-bionic-system
           %description
           A signed package that deliberately collides with a peer-owned file.
           %install
           install -D -m 0644 %{_sourcedir}/dnf-shared-parent-fail.txt %{buildroot}/data/data/com.termux/files/usr/share/games/dnf-shared-parent-a.txt
           %files
           /data/data/com.termux/files/usr/share/games/dnf-shared-parent-a.txt
+          %pre -p /system/bin/sh
+          for path in /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/games; do
+            if [ -L "$path" ]; then echo "refusing symlink directory component: $path" >&2; exit 1; fi
+            if [ -e "$path" ] && [ ! -d "$path" ]; then echo "refusing non-directory component: $path" >&2; exit 1; fi
+          done
           EOF
           rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/dnf-shared-parent-fail.spec"
           shared_fail="$(find "$work/rpmbuild/RPMS" -name 'dnf-shared-parent-fail-*.rpm' -print -quit)"
@@ -282,10 +295,11 @@ jobs:
               | tee "$work/$label-first-install.txt"
             shared_run "$case_store" rpm -i "/data/data/com.termux/files/usr/tmp/$second" \
               | tee "$work/$label-second-install.txt"
-            shared_run "$case_store" rpm -qf "$shared_path" | sort | tee "$work/$label-owners-both.txt"
-            if ! grep -Fxq 'dnf-shared-parent-a-1.0-1.noarch' "$work/$label-owners-both.txt" \
-              || ! grep -Fxq 'dnf-shared-parent-b-1.0-1.noarch' "$work/$label-owners-both.txt"; then
-              echo "FAIL: $label did not register both RPMs as owners of share/games."
+            shared_run "$case_store" rpm -qf "$shared_path/dnf-shared-parent-a.txt" "$shared_path/dnf-shared-parent-b.txt" \
+              | sort | tee "$work/$label-payload-owners.txt"
+            if ! grep -Fxq 'dnf-shared-parent-a-1.0-1.noarch' "$work/$label-payload-owners.txt" \
+              || ! grep -Fxq 'dnf-shared-parent-b-1.0-1.noarch' "$work/$label-payload-owners.txt"; then
+              echo "FAIL: $label did not retain both package payload owners."
               lifecycle_failures=$((lifecycle_failures+1))
             fi
             shared_run "$case_store" rpm -e "$first_name" | tee "$work/$label-first-erase.txt"
@@ -293,16 +307,16 @@ jobs:
               echo "FAIL: $label removed share/games while its second RPM owner remained."
               lifecycle_failures=$((lifecycle_failures+1))
             fi
-            shared_run "$case_store" rpm -qf "$shared_path" | tee "$work/$label-owners-one.txt"
+            shared_run "$case_store" rpm -qf "$shared_path/$second_name.txt" | tee "$work/$label-owners-one.txt"
             if ! grep -Fxq "$second_name-1.0-1.noarch" "$work/$label-owners-one.txt"; then
               echo "FAIL: $label did not leave the expected owner after the first erase."
               lifecycle_failures=$((lifecycle_failures+1))
             fi
             shared_run "$case_store" rpm -e "$second_name" | tee "$work/$label-second-erase.txt"
-            shared_run "$case_store" sh -c 'if [ -e /data/data/com.termux/files/usr/share/games ] || [ -L /data/data/com.termux/files/usr/share/games ]; then echo present; else echo absent; fi' \
+            shared_run "$case_store" sh -c 'if [ -d /data/data/com.termux/files/usr/share/games ] && [ -z "$(ls -A /data/data/com.termux/files/usr/share/games)" ]; then echo present-empty-directory; elif [ -e /data/data/com.termux/files/usr/share/games ] || [ -L /data/data/com.termux/files/usr/share/games ]; then echo present-nonempty-or-nondirectory; else echo absent; fi' \
               | tee "$work/$label-final-path.txt"
-            if grep -Fxq absent "$work/$label-final-path.txt"; then
-              echo "PASS: $label retained the shared directory for its remaining RPM owner and removed it with the last owner."
+            if grep -Fxq present-empty-directory "$work/$label-final-path.txt"; then
+              echo "PASS: $label retained only an implicit empty parent after both payload owners were erased."
             else
               echo "FAIL: $label left a directory after erasing the last RPM owner: $(cat "$work/$label-final-path.txt")"
               lifecycle_failures=$((lifecycle_failures+1))
@@ -342,6 +356,7 @@ jobs:
           set -e
           cat "$work/conflicting-install.txt"
           echo "conflicting shared-file install launcher exit=$failed_install_status"
+          test "$failed_install_status" -ne 0
           grep -F '/data/data/com.termux/files/usr/share/games/dnf-shared-parent-a.txt' "$work/conflicting-install.txt"
           grep -F 'conflicts with file from package' "$work/conflicting-install.txt"
           if shared_run "$sentinel_store" rpm -q dnf-shared-parent-fail; then
@@ -367,6 +382,8 @@ jobs:
           set -e
           cat "$work/symlink-install.txt"
           echo "symlink-conflict install launcher exit=$symlink_install_status"
+          test "$symlink_install_status" -ne 0
+          grep -F 'refusing symlink directory component: /data/data/com.termux/files/usr/share/games' "$work/symlink-install.txt"
           shared_run "$symlink_store" sh -c 'test -L /data/data/com.termux/files/usr/share/games && readlink /data/data/com.termux/files/usr/share/games' \
             | tee "$work/symlink-after.txt"
           if ! diff -u "$work/symlink-before.txt" "$work/symlink-after.txt"; then
@@ -377,11 +394,15 @@ jobs:
             echo 'FAIL: RPM installed through a pre-existing symlink at the shared parent.'
             lifecycle_failures=$((lifecycle_failures+1))
           fi
+          if shared_run "$symlink_store" sh -c 'test -e /data/data/com.termux/files/usr/tmp/shared-target/dnf-shared-parent-a.txt'; then
+            echo 'FAIL: symlink preflight allowed payload bytes to reach the symlink target.'
+            lifecycle_failures=$((lifecycle_failures+1))
+          fi
           if [ "$lifecycle_failures" -ne 0 ]; then
             echo "FAIL: signed shared-directory lifecycle had $lifecycle_failures failing assertion(s)."
             exit 1
           fi
-          echo 'PASS: signed shared-directory fixture ownership, pre-existing state, sentinel, symlink, and failure scenarios.'
+          echo 'PASS: signed shared-directory payload ownership, implicit-parent lifecycle, pre-existing state, sentinel, symlink refusal, and file-conflict scenarios.'
       - name: Upload fixture and runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
