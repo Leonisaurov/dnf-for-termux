@@ -130,7 +130,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dnf-arm64-maintainer-audit-stage-${{ github.run_id }}
-          path: ${{ runner.temp }}/arm64-audit/
+          path: |
+            ${{ runner.temp }}/arm64-audit/
+            !${{ runner.temp }}/arm64-audit/work/convert/**/debs/**
           compression-level: 0
           retention-days: 90
       - name: Download pinned ARM64 bootstrap
@@ -321,6 +323,7 @@ jobs:
           name: dnf-arm64-maintainer-audit-runtime-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/arm64-audit/
+            !${{ runner.temp }}/arm64-audit/work/convert/**/debs/**
             ${{ runner.temp }}/arm64-dnf5-version.txt
             ${{ runner.temp }}/arm64-yt-dlp-*.txt
             ${{ runner.temp }}/arm64-dpkg-*.txt
