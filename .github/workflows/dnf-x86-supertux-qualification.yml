@@ -458,16 +458,17 @@ jobs:
           printf '%s\n' "$tux_bin" | tee "$RUNNER_TEMP/supertux-executable-path.txt"
           runtime_run "$store" "$tux_bin" --version \
             | tee "$RUNNER_TEMP/supertux-execution.txt"
+          expected_datadir="$(runtime_run "$store" readlink -f /data/data/com.termux/files/usr/share/games/supertux2)"
+          test -n "$expected_datadir"
+          runtime_run "$store" test -d "$expected_datadir"
           runtime_run "$store" "$tux_bin" --print-datadir \
             | tee "$RUNNER_TEMP/supertux-default-datadir.txt"
-          grep -Fx '/data/data/com.termux/files/usr/share/games/supertux2' \
-            "$RUNNER_TEMP/supertux-default-datadir.txt"
+          grep -Fx "$expected_datadir" "$RUNNER_TEMP/supertux-default-datadir.txt"
           scratch_userdir='/data/data/com.termux/files/usr/tmp/supertux-userdir-qualification'
           runtime_run "$store" rm -rf "$scratch_userdir"
           runtime_run "$store" "$tux_bin" --userdir "$scratch_userdir" --print-datadir \
             | tee "$RUNNER_TEMP/supertux-scratch-userdir-datadir.txt"
-          grep -Fx '/data/data/com.termux/files/usr/share/games/supertux2' \
-            "$RUNNER_TEMP/supertux-scratch-userdir-datadir.txt"
+          grep -Fx "$expected_datadir" "$RUNNER_TEMP/supertux-scratch-userdir-datadir.txt"
           runtime_run "$store" perl -MFile::MimeInfo -e 'print "$File::MimeInfo::VERSION\n"' \
             | tee "$RUNNER_TEMP/perl-file-mimeinfo-version.txt"
           grep -Fx '0.37' "$RUNNER_TEMP/perl-file-mimeinfo-version.txt"
