@@ -163,13 +163,21 @@ jobs:
             | tee "$work/rpm-fixture-nevra.txt"
           grep -Fx 'py3-file-list-rpm-fixture-1.0-1.noarch' "$work/rpm-fixture-nevra.txt"
           runtime_run "$store" sh -c 'printf "UNRELATED=preserved\\n" > /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py'
-          runtime_run "$store" py3compile -p py3-file-list-dpkg-fixture | tee "$work/dpkg-py3compile.txt"
-          runtime_run "$store" py3compile -p py3-file-list-rpm-fixture | tee "$work/rpm-py3compile.txt"
-          runtime_run "$store" sh -c 'test -n "$(find /data/data/com.termux/files/usr/lib/python3.14/site-packages/__pycache__ -type f -name "dnf_dpkg_file_list_fixture*.pyc" -print -quit)"'
-          runtime_run "$store" sh -c 'test -n "$(find /data/data/com.termux/files/usr/lib/python3.14/site-packages/__pycache__ -type f -name "dnf_rpm_file_list_fixture*.pyc" -print -quit)"'
-          runtime_run "$store" py3clean -p py3-file-list-dpkg-fixture | tee "$work/dpkg-py3clean.txt"
-          runtime_run "$store" py3clean -p py3-file-list-rpm-fixture | tee "$work/rpm-py3clean.txt"
-          runtime_run "$store" sh -c 'test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_dpkg_file_list_fixture.py; test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_rpm_file_list_fixture.py; test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"; if find /data/data/com.termux/files/usr/lib/python3.14/site-packages/__pycache__ -type f \( -name "dnf_dpkg_file_list_fixture*.pyc" -o -name "dnf_rpm_file_list_fixture*.pyc" \) | grep -q .; then echo "fixture bytecode remains after py3clean" >&2; exit 1; fi'
+          runtime_run "$store" python3 -c 'from debpython.files import from_package; print("DPKG_FILES", list(from_package("py3-file-list-dpkg-fixture"))); print("RPM_FILES", list(from_package("py3-file-list-rpm-fixture")))' \
+            | tee "$work/package-file-inventory.txt"
+          grep -F '/data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_dpkg_file_list_fixture.py' "$work/package-file-inventory.txt"
+          grep -F '/data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_rpm_file_list_fixture.py' "$work/package-file-inventory.txt"
+          runtime_run "$store" py3compile --verbose -p py3-file-list-dpkg-fixture | tee "$work/dpkg-py3compile.txt"
+          runtime_run "$store" py3compile --verbose -p py3-file-list-rpm-fixture | tee "$work/rpm-py3compile.txt"
+          runtime_run "$store" sh -c 'find /data/data/com.termux/files/usr/lib/python3.14/site-packages -type f -name "dnf_dpkg_file_list_fixture*.pyc" -print' \
+            | tee "$work/dpkg-pyc-before-clean.txt"
+          runtime_run "$store" sh -c 'find /data/data/com.termux/files/usr/lib/python3.14/site-packages -type f -name "dnf_rpm_file_list_fixture*.pyc" -print' \
+            | tee "$work/rpm-pyc-before-clean.txt"
+          grep -F 'dnf_dpkg_file_list_fixture' "$work/dpkg-pyc-before-clean.txt"
+          grep -F 'dnf_rpm_file_list_fixture' "$work/rpm-pyc-before-clean.txt"
+          runtime_run "$store" py3clean --verbose -p py3-file-list-dpkg-fixture | tee "$work/dpkg-py3clean.txt"
+          runtime_run "$store" py3clean --verbose -p py3-file-list-rpm-fixture | tee "$work/rpm-py3clean.txt"
+          runtime_run "$store" sh -c 'test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_dpkg_file_list_fixture.py; test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_rpm_file_list_fixture.py; test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"; if find /data/data/com.termux/files/usr/lib/python3.14/site-packages -type f \( -name "dnf_dpkg_file_list_fixture*.pyc" -o -name "dnf_rpm_file_list_fixture*.pyc" \) | grep -q .; then echo "fixture bytecode remains after py3clean" >&2; exit 1; fi'
           set +e
           runtime_run "$store" py3compile -p dnf-package-not-installed-fixture > "$work/missing-package.txt" 2>&1
           missing_status=$?
