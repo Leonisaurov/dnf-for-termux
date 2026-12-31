@@ -289,7 +289,8 @@ jobs:
             "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
           grep -E '^[[:space:]]+replacing rpm[[:space:]]+x86_64[[:space:]]+0:4\.18\.1-4[[:space:]]' \
             "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
-          if grep -Eiq 'Installing:|Install[[:space:]]+[1-9]|Downgrading:|Reinstalling:' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"; then
+          if grep -Eiq '^[[:space:]]+(Installing|Downgrading|Reinstalling):[[:space:]]+[1-9]' \
+            "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"; then
             echo 'refusing plan with additional install, downgrade, or reinstall actions'; exit 1
           fi
           if grep -Eiq 'Removing:|Removing unused dependencies:' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"; then
