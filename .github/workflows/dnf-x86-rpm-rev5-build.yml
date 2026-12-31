@@ -60,8 +60,9 @@ jobs:
             "recipe_revision=$(sed -n 's/^TERMUX_PKG_REVISION=//p' "$GITHUB_WORKSPACE/packages/rpm/build.sh")" \
             > "$RUNNER_TEMP/rpm-rev5-provenance.txt"
           python3 - "$pkg_file" "$RUNNER_TEMP" "$TERMUX_PACKAGES_COMMIT" <<'PY'
-          import hashlib, json, pathlib, sys
-          sys.path.insert(0, 'scripts')
+          import hashlib, json, os, pathlib, sys
+          repo=pathlib.Path(os.environ['GITHUB_WORKSPACE'])
+          sys.path.insert(0, str(repo/'scripts'))
           import convert_local_built_deb_to_test_rpm as q
           deb=pathlib.Path(sys.argv[1]); out=pathlib.Path(sys.argv[2]); commit=sys.argv[3]
           fields=q.control(deb); digest=q.sha(deb)
@@ -69,7 +70,7 @@ jobs:
           files=q.payload_manifest(deb, out/'manifest-work')
           (out/'rpm-rev5-local-provenance.json').write_text(json.dumps({
             'trust':'local-build-test-only','termux_packages_commit':commit,
-            'recipe_sha256':hashlib.sha256(pathlib.Path('packages/rpm/build.sh').read_bytes()).hexdigest(),
+            'recipe_sha256':hashlib.sha256((repo/'packages/rpm/build.sh').read_bytes()).hexdigest(),
             'package':identity['Package'],'version':identity['Version'],
             'architecture':identity['Architecture'],'deb_sha256':digest,
             'depends':fields.get('Depends','')},indent=2)+'\n')
@@ -78,13 +79,14 @@ jobs:
           PY
           cp "$pkg_file" "$RUNNER_TEMP/"
       - name: Preserve the built DEB and provenance before guest qualification
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rpm-4.18.1-5-x86_64-deb-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/rpm_4.18.1-5_x86_64.deb
             ${{ runner.temp }}/rpm-rev5-*.txt
-          if-no-files-found: error
+          if-no-files-found: warn
           compression-level: 0
           retention-days: 90
       - name: Install the built package and run DNF scriptlet fixture in pinned Bionic
