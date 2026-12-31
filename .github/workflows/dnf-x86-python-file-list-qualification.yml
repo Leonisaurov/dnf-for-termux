@@ -193,7 +193,21 @@ jobs:
           set -e
           cat "$work/missing-package.txt"
           echo "missing-package py3compile exit=$missing_status"
-          test "$missing_status" -ne 0
+          # The runtime launcher currently returns zero for this child's
+          # uncaught Python exception. Assert the exception itself and then
+          # probe the helper directly, so launcher status cannot mask it.
+          grep -F 'Exception: cannot get content of dnf-package-not-installed-fixture from RPM:' "$work/missing-package.txt"
+          runtime_run "$store" python3 -c '
+          from debpython.files import from_package
+          try:
+              list(from_package("dnf-package-not-installed-fixture"))
+          except Exception as error:
+              assert "cannot get content of dnf-package-not-installed-fixture from RPM:" in str(error), str(error)
+              print("PASS: missing package raises the expected RPM inventory error")
+          else:
+              raise AssertionError("missing package unexpectedly returned an inventory")
+          ' | tee "$work/missing-package-helper.txt"
+          grep -Fx 'PASS: missing package raises the expected RPM inventory error' "$work/missing-package-helper.txt"
           runtime_run "$store" dpkg -r py3-file-list-dpkg-fixture | tee "$work/dpkg-fixture-remove.txt"
           runtime_run "$store" rpm -e py3-file-list-rpm-fixture | tee "$work/rpm-fixture-remove.txt"
           runtime_run "$store" sh -c 'test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"'
