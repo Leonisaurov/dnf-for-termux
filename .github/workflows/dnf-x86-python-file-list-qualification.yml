@@ -1,0 +1,192 @@
+name: DNF x86 Python package file-list qualification
+
+on:
+  push:
+    branches:
+      - qualify/x86-supertux-parent-policy-2026-12-31
+    paths:
+      - .github/workflows/dnf-x86-python-file-list-qualification.yml
+      - compat/termux-python/0001-debpython-rpm-file-list.patch
+      - tests/fixtures/termux-debpython-files.py
+      - tests/test_termux_python_file_list_patch.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package-file-list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      PYTHON_HELPER_BASE_SHA256: 5221d5ab1fa1b3657ae0881a9818e0e0eea6dd20c44fbb460fa8a2e2a6728d0c
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run patch and fail-closed unit tests
+        run: python3 -m unittest tests.test_termux_python_file_list_patch -v
+      - name: Install small fixture builders
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y gpg rpm dpkg-dev build-essential unzip curl ca-certificates
+      - name: Create local fixture packages and signatures
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/python-file-list"
+          mkdir -p "$work/deb-root/DEBIAN" "$work/rpm-root" "$work/gnupg" "$work/rpmbuild"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+          cat > "$work/deb-root/DEBIAN/control" <<'EOF'
+          Package: py3-file-list-dpkg-fixture
+          Version: 1.0-1
+          Architecture: all
+          Maintainer: Qualification fixture <fixture@invalid>
+          Description: local file inventory regression fixture
+          EOF
+          install -d "$work/deb-root/data/data/com.termux/files/usr/lib/python3.14/site-packages"
+          cat > "$work/deb-root/data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_dpkg_file_list_fixture.py" <<'EOF'
+          VALUE = "dpkg file-list fixture"
+          EOF
+          dpkg-deb --build --root-owner-group "$work/deb-root" "$work/py3-file-list-dpkg-fixture.deb"
+          rpm_sources="$work/rpm-root/data/data/com.termux/files/usr/lib/python3.14/site-packages"
+          install -d "$rpm_sources"
+          cat > "$rpm_sources/dnf_rpm_file_list_fixture.py" <<'EOF'
+          VALUE = "rpm file-list fixture"
+          EOF
+          cat > "$work/rpmbuild/SPECS/py3-file-list-rpm-fixture.spec" <<'EOF'
+          Name: py3-file-list-rpm-fixture
+          Version: 1.0
+          Release: 1
+          Summary: local file inventory regression fixture
+          License: MIT
+          BuildArch: noarch
+          %description
+          Local signed runtime fixture for debpython RPM file enumeration.
+          %install
+          install -D -m 0644 %{_sourcedir}/dnf_rpm_file_list_fixture.py %{buildroot}/data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_rpm_file_list_fixture.py
+          %files
+          /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_rpm_file_list_fixture.py
+          EOF
+          cp "$rpm_sources/dnf_rpm_file_list_fixture.py" "$work/rpmbuild/SOURCES/"
+          rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/py3-file-list-rpm-fixture.spec"
+          rpm_file="$(find "$work/rpmbuild/RPMS" -name 'py3-file-list-rpm-fixture-*.rpm' -print -quit)"
+          test -s "$rpm_file"
+          export GNUPGHOME="$work/gnupg"
+          chmod 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'DNF Python file-list qualification <fixture@invalid>' rsa3072 sign 1d
+          key_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$key_fpr"
+          gpg --batch --armor --export "$key_fpr" > "$work/public.asc"
+          install -d -m 700 "$HOME/rpmdb"
+          rpm --dbpath "$HOME/rpmdb" --initdb
+          rpm --dbpath "$HOME/rpmdb" --import "$work/public.asc"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          rpm --addsign "$rpm_file"
+          rpm --dbpath "$HOME/rpmdb" -K "$rpm_file" | tee "$work/rpm-fixture-signature.txt"
+          grep -F 'digests signatures OK' "$work/rpm-fixture-signature.txt"
+          gpg --batch --armor --detach-sign --local-user "$key_fpr" \
+            --output "$work/py3-file-list-dpkg-fixture.deb.asc" "$work/py3-file-list-dpkg-fixture.deb"
+          gpg --batch --verify "$work/py3-file-list-dpkg-fixture.deb.asc" "$work/py3-file-list-dpkg-fixture.deb"
+          sha256sum "$work/py3-file-list-dpkg-fixture.deb" "$rpm_file" "$work/public.asc" \
+            | tee "$work/fixture-sha256.txt"
+          printf '%s\n' "$key_fpr" > "$work/test-key-fingerprint.txt"
+          mkdir -p "$work/runtime-input"
+          cp "$work/py3-file-list-dpkg-fixture.deb" "$work/py3-file-list-dpkg-fixture.deb.asc" \
+            "$rpm_file" "$work/public.asc" "$work/fixture-sha256.txt" "$work/test-key-fingerprint.txt" \
+            "$work/runtime-input/"
+      - name: Download and verify the pinned x86 Bionic bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          outer="$RUNNER_TEMP/bootstrap-wrapper.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$outer"
+          echo "$BOOTSTRAP_ARTIFACT_SHA256  $outer" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bootstrap-wrapper"
+          unzip -q "$outer" -d "$RUNNER_TEMP/bootstrap-wrapper"
+          archive="$(find "$RUNNER_TEMP/bootstrap-wrapper" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          cp "$archive" "$RUNNER_TEMP/bootstrap-x86_64.zip"
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Exercise actual dpkg and RPM package inventories in Bionic PRoot
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/python-file-list"
+          store="$RUNNER_TEMP/python-file-list-runtime-store"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$RUNNER_TEMP/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$work/symlink-restore.txt"
+          rm -f "$prefix/SYMLINKS.txt"
+          mkdir -p "$prefix/tmp"
+          helper="$prefix/lib/python3.14/debpython/files.py"
+          echo "$PYTHON_HELPER_BASE_SHA256  $helper" | sha256sum --check
+          patch -s -d "$rootfs" -p1 < compat/termux-python/0001-debpython-rpm-file-list.patch
+          python3 - "$helper" <<'PY'
+          import hashlib,sys
+          text=open(sys.argv[1],'rb').read()
+          print('patched debpython.files.py sha256='+hashlib.sha256(text).hexdigest())
+          if b"rpm', '-ql'" not in text or b"dpkg-query" not in text:
+              raise SystemExit('patched helper lacks both package database paths')
+          PY
+          cp "$work/py3-file-list-dpkg-fixture.deb" "$prefix/tmp/"
+          cp "$(find "$work/rpmbuild/RPMS" -name 'py3-file-list-rpm-fixture-*.rpm' -print -quit)" "$prefix/tmp/fixture.rpm"
+          cp "$work/public.asc" "$prefix/tmp/fixture-public.asc"
+          runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "${@:2}"; }
+          runtime_run "$store" rpm --import /data/data/com.termux/files/usr/tmp/fixture-public.asc
+          runtime_run "$store" rpm -K /data/data/com.termux/files/usr/tmp/fixture.rpm \
+            | tee "$work/guest-rpm-signature.txt"
+          grep -F 'digests signatures OK' "$work/guest-rpm-signature.txt"
+          runtime_run "$store" dpkg -i /data/data/com.termux/files/usr/tmp/py3-file-list-dpkg-fixture.deb \
+            2>&1 | tee "$work/dpkg-fixture-install.txt"
+          runtime_run "$store" rpm -i /data/data/com.termux/files/usr/tmp/fixture.rpm \
+            2>&1 | tee "$work/rpm-fixture-install.txt"
+          runtime_run "$store" dpkg-query -W -f='${db:Status-Status}\n' py3-file-list-dpkg-fixture \
+            | tee "$work/dpkg-fixture-status.txt"
+          grep -Fx installed "$work/dpkg-fixture-status.txt"
+          runtime_run "$store" rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' py3-file-list-rpm-fixture \
+            | tee "$work/rpm-fixture-nevra.txt"
+          grep -Fx 'py3-file-list-rpm-fixture-1.0-1.noarch' "$work/rpm-fixture-nevra.txt"
+          runtime_run "$store" sh -c 'printf "UNRELATED=preserved\\n" > /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py'
+          runtime_run "$store" py3compile -p py3-file-list-dpkg-fixture | tee "$work/dpkg-py3compile.txt"
+          runtime_run "$store" py3compile -p py3-file-list-rpm-fixture | tee "$work/rpm-py3compile.txt"
+          runtime_run "$store" sh -c 'test -n "$(find /data/data/com.termux/files/usr/lib/python3.14/site-packages/__pycache__ -type f -name "dnf_dpkg_file_list_fixture*.pyc" -print -quit)"'
+          runtime_run "$store" sh -c 'test -n "$(find /data/data/com.termux/files/usr/lib/python3.14/site-packages/__pycache__ -type f -name "dnf_rpm_file_list_fixture*.pyc" -print -quit)"'
+          runtime_run "$store" py3clean -p py3-file-list-dpkg-fixture | tee "$work/dpkg-py3clean.txt"
+          runtime_run "$store" py3clean -p py3-file-list-rpm-fixture | tee "$work/rpm-py3clean.txt"
+          runtime_run "$store" sh -c 'test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_dpkg_file_list_fixture.py; test -f /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_rpm_file_list_fixture.py; test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"; if find /data/data/com.termux/files/usr/lib/python3.14/site-packages/__pycache__ -type f \( -name "dnf_dpkg_file_list_fixture*.pyc" -o -name "dnf_rpm_file_list_fixture*.pyc" \) | grep -q .; then echo "fixture bytecode remains after py3clean" >&2; exit 1; fi'
+          set +e
+          runtime_run "$store" py3compile -p dnf-package-not-installed-fixture > "$work/missing-package.txt" 2>&1
+          missing_status=$?
+          set -e
+          test "$missing_status" -ne 0
+          grep -F 'cannot get content of dnf-package-not-installed-fixture from RPM' "$work/missing-package.txt"
+          runtime_run "$store" dpkg -r py3-file-list-dpkg-fixture | tee "$work/dpkg-fixture-remove.txt"
+          runtime_run "$store" rpm -e py3-file-list-rpm-fixture | tee "$work/rpm-fixture-remove.txt"
+          runtime_run "$store" sh -c 'test "$(cat /data/data/com.termux/files/usr/lib/python3.14/site-packages/dnf_unrelated_fixture.py)" = "UNRELATED=preserved"'
+          echo 'PASS: real py3compile/py3clean used dpkg for a dpkg package and RPM for a signed RPM package; missing and unrelated files behaved as expected.'
+      - name: Upload fixture and runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-python-file-list-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/python-file-list/
+            ${{ runner.temp }}/bootstrap-wrapper.zip
+            ${{ runner.temp }}/bootstrap-x86_64.zip
+          if-no-files-found: warn
+          retention-days: 30

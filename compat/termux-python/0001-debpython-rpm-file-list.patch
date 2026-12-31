@@ -1,0 +1,91 @@
+--- a/data/data/com.termux/files/usr/lib/python3.14/debpython/files.py
++++ b/data/data/com.termux/files/usr/lib/python3.14/debpython/files.py
+@@ -45,0 +46,21 @@
++def _run_package_query(command, env):
++    """Run a package database query and return status, stdout, and stderr."""
++    process = Popen(command, stdout=PIPE, stderr=PIPE, env=env)
++    stdout, stderr = process.communicate()
++    return process.returncode, stdout.decode('utf-8', errors='replace'), \
++        stderr.decode('utf-8', errors='replace')
++
++
++def _rpm_package_files(package_name, env):
++    """Return RPM-owned files only after RPM confirms the package is installed."""
++    status, _, stderr = _run_package_query(
++        ('/data/data/com.termux/files/usr/bin/rpm', '-q', package_name), env)
++    if status != 0:
++        raise Exception("cannot get content of %s from RPM: %s" % (package_name, stderr.strip()))
++    status, stdout, stderr = _run_package_query(
++        ('/data/data/com.termux/files/usr/bin/rpm', '-ql', package_name), env)
++    if status != 0:
++        raise Exception("cannot list RPM content of %s: %s" % (package_name, stderr.strip()))
++    return stdout
++
++
+@@ -47 +68,7 @@
+-    """Generate *.py file names available in given package."""
++    """Generate *.py files using the owning manager's installed-file database.
++
++    DNF bootstraps can contain RPM-owned packages beside Termux's dpkg helper.
++    Prefer a complete dpkg/pacman record when present; use RPM only when the
++    selected manager reports this exact package as absent. Corrupt or partial
++    records remain errors and never fall through to a different manager.
++    """
+@@ -54,13 +81,2 @@
+-        stdout=PIPE)
+-    termux_app_package_manager = process.communicate()[0].decode()[0:-1]
+-    if termux_app_package_manager == "apt":
+-        package_manager = "/data/data/com.termux/files/usr/bin/dpkg"
+-        package_manager_list_argument = "-L"
+-    elif termux_app_package_manager == "pacman":
+-        package_manager = "/data/data/com.termux/files/usr/bin/pacman"
+-        package_manager_list_argument = "-Qql"
+-    else:
+-        raise Exception(f"cannot determine system package manager ({termux_app_package_manager})!")
+-    process = Popen((package_manager, package_manager_list_argument, package_name), stdout=PIPE,
+-                         stderr=PIPE, env=env)
+-    stdout, stderr = process.communicate()
++        stdout=PIPE, stderr=PIPE, env=env)
++    manager_out, manager_err = process.communicate()
+@@ -68,2 +84,39 @@
+-        raise Exception("cannot get content of %s" % package_name)
+-    stdout = stdout.decode('utf-8', errors='replace')
++        raise Exception("cannot determine system package manager: %s" %
++                        manager_err.decode('utf-8', errors='replace').strip())
++    manager = manager_out.decode('utf-8', errors='replace').strip()
++
++    if manager == "apt":
++        status, stdout, stderr = _run_package_query(
++            ('/data/data/com.termux/files/usr/bin/dpkg-query', '-W',
++             '-f=${db:Status-Status}\n', package_name), env)
++        absent = status != 0 and "no packages found matching %s" % package_name in stderr
++        if status == 0:
++            if stdout.strip() != "installed":
++                raise Exception("dpkg package %s is present but not fully installed (%s)" %
++                                (package_name, stdout.strip()))
++            status, stdout, stderr = _run_package_query(
++                ('/data/data/com.termux/files/usr/bin/dpkg', '-L', package_name), env)
++            if status != 0:
++                raise Exception("cannot list dpkg content of %s: %s" % (package_name, stderr.strip()))
++        elif absent:
++            stdout = _rpm_package_files(package_name, env)
++        else:
++            raise Exception("cannot query dpkg status for %s: %s" % (package_name, stderr.strip()))
++    elif manager == "pacman":
++        status, _, stderr = _run_package_query(
++            ('/data/data/com.termux/files/usr/bin/pacman', '-Q', package_name), env)
++        absent = status != 0 and "error: package '%s' was not found" % package_name in stderr
++        if status == 0:
++            status, stdout, stderr = _run_package_query(
++                ('/data/data/com.termux/files/usr/bin/pacman', '-Qql', package_name), env)
++            if status != 0:
++                raise Exception("cannot list pacman content of %s: %s" % (package_name, stderr.strip()))
++        elif absent:
++            stdout = _rpm_package_files(package_name, env)
++        else:
++            raise Exception("cannot query pacman status for %s: %s" % (package_name, stderr.strip()))
++    elif manager in ("dnf", "rpm"):
++        stdout = _rpm_package_files(package_name, env)
++    else:
++        raise Exception("cannot determine system package manager (%s)!" % manager)
++
