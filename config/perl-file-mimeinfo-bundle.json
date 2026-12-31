@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "rpm_name": "perl-file-mimeinfo-bundle",
+  "rpm_version": "0.37",
+  "rpm_release": "1",
+  "termux_perl_version": "5.44.0",
+  "license": "Perl_5",
+  "requires": ["perl >= 5.44.0"],
+  "perl_core_modules": [
+    "Carp", "Cwd", "Data::Dumper", "Encode", "Encode::Alias", "Exporter",
+    "Fcntl", "File::Path", "File::Spec", "List::Util", "MIME::Base64",
+    "Net::Domain", "POSIX", "Pod::Usage", "Scalar::Util", "Unicode::Normalize",
+    "constant", "integer", "overload", "parent", "re", "strict", "utf8", "warnings"
+  ],
+  "sources": [
+    {
+      "distribution": "File-MimeInfo",
+      "version": "0.37",
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MICHIELB/File-MimeInfo-0.37.tar.gz",
+      "sha256": "13e5bbfdd36da8af198913a94ab067312947239020906577b6bf938219b2d06b",
+      "license": "perl_5"
+    },
+    {
+      "distribution": "File-BaseDir",
+      "version": "0.09",
+      "url": "https://cpan.metacpan.org/authors/id/P/PL/PLICEASE/File-BaseDir-0.09.tar.gz",
+      "sha256": "6da6f7281562ac8f11ef1a3af6aedb51c41182b60f1f122ced0079efd92967d9",
+      "license": "perl_5"
+    },
+    {
+      "distribution": "File-DesktopEntry",
+      "version": "0.23",
+      "url": "https://cpan.metacpan.org/authors/id/M/MI/MICHIELB/File-DesktopEntry-0.23.tar.gz",
+      "sha256": "63f95798d80b81ea8cea4848f342f26593c60f152dbd04d8981c846f979e6835",
+      "license": "perl_5"
+    },
+    {
+      "distribution": "Encode-Locale",
+      "version": "1.05",
+      "url": "https://cpan.metacpan.org/authors/id/G/GA/GAAS/Encode-Locale-1.05.tar.gz",
+      "sha256": "176fa02771f542a4efb1dbc2a4c928e8f4391bf4078473bd6040d8f11adb0ec1",
+      "license": "perl_5"
+    },
+    {
+      "distribution": "IPC-System-Simple",
+      "version": "1.30",
+      "url": "https://cpan.metacpan.org/authors/id/J/JK/JKEENAN/IPC-System-Simple-1.30.tar.gz",
+      "sha256": "22e6f5222b505ee513058fdca35ab7a1eab80539b98e5ca4a923a70a8ae9ba9e",
+      "license": "perl_5"
+    },
+    {
+      "distribution": "URI",
+      "version": "5.40",
+      "url": "https://cpan.metacpan.org/authors/id/O/OA/OALDERS/URI-5.40.tar.gz",
+      "sha256": "ef5d2ef099a1a24a6e83ffe543de73337805d3d39c00b84fa205d725ad1a1b63",
+      "license": "perl_5"
+    },
+    {
+      "distribution": "MIME-Base32",
+      "version": "1.303",
+      "url": "https://cpan.metacpan.org/authors/id/R/RE/REHSACK/MIME-Base32-1.303.tar.gz",
+      "sha256": "ab21fa99130e33a0aff6cdb596f647e5e565d207d634ba2ef06bdbef50424e99",
+      "license": "perl_5"
+    }
+  ]
+}

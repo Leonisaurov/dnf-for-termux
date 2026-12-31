@@ -87,6 +87,13 @@ class ConversionError(RuntimeError):
     pass
 
 
+def supplemental_rpm_requirements(package_name: str) -> list[str]:
+    """Exact conversion-layer requirements not represented by DEB Depends."""
+    if package_name == "xdg-utils":
+        return ["perl-file-mimeinfo-bundle = 0.37-1"]
+    return []
+
+
 def run(command: list[str], *, capture: bool = False) -> str:
     result = subprocess.run(
         command,
@@ -793,6 +800,20 @@ def scriptlet_parts(
     else:
         raise ConversionError(f"unsupported maintainer script interpreter in {filename}: {interpreter}")
     body = "\n".join(lines[1:] if lines and lines[0].startswith("#!") else lines)
+    if package_name == "xdg-utils" and filename == "postinst":
+        # The Termux DEB postinst calls CPAN to install File::MimeInfo at
+        # transaction time. In a package-manager conversion, express that
+        # dependency in RPM metadata and verify the already-installed module
+        # without launching a network-capable installer. Keep the exact source
+        # match fail-closed so unrelated CPAN behavior is never rewritten.
+        cpan_install = re.compile(r"(?m)^([ \t]*)cpan -Ti File::MimeInfo[ \t]*$")
+        body, cpan_count = cpan_install.subn(
+            rf'\1"{TERMUX_PREFIX}/bin/perl" -MFile::MimeInfo -e "exit 0"', body
+        )
+        if cpan_count != 1:
+            raise ConversionError(
+                "xdg-utils postinst no longer matches the pinned File::MimeInfo bootstrap"
+            )
     if package_name == "python" and filename == "postinst":
         lines = body.splitlines()
         condition = next(
@@ -1193,6 +1214,8 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
             spec.append(f"{rpm_field} {relation}")
     if name == "netcat-openbsd":
         spec.append("Requires: termux-update-alternatives")
+    for requirement in supplemental_rpm_requirements(name):
+        spec.append(f"Requires: {requirement}")
     spec.extend(
         [
             "",

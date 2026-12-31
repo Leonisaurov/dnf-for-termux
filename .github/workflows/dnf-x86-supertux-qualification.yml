@@ -4,9 +4,14 @@ on:
   push:
     branches:
       - qualify/x86-coinstall-persist-2026-12-29
+      - qualify/x86-release-candidate-2026-12-31
     paths:
       - .github/workflows/dnf-x86-supertux-qualification.yml
       - config/termux-x86-supertux-canary.json
+      - config/perl-file-mimeinfo-bundle.json
+      - scripts/termux-apt-to-rpm.py
+      - scripts/build-perl-file-mimeinfo-bundle.py
+      - tests/test_xdg_mimeinfo_translation.py
   workflow_dispatch:
 
 permissions:
@@ -22,6 +27,10 @@ jobs:
       BOOTSTRAP_ARTIFACT_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
       BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
       BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+      REV5_ARTIFACT_ID: "18303469869"
+      REV5_WRAPPER_SHA256: 429833e540704c5fe7d4f476477e6908c065e1b51e4c7e8db40b720cddf8c4b5
+      REV5_RPM_SHA256: befd8d7e0cede1bc1c9e1c23874ef5202f3206a1d619c0a00c9347b9c614360c
+      REV5_SIGNER_FPR: 87A641942BEDE325065B790D005D68D178FE4A2F
       FORTUNE_ARTIFACT_ID: "18273539295"
       FORTUNE_ARTIFACT_SHA256: c21fcad15330866e17c6624d6c1d5675d556f1006796253bff66d6ac980414d5
       FORTUNE_MANIFEST_SHA256: 0f3da46a7a39b7b023b3cded892d3cd4d5a3721915172c7fe2e5a2cccc44b6f5
@@ -38,6 +47,7 @@ jobs:
             python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools \
             createrepo-c
           python3 -m unittest tests.test_mkrepo_richdeps -v
+          python3 -m unittest tests.test_xdg_mimeinfo_translation -v
       - name: Convert the exact signed SuperTux dependency closure
         run: |
           set -euo pipefail
@@ -68,12 +78,62 @@ jobs:
             'supertux_data':row,'vulkan_loader_generic':provider,'verified_source_fingerprints':{
               name:proof['key_fingerprint'] for name,proof in manifest['verified_sources'].items()}},sort_keys=True))
           PY
+          python3 - "$work/out/source-manifest.json" <<'PY'
+          import json,sys
+          manifest=json.load(open(sys.argv[1]))
+          def exactly(name):
+            rows=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']==name]
+            if len(rows)!=1: raise SystemExit(f'expected one authenticated termux-main {name} source row, got {len(rows)}')
+            return rows[0]
+          xdg=exactly('xdg-utils')
+          perl=exactly('perl')
+          if xdg['version']!='1.2.1-2' or xdg['deb_sha256']!='1387044bea3f354a9ff04c1c3455cc9bbba67a6f575b880cc7c9b3bf5658fd0c':
+            raise SystemExit(f'xdg-utils source identity changed: {xdg}')
+          if perl['version']!='5.44.0': raise SystemExit(f'Perl runtime differs from pinned CPAN module directory: {perl}')
+          print(json.dumps({'xdg_utils':xdg,'perl':perl},sort_keys=True))
+          PY
+          perl_work="$work/perl-bundle-work"
+          mkdir -p "$work/out/termux-main"
+          python3 scripts/build-perl-file-mimeinfo-bundle.py \
+            --config config/perl-file-mimeinfo-bundle.json \
+            --work "$perl_work" --output "$work/out/termux-main" \
+            | tee "$work/perl-bundle-build.txt"
+          bundle_rpm="$work/out/termux-main/perl-file-mimeinfo-bundle-0.37-1.noarch.rpm"
+          test -s "$bundle_rpm"
+          rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$bundle_rpm" \
+            | tee "$work/perl-bundle-nevra.txt"
+          grep -Fx 'perl-file-mimeinfo-bundle-0.37-1.noarch' "$work/perl-bundle-nevra.txt"
+          xdg_rpm="$(find "$work/out/termux-main" -maxdepth 1 -type f -name 'xdg-utils-*.rpm' -print -quit)"
+          test -n "$xdg_rpm"
+          rpm -qp --requires "$xdg_rpm" \
+            | tee "$work/xdg-utils-requires.txt"
+          grep -Fx 'perl-file-mimeinfo-bundle = 0.37-1' "$work/xdg-utils-requires.txt"
       - name: Verify staged Fortune and build a local signed fixture repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/supertux"
+          rev5_zip="$RUNNER_TEMP/rpm-rev5-guest-evidence.zip"
+          gh api -H 'Accept: application/vnd.github+json' \
+            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${REV5_ARTIFACT_ID}/zip" > "$rev5_zip"
+          echo "$REV5_WRAPPER_SHA256  $rev5_zip" | sha256sum --check
+          mkdir -p "$work/rev5-evidence"
+          unzip -q "$rev5_zip" -d "$work/rev5-evidence"
+          rev5_rpm="$work/rev5-evidence/rpm-rev5-fixture/repo/rpm-4.18.1-5.x86_64.rpm"
+          rev5_key="$work/rev5-evidence/rpm-rev5-fixture/repo/public.asc"
+          test -s "$rev5_rpm" && test -s "$rev5_key"
+          echo "$REV5_RPM_SHA256  $rev5_rpm" | sha256sum --check
+          rev5_fpr="$(gpg --batch --with-colons --show-keys "$rev5_key" | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$rev5_fpr" = "$REV5_SIGNER_FPR"
+          cp "$rev5_key" "$work/rev5-public.asc"
+          hostdb="$HOME/rpmdb"
+          install -d -m 700 "$hostdb"
+          rpm --dbpath "$hostdb" --initdb
+          rpm --dbpath "$hostdb" --import "$rev5_key"
+          rpm --dbpath "$hostdb" -K "$rev5_rpm" | tee "$work/rev5-rpm-signature.txt"
+          grep -F 'digests signatures OK' "$work/rev5-rpm-signature.txt"
+          cp "$rev5_rpm" "$work/out/termux-main/"
           fortune_zip="$RUNNER_TEMP/fortune-catalog.zip"
           gh api -H 'Accept: application/vnd.github+json' \
             "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${FORTUNE_ARTIFACT_ID}/zip" > "$fortune_zip"
@@ -126,9 +186,6 @@ jobs:
           gpg --batch --armor --export "$key_fpr" > "$public_new"
           # check-rpm-file-conflicts.py reads signatures through python-rpm
           # with its isolated dbpath fixed to Path.home()/rpmdb.
-          hostdb="$HOME/rpmdb"
-          install -d -m 700 "$hostdb"
-          rpm --dbpath "$hostdb" --initdb
           rpm --dbpath "$hostdb" --import "$public"
           rpm --dbpath "$hostdb" --import "$public_new"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
@@ -149,8 +206,16 @@ jobs:
           grep -F 'shared directory metadata conflict at /data/data/com.termux/files/usr/share/games' \
             "$work/expected-fortune-directory-conflict.txt"
           echo 'EXPECTED NEGATIVE: combined SuperTux/Fortune RPM set is rejected by the production file-conflict gate; continue only in disposable runtime order probes.'
-          printf '%s\0' "${rpms[@]}" | xargs -0 -r rpm --resign
-          for file in "${rpms[@]}"; do rpm --dbpath "$hostdb" -K "$file"; done
+          for file in "${rpms[@]}"; do
+            if [ "$file" = "$work/out/termux-main/rpm-4.18.1-5.x86_64.rpm" ]; then
+              rpm --dbpath "$hostdb" -K "$file" | tee -a "$work/rpm-signatures.txt"
+            else
+              rpm --resign "$file"
+              rpm --dbpath "$hostdb" -K "$file" | tee -a "$work/rpm-signatures.txt"
+            fi
+          done
+          public_bundle="$RUNNER_TEMP/supertux-public-bundle.asc"
+          cat "$public" "$rev5_key" "$public_new" > "$public_bundle"
           mkdir -p "$work/repo"
           for source in "$work/out"/termux-*; do
             [ -d "$source" ] || continue
@@ -264,7 +329,7 @@ jobs:
           echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
           mkdir -p "$prefix/tmp/dnf-x86-supertux"
           cp -a "$work/repo/." "$prefix/tmp/dnf-x86-supertux/"
-          cp "$work/public.asc" "$prefix/tmp/dnf-x86-supertux/public.asc"
+          cp "$RUNNER_TEMP/supertux-public-bundle.asc" "$prefix/tmp/dnf-x86-supertux/public.asc"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm \
             --import /data/data/com.termux/files/usr/tmp/dnf-x86-supertux/public.asc
           repo_ids=""
@@ -287,6 +352,18 @@ jobs:
           runtime_run() { TERMUX_RUNTIME_STORE="$1" "$runtime" run --backend proot --isolated=net -- "${@:2}"; }
           cp -a "$store" "$RUNNER_TEMP/supertux-base"
           runtime_run "$store" dnf5 --version | tee "$RUNNER_TEMP/supertux-dnf5-version.txt"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' rpm \
+            | tee "$RUNNER_TEMP/supertux-rpm-candidate.txt"
+          grep -Fx 'rpm-4.18.1-5.x86_64' "$RUNNER_TEMP/supertux-rpm-candidate.txt"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
+            install rpm-4.18.1-5.x86_64 2>&1 | tee "$RUNNER_TEMP/supertux-rpm-rev5-install.txt"
+          runtime_run "$store" rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' rpm \
+            | tee "$RUNNER_TEMP/supertux-rpm-rev5-installed.txt"
+          grep -Fx 'rpm-4.18.1-5.x86_64' "$RUNNER_TEMP/supertux-rpm-rev5-installed.txt"
+          runtime_run "$store" rpm --eval '%{_install_script_path}' \
+            | tee "$RUNNER_TEMP/supertux-scriptlet-path.txt"
+          grep -F '/data/data/com.termux/files/usr/bin' "$RUNNER_TEMP/supertux-scriptlet-path.txt"
           runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
             repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' --whatprovides vulkan-loader-generic \
             | tee "$RUNNER_TEMP/supertux-whatprovides-generic.txt"
@@ -364,6 +441,23 @@ jobs:
           printf '%s\n' "$tux_bin" | tee "$RUNNER_TEMP/supertux-executable-path.txt"
           runtime_run "$store" "$tux_bin" --version \
             | tee "$RUNNER_TEMP/supertux-execution.txt"
+          runtime_run "$store" "$tux_bin" --print-datadir \
+            | tee "$RUNNER_TEMP/supertux-default-datadir.txt"
+          grep -Fx '/data/data/com.termux/files/usr/share/games/supertux2' \
+            "$RUNNER_TEMP/supertux-default-datadir.txt"
+          scratch_userdir='/data/data/com.termux/files/usr/tmp/supertux-userdir-qualification'
+          runtime_run "$store" rm -rf "$scratch_userdir"
+          runtime_run "$store" "$tux_bin" --userdir "$scratch_userdir" --print-datadir \
+            | tee "$RUNNER_TEMP/supertux-scratch-userdir-datadir.txt"
+          grep -Fx '/data/data/com.termux/files/usr/share/games/supertux2' \
+            "$RUNNER_TEMP/supertux-scratch-userdir-datadir.txt"
+          runtime_run "$store" perl -MFile::MimeInfo -e 'print "$File::MimeInfo::VERSION\n"' \
+            | tee "$RUNNER_TEMP/perl-file-mimeinfo-version.txt"
+          grep -Fx '0.37' "$RUNNER_TEMP/perl-file-mimeinfo-version.txt"
+          if grep -Eqi 'elements failed, [1-9][0-9]* scripts failed' "$RUNNER_TEMP/supertux-install.txt"; then
+            echo 'FAIL: SuperTux install completed with failed RPM scriptlets.'
+            exit 1
+          fi
           runtime_run "$store" rpm -ql supertux-data | tee "$RUNNER_TEMP/supertux-data-rpm-file-list.txt"
           mapfile -t data_paths < <(awk 'index($0,"/share/games/")' "$RUNNER_TEMP/supertux-data-rpm-file-list.txt")
           data_file=""
@@ -375,7 +469,25 @@ jobs:
           runtime_run "$store" test -f "$data_file"
           runtime_run "$store" rpm -V supertux supertux-data \
             | tee "$RUNNER_TEMP/supertux-rpm-verify.txt"
-          test ! -s "$RUNNER_TEMP/supertux-rpm-verify.txt"
+          python3 - "$RUNNER_TEMP/supertux-rpm-verify.txt" <<'PY'
+          import re,sys
+          lines=[line.rstrip('\n') for line in open(sys.argv[1]) if line.strip()]
+          bad=[line for line in lines if not re.match(r'^\.{5}UG\.\.',line)]
+          if bad:
+            raise SystemExit('RPM verify found content/mode/type/capability mismatches or unexpected owner flags: '+repr(bad))
+          print(f'PASS: {len(lines)} payload entries have only the expected rootless PRoot U/G projection; all other RPM verification fields match.')
+          PY
+          runtime_run "$store" sh -c '
+            expected="$(id -u):$(id -g)"
+            for package in supertux supertux-data; do
+              rpm -ql "$package" | while IFS= read -r path; do
+                [ -e "$path" ] || [ -L "$path" ] || continue
+                actual="$(stat -c "%u:%g" "$path")"
+                [ "$actual" = "$expected" ] || { echo "unexpected owner $actual at $path (expected PRoot app $expected)" >&2; exit 1; }
+              done
+            done
+            echo "PASS: all installed SuperTux-owned paths map root:root RPM headers to PRoot app $(id -u):$(id -g)."
+          ' | tee "$RUNNER_TEMP/supertux-rootless-owner-projection.txt"
           runtime_run "$store" sh -c 'stat -c "%a %u:%g %n" /data/data/com.termux/files/usr/share/games' \
             | tee "$RUNNER_TEMP/supertux-games-after-install.txt"
           tux_history="$(runtime_run "$store" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
@@ -474,9 +586,11 @@ jobs:
             ${{ runner.temp }}/supertux/source-manifest.json.asc
             ${{ runner.temp }}/supertux/share-games-mode-preflight.txt
             ${{ runner.temp }}/supertux/public.asc
+            ${{ runner.temp }}/supertux/rev5-public.asc
             ${{ runner.temp }}/supertux/signer.txt
             ${{ runner.temp }}/supertux/conversion-result.txt
             ${{ runner.temp }}/supertux-*.txt
+            ${{ runner.temp }}/supertux-public-bundle.asc
           if-no-files-found: warn
           compression-level: 0
           retention-days: 90
