@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y binutils build-essential createrepo-c gpg python3-rpm rpm unzip
+          sudo apt-get install -y binutils build-essential createrepo-c gpg libtalloc-dev pkg-config python3-rpm rpm unzip
 
       - name: Download exact bootstrap and signed ARM64 tranche
         uses: actions/download-artifact@v4
