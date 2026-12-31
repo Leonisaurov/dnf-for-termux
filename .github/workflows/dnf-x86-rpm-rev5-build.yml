@@ -132,7 +132,7 @@ jobs:
           %install
           install -D -m 0755 %{_sourcedir}/probe-helper %{buildroot}/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper
           install -D -m 0640 %{_sourcedir}/owner-check %{buildroot}/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check
-          %triggerin -- dnf-scriptlet-probe-consumer
+          %triggerin -p /system/bin/sh -- dnf-scriptlet-probe-consumer
           echo "trigger-path=$PATH" >> /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report
           if command -v dnf-scriptlet-probe-helper >/dev/null 2>&1; then
             echo "trigger-helper=$(command -v dnf-scriptlet-probe-helper)" >> /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report
@@ -245,6 +245,9 @@ jobs:
             | tee "$RUNNER_TEMP/rpm-rev5-rpmdb-before.txt"
           runtime_run rpm -q rpm file libandroid-spawn libarchive libbz2 libgcrypt libiconv lua54 liblzma libpopt libsqlite readline zlib zstd \
             | tee "$RUNNER_TEMP/rpm-rev5-core-dependencies.txt"
+          runtime_run rpm -q --whatprovides /system/bin/sh \
+            | tee "$RUNNER_TEMP/rpm-rev5-android-shell-provider.txt"
+          grep -F 'termux-bionic-system' "$RUNNER_TEMP/rpm-rev5-android-shell-provider.txt"
           runtime_run rpm -ql rpm | tee "$RUNNER_TEMP/rpm-rev5-core-filelist-before.txt"
           # Fail closed if the candidate would overwrite a payload belonging to another
           # installed package. Shared directories are allowed; file ownership by rpm
