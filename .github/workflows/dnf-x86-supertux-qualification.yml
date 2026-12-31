@@ -10,8 +10,10 @@ on:
       - config/termux-x86-supertux-canary.json
       - config/perl-file-mimeinfo-bundle.json
       - scripts/termux-apt-to-rpm.py
+      - scripts/termux-apt-source-canary.py
       - scripts/build-perl-file-mimeinfo-bundle.py
       - tests/test_xdg_mimeinfo_translation.py
+      - tests/test_apt_source_canary.py
   workflow_dispatch:
 
 permissions:

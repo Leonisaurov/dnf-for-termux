@@ -469,11 +469,23 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
     plan = json.loads(plan_path.read_text())
     sources = config["sources"]
     requested = plan["packages"]
+    bootstrap_roots = plan.get("bootstrap_roots", {})
+    if not isinstance(bootstrap_roots, dict):
+        raise CanaryError("bootstrap_roots must map source IDs to package-name arrays")
+    if set(bootstrap_roots) - {"termux-main"}:
+        raise CanaryError("bootstrap_roots may only name packages from termux-main")
+    for source_id, names in bootstrap_roots.items():
+        if (not isinstance(names, list) or not names
+                or any(not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", name)
+                       for name in names)):
+            raise CanaryError(f"{source_id}: bootstrap_roots must contain valid package names")
     if plan.get("arch") and plan["arch"] != arch:
         raise CanaryError(f"plan architecture {plan['arch']} does not match requested {arch}")
     # Refuse unsupported bootstrap targets before fetching or converting packages.
     APT.bootstrap_owned_directories(arch)
-    source_ids = list(dict.fromkeys([*plan.get("inventory_sources", []), *requested.keys()]))
+    source_ids = list(dict.fromkeys([
+        *plan.get("inventory_sources", []), *requested.keys(), *bootstrap_roots.keys()
+    ]))
     if not source_ids:
         raise CanaryError("canary plan has no sources")
     # Load every source permitted to satisfy an edge from a requested source.
@@ -502,6 +514,10 @@ def run_canary(config_path: Path, plan_path: Path, arch: str,
     for sid, names in requested.items():
         if sid == "termux-main":
             raise CanaryError("this canary slice intentionally converts optional sources only")
+        for name in names:
+            package = latest_package(indexes[sid], name, arch)
+            selected.extend(resolve_dependency_closure(sid, package, indexes, sources, arch))
+    for sid, names in bootstrap_roots.items():
         for name in names:
             package = latest_package(indexes[sid], name, arch)
             selected.extend(resolve_dependency_closure(sid, package, indexes, sources, arch))
@@ -610,7 +626,7 @@ def main() -> int:
             json.JSONDecodeError, subprocess.SubprocessError) as error:
         print(f"source-canary: {error}", file=sys.stderr)
         return 1
-    print(f"converted {len(report['packages'])} optional packages into separate source repos; "
+    print(f"converted {len(report['packages'])} selected source packages into separate repos; "
           f"selected {report['deb_download_bytes']} signed DEB bytes")
     print(f"verified {len(report['verified_sources'])} signed source indexes; "
           f"observed {len(report['source_name_conflicts'])} duplicate-name groups")

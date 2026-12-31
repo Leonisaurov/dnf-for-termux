@@ -328,7 +328,8 @@ class SourcePolicyTests(unittest.TestCase):
             config = {
                 "source_registry": "fixture",
                 "sources": {
-                    "termux-main": {"priority": 100, "abi": "bionic"},
+                    "termux-main": {"priority": 100, "abi": "bionic",
+                                    "base_url": "https://example.test", "trust": "official"},
                     "termux-x11": {"priority": 90, "abi": "bionic", "trust": "official",
                                    "base_url": "https://example.test"},
                 },
@@ -342,13 +343,21 @@ class SourcePolicyTests(unittest.TestCase):
                 "Depends": "", "Pre-Depends": "", "_source_id": "termux-x11",
                 "_source_abi": "bionic", "_source_priority": 90,
             }
+            bootstrap_package = {
+                "Package": "perl", "Version": "5.44.0", "Architecture": "all",
+                "Filename": "pool/perl.deb", "Size": "17",
+                "SHA256": hashlib.sha256(package_bytes).hexdigest(),
+                "Depends": "", "Pre-Depends": "", "_source_id": "termux-main",
+                "_source_abi": "bionic", "_source_priority": 100,
+            }
             plan = {"arch": "aarch64", "inventory_sources": ["termux-main"],
-                    "packages": {"termux-x11": ["xorg-fonts-alias"]}}
+                    "packages": {"termux-x11": ["xorg-fonts-alias"]},
+                    "bootstrap_roots": {"termux-main": ["perl"]}}
             (root / "config").mkdir()
             (root / "config" / "sources.json").write_text(json.dumps(config))
             (root / "config" / "plan.json").write_text(json.dumps(plan))
             def source_packages(sid, source, arch, config_dir):
-                return ([package] if sid == "termux-x11" else [],
+                return ([package] if sid == "termux-x11" else [bootstrap_package],
                         {"key_fingerprint": "fixture", "packages": 1})
             def write_rpm(pkg, deb, output, work, arch):
                 self.assertTrue(work.is_absolute())
@@ -379,10 +388,19 @@ class SourcePolicyTests(unittest.TestCase):
                             Path("config/sources.json"), Path("config/plan.json"),
                             "aarch64", Path("work"), Path("out"),
                         )
+                    plan["packages"] = {"termux-main": ["perl"]}
+                    plan.pop("bootstrap_roots")
+                    (root / "config" / "plan.json").write_text(json.dumps(plan))
+                    with self.assertRaisesRegex(canary.CanaryError, "optional sources only"):
+                        canary.run_canary(
+                            Path("config/sources.json"), Path("config/plan.json"),
+                            "aarch64", Path("work"), Path("out"),
+                        )
                 self.assertEqual(report["packages"][0]["source"], "termux-x11")
-                self.assertEqual(report["package_count"], 1)
-                self.assertEqual(report["deb_download_bytes"], 17)
+                self.assertEqual(report["package_count"], 2)
+                self.assertEqual(report["deb_download_bytes"], 34)
                 self.assertTrue((root / "out/termux-x11/fixture.rpm").is_file())
+                self.assertTrue((root / "out/termux-main/fixture.rpm").is_file())
             finally:
                 os.chdir(old_cwd)
 
