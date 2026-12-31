@@ -3,7 +3,7 @@
   "arch": "x86_64",
   "max_packages": 160,
   "max_deb_bytes": 536870912,
-  "packages": {"termux-x11": ["supertux", "xdg-utils"]},
+  "packages": {"termux-main": ["fortune"], "termux-x11": ["supertux", "xdg-utils"]},
   "bootstrap_roots": {"termux-main": ["perl"]},
   "inventory_sources": ["termux-main"]
 }

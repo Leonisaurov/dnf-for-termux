@@ -35,10 +35,6 @@ jobs:
       REV5_WRAPPER_SHA256: 429833e540704c5fe7d4f476477e6908c065e1b51e4c7e8db40b720cddf8c4b5
       REV5_RPM_SHA256: befd8d7e0cede1bc1c9e1c23874ef5202f3206a1d619c0a00c9347b9c614360c
       REV5_SIGNER_FPR: 87A641942BEDE325065B790D005D68D178FE4A2F
-      FORTUNE_ARTIFACT_ID: "18273539295"
-      FORTUNE_ARTIFACT_SHA256: c21fcad15330866e17c6624d6c1d5675d556f1006796253bff66d6ac980414d5
-      FORTUNE_MANIFEST_SHA256: 0f3da46a7a39b7b023b3cded892d3cd4d5a3721915172c7fe2e5a2cccc44b6f5
-      FORTUNE_SIGNER_FINGERPRINT: D1CCFC8F15ECB7341B3106004E56351CC55DEA67
       SUPERTUX_DATA_DEB_SHA256: 93f3f550fc41905bce304be0c58cd075861419d36e20aa64c634a712ecd4eb4c
       SUPERTUX_DATA_VERSION: 0.7.0.2+really0.7.0.1
     steps:
@@ -147,68 +143,26 @@ jobs:
           rpm --dbpath "$hostdb" -K "$rev5_rpm" | tee "$work/rev5-rpm-signature.txt"
           grep -F 'digests signatures OK' "$work/rev5-rpm-signature.txt"
           cp "$rev5_rpm" "$work/out/termux-main/"
-          fortune_zip="$RUNNER_TEMP/fortune-catalog.zip"
-          gh api -H 'Accept: application/vnd.github+json' \
-            "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${FORTUNE_ARTIFACT_ID}/zip" > "$fortune_zip"
-          echo "$FORTUNE_ARTIFACT_SHA256  $fortune_zip" | sha256sum --check
-          mkdir -p "$work/fortune"
-          unzip -q "$fortune_zip" -d "$work/fortune"
-          manifest="$work/fortune/source-manifest-signed.json"
-          signature="$work/fortune/source-manifest-signed.json.asc"
-          public="$work/fortune/x86-catalog-public.asc"
-          test -s "$manifest" && test -s "$signature" && test -s "$public"
-          echo "$FORTUNE_MANIFEST_SHA256  $manifest" | sha256sum --check
-          gpg_home="$RUNNER_TEMP/fortune-gpg"
-          install -d -m 700 "$gpg_home"
-          GNUPGHOME="$gpg_home" gpg --batch --import "$public"
-          GNUPGHOME="$gpg_home" gpg --batch --with-colons --show-keys "$public" \
-            | awk -F: '$1=="fpr" {print $10; exit}' | grep -Fx "$FORTUNE_SIGNER_FINGERPRINT"
-          GNUPGHOME="$gpg_home" gpg --batch --verify "$signature" "$manifest"
-          cp "$manifest" "$work/fortune-source-manifest-signed.json"
-          cp "$signature" "$work/fortune-source-manifest-signed.json.asc"
-          cp "$public" "$work/fortune-source-public.asc"
-          python3 - "$work/out/source-manifest.json" "$manifest" "$work/coinstall-policy-manifest.json" <<'PY'
+          manifest="$work/out/source-manifest.json"
+          fortune_rpm="$work/out/termux-main/fortune-1.2-2.x86_64.rpm"
+          test -s "$fortune_rpm"
+          python3 - "$manifest" <<'PY'
           import json,sys
-          main=json.load(open(sys.argv[1])); fortune=json.load(open(sys.argv[2]))
-          identities={(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256'])
-                      for p in main['packages']}
-          rows=list(main['packages'])
-          for p in fortune['packages']:
-            if p['source']=='termux-main' and p['name']=='fortune' and p['version']=='1.2-2' and p['architecture']=='x86_64':
-              key=(p['source'],p['name'],p['version'],p['architecture'],p['deb_sha256'])
-              if key not in identities: rows.append(p); identities.add(key)
-          if not any(p['source']=='termux-main' and p['name']=='fortune' for p in rows):
-            raise SystemExit('exact signed Fortune source identity missing from policy manifest')
-          if not any(p['source']=='termux-x11' and p['name']=='supertux-data' for p in rows):
-            raise SystemExit('exact signed SuperTux data source identity missing from policy manifest')
-          json.dump({'arch':'x86_64','packages':rows},open(sys.argv[3],'w'),sort_keys=True)
-          print(f'coinstall-policy manifest: {len(rows)} exact identities (SuperTux closure plus signed Fortune)')
+          rows=json.load(open(sys.argv[1]))['packages']
+          found=[p for p in rows if p['source']=='termux-main' and p['name']=='fortune']
+          expected=("1.2-2","x86_64","2210e2a43ba1fbe6223ef40e2c1f0e5aee590dc5ceda8675c87e7c53cf41ef20")
+          if len(found)!=1 or (found[0]['version'],found[0]['architecture'],found[0]['deb_sha256'])!=expected:
+            raise SystemExit(f"exact current signed Fortune DEB identity changed: {found}")
+          print(f"PASS: signed APT conversion selected Fortune {found[0]['version']} {found[0]['architecture']} DEB {found[0]['deb_sha256']}")
           PY
           python3 scripts/verify-apt-coinstall-directory-policy.py \
             --policy config/termux-x86-supertux-shared-directory-policy.json \
-            --manifest "$work/coinstall-policy-manifest.json" \
+            --manifest "$manifest" \
             --config config/termux-apt-sources.json \
             --active-policy "$work/active-coinstall-directory-policy.json" \
             --evidence "$work/coinstall-directory-source-evidence.json" \
             --deb-dir "$work/coinstall-source-debs" | tee "$work/coinstall-directory-source-verification.txt"
           grep -F '/data/data/com.termux/files/usr/share/games' "$work/coinstall-directory-source-evidence.json"
-          fortune_rpm="$(find "$work/fortune" -type f -name 'fortune-1.2-2.x86_64.rpm' -print -quit)"
-          test -n "$fortune_rpm"
-          row="$(python3 - "$manifest" <<'PY'
-          import json,sys
-          rows=[p for p in json.load(open(sys.argv[1]))['packages']
-                if p['source']=='termux-main' and p['name']=='fortune' and p['version']=='1.2-2'
-                and p['architecture']=='x86_64']
-          if len(rows)!=1: raise SystemExit('exact signed Fortune row absent or ambiguous')
-          print(rows[0]['rpm_sha256_signed'])
-          PY
-          )"
-          echo "$row  $fortune_rpm" | sha256sum --check
-          olddb="$RUNNER_TEMP/fortune-rpmdb"
-          install -d -m 700 "$olddb"
-          rpm --dbpath "$olddb" --initdb
-          rpm --dbpath "$olddb" --import "$public"
-          rpm --dbpath "$olddb" -K "$fortune_rpm"
           data_rpm="$(find "$work/out/termux-x11" -type f -name 'supertux-data-*.rpm' -print -quit)"
           test -n "$data_rpm"
           { rpm -qp --qf '[%{FILEMODES} %{FILENAMES}\n]' "$data_rpm"; \
@@ -231,26 +185,16 @@ jobs:
           gpg --batch --armor --export "$key_fpr" > "$public_new"
           # check-rpm-file-conflicts.py reads signatures through python-rpm
           # with its isolated dbpath fixed to Path.home()/rpmdb.
-          rpm --dbpath "$hostdb" --import "$public"
           rpm --dbpath "$hostdb" --import "$public_new"
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
-          cp "$fortune_rpm" "$work/out/termux-main/fortune-1.2-2.x86_64.rpm"
           mapfile -d '' rpms < <(find "$work/out" -type f -name '*.rpm' -print0)
           test "${#rpms[@]}" -gt 1
           mapfile -d '' supertux_rpms < <(find "$work/out" -type f -name '*.rpm' \
             ! -name 'fortune-1.2-2.x86_64.rpm' -print0)
           test "${#supertux_rpms[@]}" -gt 1
           python3 scripts/check-rpm-file-conflicts.py "${supertux_rpms[@]}"
-          set +e
-          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}" \
-            > "$work/expected-fortune-directory-conflict.txt" 2>&1
-          conflict_status=$?
-          set -e
-          test "$conflict_status" -ne 0
-          grep -F 'shared directory metadata conflict at /data/data/com.termux/files/usr/share/games' \
-            "$work/expected-fortune-directory-conflict.txt"
-          echo 'EXPECTED NEGATIVE: combined SuperTux/Fortune RPM set is rejected by the production file-conflict gate; continue only in disposable runtime order probes.'
+          python3 scripts/check-rpm-file-conflicts.py "${rpms[@]}" | tee "$work/coinstall-rpm-file-preflight.txt"
           for file in "${rpms[@]}"; do
             if [ "$file" = "$work/out/termux-main/rpm-4.18.1-5.x86_64.rpm" ]; then
               rpm --dbpath "$hostdb" -K "$file" | tee -a "$work/rpm-signatures.txt"
@@ -264,7 +208,7 @@ jobs:
           sha256sum "$work/out/termux-main/perl-file-mimeinfo-bundle-0.37-1.noarch.rpm" \
             | tee "$work/perl-bundle-rpm-sha256.txt"
           public_bundle="$RUNNER_TEMP/supertux-public-bundle.asc"
-          cat "$public" "$rev5_key" "$public_new" > "$public_bundle"
+          cat "$rev5_key" "$public_new" > "$public_bundle"
           mkdir -p "$work/repo"
           for source in "$work/out"/termux-*; do
             [ -d "$source" ] || continue
@@ -688,9 +632,6 @@ jobs:
             ${{ runner.temp }}/supertux/out/
             ${{ runner.temp }}/supertux/source-manifest.json
             ${{ runner.temp }}/supertux/source-manifest.json.asc
-            ${{ runner.temp }}/supertux/fortune-source-manifest-signed.json
-            ${{ runner.temp }}/supertux/fortune-source-manifest-signed.json.asc
-            ${{ runner.temp }}/supertux/fortune-source-public.asc
             ${{ runner.temp }}/supertux/perl-bundle-rpm-sha256.txt
             ${{ runner.temp }}/supertux/rev5-rpm-signature.txt
             ${{ runner.temp }}/supertux/rpm-signatures.txt
