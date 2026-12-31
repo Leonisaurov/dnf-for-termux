@@ -110,6 +110,13 @@ jobs:
           rpm -qp --requires "$xdg_rpm" \
             | tee "$work/xdg-utils-requires.txt"
           grep -Fx 'perl-file-mimeinfo-bundle = 0.37-1' "$work/xdg-utils-requires.txt"
+          rpm -qp --scripts "$xdg_rpm" | tee "$work/xdg-utils-scriptlets.txt"
+          grep -F '"/data/data/com.termux/files/usr/bin/perl" -MFile::MimeInfo -e "exit 0"' \
+            "$work/xdg-utils-scriptlets.txt"
+          if grep -F 'cpan -Ti File::MimeInfo' "$work/xdg-utils-scriptlets.txt"; then
+            echo 'FAIL: converted xdg-utils still runs the network-oriented CPAN installer.'
+            exit 1
+          fi
       - name: Verify staged Fortune and build a local signed fixture repository
         env:
           GH_TOKEN: ${{ github.token }}
