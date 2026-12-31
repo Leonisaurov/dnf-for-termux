@@ -1,0 +1,374 @@
+name: DNF x86 immutable 717-stage metadata and runtime qualification
+
+on:
+  push:
+    branches:
+      - qualify/x86-release-candidate-2026-12-31
+    paths:
+      - .github/workflows/dnf-x86-717-metadata-runtime.yml
+      - scripts/mkrepo.sh
+      - scripts/mkrepo-entry-from-dep.sh
+      - tests/test_mkrepo_richdeps.py
+      - docs/qualifications/x86-release-candidate-2026-12-31.md
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  immutable-stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      STAGE_ARTIFACT_ID: "18273539295"
+      STAGE_WRAPPER_SHA256: c21fcad15330866e17c6624d6c1d5675d556f1006796253bff66d6ac980414d5
+      STAGE_MANIFEST_SHA256: 0f3da46a7a39b7b023b3cded892d3cd4d5a3721915172c7fe2e5a2cccc44b6f5
+      STAGE_SIGNER_FPR: D1CCFC8F15ECB7341B3106004E56351CC55DEA67
+      REV5_ARTIFACT_ID: "18303469869"
+      REV5_WRAPPER_SHA256: 429833e540704c5fe7d4f476477e6908c065e1b51e4c7e8db40b720cddf8c4b5
+      REV5_RPM_SHA256: befd8d7e0cede1bc1c9e1c23874ef5202f3206a1d619c0a00c9347b9c614360c
+      REV5_SIGNER_FPR: 87A641942BEDE325065B790D005D68D178FE4A2F
+      BOOTSTRAP_ARTIFACT_ID: "18108929644"
+      BOOTSTRAP_WRAPPER_SHA256: 1a0b2b46f1938c00cabd8b9c583a110a9a0fecf107b0f9a39f67c69366889312
+      BOOTSTRAP_INNER_SHA256: d10250679dc34fcc2f280439a4e39a77a6e7b0222b5f51e5077c5c6916fc975e
+      BOOTSTRAP_RPMDB_SHA256: 5252f1c95cc79e50615685cc79250537cb97363a9297b74a05d8e3b866b70dac
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install RPM, metadata, signature, and runtime build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg curl unzip jq python3-rpm build-essential \
+            libtalloc-dev pkg-config xz-utils libarchive-tools
+          python3 -m unittest tests.test_mkrepo_richdeps -v
+      - name: Download and authenticate immutable stage and revision-5 evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/dnf-x86-717"
+          mkdir -p "$work"
+          gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${STAGE_ARTIFACT_ID}/zip" > "$work/stage.zip"
+          echo "$STAGE_WRAPPER_SHA256  $work/stage.zip" | sha256sum --check
+          gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${REV5_ARTIFACT_ID}/zip" > "$work/rev5-evidence.zip"
+          echo "$REV5_WRAPPER_SHA256  $work/rev5-evidence.zip" | sha256sum --check
+          mkdir -p "$work/stage" "$work/rev5-evidence"
+          unzip -q "$work/stage.zip" -d "$work/stage"
+          unzip -q "$work/rev5-evidence.zip" -d "$work/rev5-evidence"
+          stage="$work/stage"
+          manifest="$stage/source-manifest-signed.json"
+          signature="$stage/source-manifest-signed.json.asc"
+          stage_key="$stage/x86-catalog-public.asc"
+          test -s "$manifest" && test -s "$signature" && test -s "$stage_key"
+          echo "$STAGE_MANIFEST_SHA256  $manifest" | sha256sum --check
+          key_home="$work/stage-gpg"
+          install -d -m 700 "$key_home"
+          GNUPGHOME="$key_home" gpg --batch --import "$stage_key"
+          GNUPGHOME="$key_home" gpg --batch --with-colons --show-keys "$stage_key" \
+            | awk -F: '$1=="fpr" {print $10; exit}' | grep -Fx "$STAGE_SIGNER_FPR"
+          GNUPGHOME="$key_home" gpg --batch --verify "$signature" "$manifest"
+          (cd "$stage" && sha256sum --check SHA256SUMS)
+          rev5_key="$work/rev5-evidence/rpm-rev5-fixture/repo/public.asc"
+          rev5_rpm="$work/rev5-evidence/rpm-rev5-fixture/repo/rpm-4.18.1-5.x86_64.rpm"
+          test -s "$rev5_key" && test -s "$rev5_rpm"
+          echo "$REV5_RPM_SHA256  $rev5_rpm" | sha256sum --check
+          rev5_fpr="$(gpg --batch --with-colons --show-keys "$rev5_key" | awk -F: '$1=="fpr" {print $10; exit}')"
+          test "$rev5_fpr" = "$REV5_SIGNER_FPR"
+          printf '%s\n' "$work" > "$RUNNER_TEMP/dnf-x86-717-workdir"
+      - name: Verify signed RPM inputs and regenerate all ten repository metadata trees
+        run: |
+          set -euo pipefail
+          work="$(cat "$RUNNER_TEMP/dnf-x86-717-workdir")"
+          stage="$work/stage"
+          stage_key="$stage/x86-catalog-public.asc"
+          rev5_key="$work/rev5-evidence/rpm-rev5-fixture/repo/public.asc"
+          rev5_rpm="$work/rev5-evidence/rpm-rev5-fixture/repo/rpm-4.18.1-5.x86_64.rpm"
+          hostdb="$work/host-rpmdb"
+          install -d -m 700 "$hostdb"
+          rpm --dbpath "$hostdb" --initdb
+          rpm --dbpath "$hostdb" --import "$stage_key"
+          rpm --dbpath "$hostdb" --import "$rev5_key"
+          mapfile -d '' rpms < <(find "$stage" -type f -name '*.rpm' -print0 | sort -z)
+          test "${#rpms[@]}" -eq 717
+          for rpm_file in "${rpms[@]}"; do rpm --dbpath "$hostdb" -K "$rpm_file"; done \
+            | tee "$work/stage-rpm-signatures.txt"
+          test "$(wc -l < "$work/stage-rpm-signatures.txt")" -eq 717
+          rpm --dbpath "$hostdb" -K "$rev5_rpm" | tee "$work/rev5-rpm-signature.txt"
+          grep -F 'digests signatures OK' "$work/rev5-rpm-signature.txt"
+          repo="$work/rebuilt-repos"
+          mkdir -p "$repo"
+          lane="$(find "$stage" -maxdepth 1 -type d -name 'lane-x86_64-*' -print -quit)"
+          test -n "$lane"
+          mapfile -t source_dirs < <(find "$lane" -mindepth 1 -maxdepth 1 -type d -name 'termux-*' | sort)
+          test "${#source_dirs[@]}" -eq 10
+          for src in "${source_dirs[@]}"; do
+            name="$(basename "$src")"
+            cp -a "$src" "$repo/$name"
+            rm -rf "$repo/$name/repodata"
+          done
+          mkdir -p "$repo/qualification-stack"
+          cp "$rev5_rpm" "$repo/qualification-stack/"
+          mapfile -d '' probe_rpms < <(find "$work/rev5-evidence/rpm-rev5-fixture/repo" -maxdepth 1 -type f -name 'dnf-scriptlet-probe-*.rpm' -print0 | sort -z)
+          test "${#probe_rpms[@]}" -eq 2
+          cp "${probe_rpms[@]}" "$repo/qualification-stack/"
+          for rpm_file in "${probe_rpms[@]}"; do
+            rpm --dbpath "$hostdb" -K "$rpm_file" | tee -a "$work/scriptlet-fixture-rpm-signatures.txt"
+          done
+          test "$(wc -l < "$work/scriptlet-fixture-rpm-signatures.txt")" -eq 2
+          export GNUPGHOME="$work/repomd-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'DNF x86 stage metadata qualification <fixture@invalid>' rsa3072 sign 1d
+          repomd_fpr="$(gpg --batch --with-colons --list-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$repomd_fpr"
+          gpg --batch --armor --export "$repomd_fpr" > "$work/repomd-public.asc"
+          cat "$stage_key" "$rev5_key" "$work/repomd-public.asc" > "$work/combined-public.asc"
+          top="$work/rpmbuild"
+          mkdir -p "$top/SPECS" "$top/SOURCES" "$top/BUILD" "$top/BUILDROOT" "$top/RPMS" "$top/SRPMS"
+          cat > "$top/SPECS/dnf-rich-provider-generic.spec" <<'SPEC'
+          Name: dnf-rich-provider-generic
+          Version: 1
+          Release: 1
+          Summary: Qualification fixture for RPM rich dependency resolution
+          License: Public Domain
+          BuildArch: noarch
+          %description
+          Disposable fixture providing one side of a rich OR dependency.
+          %install
+          mkdir -p %{buildroot}%{_datadir}/dnf-rich-qualification
+          printf 'generic-provider\n' > %{buildroot}%{_datadir}/dnf-rich-qualification/provider
+          %files
+          %{_datadir}/dnf-rich-qualification/provider
+          SPEC
+          cat > "$top/SPECS/dnf-rich-consumer.spec" <<'SPEC'
+          Name: dnf-rich-consumer
+          Version: 1
+          Release: 1
+          Summary: Qualification fixture requiring a rich OR dependency
+          License: Public Domain
+          BuildArch: noarch
+          Requires: (dnf-rich-provider-generic or dnf-rich-provider-platform)
+          %description
+          Disposable fixture whose dependency must remain one RPM rich expression.
+          %install
+          mkdir -p %{buildroot}%{_datadir}/dnf-rich-qualification
+          printf 'rich-consumer\n' > %{buildroot}%{_datadir}/dnf-rich-qualification/consumer
+          %files
+          %{_datadir}/dnf-rich-qualification/consumer
+          SPEC
+          rpmbuild --define "_topdir $top" -bb "$top/SPECS/dnf-rich-provider-generic.spec"
+          rpmbuild --define "_topdir $top" -bb "$top/SPECS/dnf-rich-consumer.spec"
+          mapfile -d '' rich_rpms < <(find "$top/RPMS/noarch" -maxdepth 1 -type f -name '*.rpm' -print0 | sort -z)
+          test "${#rich_rpms[@]}" -eq 2
+          cp "${rich_rpms[@]}" "$repo/qualification-stack/"
+          printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
+            "$repomd_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+          rpm --dbpath "$hostdb" --import "$work/repomd-public.asc"
+          printf '%s\0' "${rich_rpms[@]}" | xargs -0 -r rpm --addsign
+          for rpm_file in "${rich_rpms[@]}"; do rpm --dbpath "$hostdb" -K "$rpm_file"; done \
+            | tee "$work/rich-fixture-rpm-signatures.txt"
+          test "$(wc -l < "$work/rich-fixture-rpm-signatures.txt")" -eq 2
+          for source in "$repo"/termux-* "$repo/qualification-stack"; do
+            bash scripts/mkrepo.sh "$source" | tee -a "$work/rebuilt-repos.log"
+            gpg --batch --yes --armor --detach-sign --local-user "$repomd_fpr" \
+              --output "$source/repodata/repomd.xml.asc" "$source/repodata/repomd.xml"
+            gpg --batch --verify "$source/repodata/repomd.xml.asc" "$source/repodata/repomd.xml"
+          done
+          python3 - "$repo" <<'PY'
+          import gzip, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          ns={'r':'http://linux.duke.edu/metadata/repo','c':'http://linux.duke.edu/metadata/common','rpm':'http://linux.duke.edu/metadata/rpm'}
+          rich=[]; repos=0; count=0
+          for repomd in sorted(root.glob('termux-*/repodata/repomd.xml')):
+              repos+=1
+              meta=ET.parse(repomd).getroot()
+              primary=next((x.find('r:location',ns).attrib['href'] for x in meta.findall('r:data',ns) if x.attrib.get('type')=='primary'),None)
+              if not primary: raise SystemExit(f'primary missing for {repomd}')
+              path=repomd.parent.parent/primary
+              with gzip.open(path,'rb') as stream: tree=ET.parse(stream).getroot()
+              for pkg in tree.findall('c:package',ns):
+                  count+=1
+                  fmt=pkg.find('c:format',ns)
+                  reqs=fmt.find('rpm:requires',ns) if fmt is not None else None
+                  if reqs is None: continue
+                  for ent in reqs.findall('rpm:entry',ns):
+                      name=ent.attrib.get('name','')
+                      if name.startswith('('): rich.append((pkg.findtext('c:name',namespaces=ns),name))
+          stack=ET.parse(root/'qualification-stack/repodata/repomd.xml').getroot()
+          stack_primary=next(x.find('r:location',ns).attrib['href'] for x in stack.findall('r:data',ns) if x.attrib.get('type')=='primary')
+          with gzip.open(root/'qualification-stack'/stack_primary,'rb') as stream: stack_tree=ET.parse(stream).getroot()
+          fixture=[]
+          for pkg in stack_tree.findall('c:package',ns):
+              fmt=pkg.find('c:format',ns); reqs=fmt.find('rpm:requires',ns) if fmt is not None else None
+              for ent in reqs.findall('rpm:entry',ns) if reqs is not None else []:
+                  name=ent.attrib.get('name','')
+                  if name.startswith('('): fixture.append((pkg.findtext('c:name',namespaces=ns),name))
+          if repos!=10 or count!=717: raise SystemExit(f'expected ten repos/717 packages, got {repos}/{count}')
+          print(f'regenerated stage repositories={repos} packages={count} rich_dependencies={len(rich)}')
+          print(f'qualification repository rich_dependencies={len(fixture)}')
+          if rich: print('stage rich requirements: '+repr(rich))
+          if fixture: print('fixture rich requirements: '+repr(fixture))
+          expected=('dnf-rich-consumer','(dnf-rich-provider-generic or dnf-rich-provider-platform)')
+          if expected not in fixture: raise SystemExit(f'RPM-MD lost exact rich expression: {expected!r}')
+          PY
+          printf '%s\n' "$repomd_fpr" > "$work/repomd-signer-fingerprint.txt"
+          evidence="$work/evidence"
+          mkdir -p "$evidence/qualification-stack"
+          cp "$stage/source-manifest-signed.json" "$stage/source-manifest-signed.json.asc" \
+            "$stage/x86-catalog-public.asc" "$stage/SHA256SUMS" "$evidence/"
+          cp "$rev5_rpm" "$rev5_key" "$evidence/qualification-stack/"
+          cp "$repo/qualification-stack/"*.rpm "$evidence/qualification-stack/"
+          cp "$work/repomd-public.asc" "$work/combined-public.asc" \
+            "$work/repomd-signer-fingerprint.txt" "$evidence/qualification-stack/"
+          cp -a "$repo"/termux-*/repodata "$evidence/"
+          cp -a "$repo/qualification-stack/repodata" "$evidence/qualification-stack/"
+          cp "$work/stage-rpm-signatures.txt" "$work/rev5-rpm-signature.txt" \
+            "$work/scriptlet-fixture-rpm-signatures.txt" "$work/rich-fixture-rpm-signatures.txt" \
+            "$work/rebuilt-repos.log" "$evidence/"
+      - name: Download and verify exact x86 Bionic bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$(cat "$RUNNER_TEMP/dnf-x86-717-workdir")"
+          gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${BOOTSTRAP_ARTIFACT_ID}/zip" > "$work/bootstrap-wrapper.zip"
+          echo "$BOOTSTRAP_WRAPPER_SHA256  $work/bootstrap-wrapper.zip" | sha256sum --check
+          mkdir -p "$work/bootstrap-wrapper"
+          unzip -q "$work/bootstrap-wrapper.zip" -d "$work/bootstrap-wrapper"
+          archive="$(find "$work/bootstrap-wrapper" -type f -name bootstrap-x86_64.zip -print -quit)"
+          test -n "$archive"
+          echo "$BOOTSTRAP_INNER_SHA256  $archive" | sha256sum --check
+          cp "$archive" "$work/bootstrap-x86_64.zip"
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/proot-termux
+          ref: 0317fa618432d7350f2f2d7a4bc941144cde5643
+          path: proot-termux
+      - name: Run exact x86 Bionic DNF stage and scriptlet transaction
+        run: |
+          set -euo pipefail
+          work="$(cat "$RUNNER_TEMP/dnf-x86-717-workdir")"
+          runtime="$GITHUB_WORKSPACE/proot-termux/termux-runtime/termux"
+          TMPDIR="$RUNNER_TEMP" bash proot-termux/proot/scripts/build-native.sh --skip-package
+          bash proot-termux/termux-runtime/build.sh
+          store="$RUNNER_TEMP/dnf-x86-717-runtime"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch x86_64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unzip -oq "$work/bootstrap-x86_64.zip" -d "$prefix"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
+            | tee "$work/symlink-restore.txt"
+          rm -f "$prefix/SYMLINKS.txt"
+          echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
+          mkdir -p "$prefix/tmp/dnf-x86-717"
+          cp -a "$work/rebuilt-repos/". "$prefix/tmp/dnf-x86-717/"
+          cp "$work/combined-public.asc" "$prefix/tmp/dnf-x86-717/public.asc"
+          repo_ids=""
+          for source in "$work/rebuilt-repos"/termux-* "$work/rebuilt-repos/qualification-stack"; do
+            id="stage-$(basename "$source")"
+            cat > "$prefix/etc/yum.repos.d/$id.repo" <<EOF
+          [$id]
+          name=$id signed immutable stage
+          baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-x86-717/$(basename "$source")
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          skip_if_unavailable=0
+          gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-x86-717/public.asc
+          EOF
+            repo_ids="${repo_ids:+$repo_ids,}$id"
+          done
+          test -n "$repo_ids"
+          run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
+          run dnf5 --version | tee "$work/dnf5-version.txt"
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="stage-qualification-stack" \
+            repoquery --requires dnf-rich-consumer | tee "$work/rich-requires.txt"
+          grep -Fx '(dnf-rich-provider-generic or dnf-rich-provider-platform)' "$work/rich-requires.txt"
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' rpm \
+            | tee "$work/rpm-candidates.txt"
+          grep -Fx 'rpm-4.18.1-5.x86_64' "$work/rpm-candidates.txt"
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
+            repoquery --queryformat='%{name}-%{version}-%{release}.%{arch}' htop \
+            | tee "$work/stage-htop-query.txt"
+          grep -Fx 'htop-3.5.3-0.x86_64' "$work/stage-htop-query.txt"
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install rpm-4.18.1-5.x86_64 \
+            2>&1 | tee "$work/rev5-upgrade.txt"
+          run rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' rpm \
+            | tee "$work/rpm-installed.txt"
+          grep -Fx 'rpm-4.18.1-5.x86_64' "$work/rpm-installed.txt"
+          run rpm --eval '%{_install_script_path}' | tee "$work/scriptlet-path.txt"
+          grep -F '/data/data/com.termux/files/usr/bin' "$work/scriptlet-path.txt"
+          run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$work/nevra-before-fixture.txt"
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install htop \
+            2>&1 | tee "$work/htop-install.txt"
+          run htop --version | tee "$work/htop-version.txt"
+          grep -F 'htop 3.5.3' "$work/htop-version.txt"
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo last \
+            2>&1 | tee "$work/htop-undo.txt"
+          run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$work/nevra-after-htop.txt"
+          diff -u "$work/nevra-before-fixture.txt" "$work/nevra-after-htop.txt"
+          run rpm --verifydb
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="stage-qualification-stack" \
+            install dnf-rich-consumer 2>&1 | tee "$work/rich-install.txt"
+          run rpm -q dnf-rich-provider-generic dnf-rich-consumer | tee "$work/rich-installed.txt"
+          if run rpm -q dnf-rich-provider-platform; then
+            echo 'Unexpected alternate provider selected'; exit 1
+          fi
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="stage-qualification-stack" \
+            history undo last 2>&1 | tee "$work/rich-undo.txt"
+          run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$work/nevra-after-rich.txt"
+          diff -u "$work/nevra-before-fixture.txt" "$work/nevra-after-rich.txt"
+          run rpm --verifydb
+          run sh -c 'test ! -e /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper && test ! -L /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper && test ! -e /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check && test ! -L /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check && test ! -e /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report && test ! -L /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report'
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" \
+            install dnf-scriptlet-probe-consumer \
+            2>&1 | tee "$work/scriptlet-fixture-install.txt"
+          run rpm -q dnf-scriptlet-probe-provider dnf-scriptlet-probe-consumer \
+            | tee "$work/scriptlet-fixture-installed.txt"
+          run cat /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report \
+            | tee "$work/scriptlet-report.txt"
+          grep -Fx 'scriptlet-path=/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$work/scriptlet-report.txt"
+          grep -Fx 'bare-helper=/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper' "$work/scriptlet-report.txt"
+          grep -Fx 'trigger-path=/data/data/com.termux/files/usr/bin:/sbin:/bin:/usr/sbin:/usr/bin:/usr/X11R6/bin' "$work/scriptlet-report.txt"
+          grep -Fx 'trigger-helper=/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper' "$work/scriptlet-report.txt"
+          test "$(grep -c '^helper-executed$' "$work/scriptlet-report.txt")" -ge 2
+          run sha256sum /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper \
+            /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check | tee "$work/scriptlet-payload-sha256.txt"
+          grep -F '3759265198128de03465c177e55d24114ad45746335ecec5b10ae08536853958  /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper' "$work/scriptlet-payload-sha256.txt"
+          grep -F 'e80b71cd14d3cbd65f4173abcbfcf01a545dbca32a72d575108b553a648cc96f  /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check' "$work/scriptlet-payload-sha256.txt"
+          run stat -c '%u:%g:%a:%s:%n' /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper \
+            /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check | tee "$work/scriptlet-payload-stat.txt"
+          grep -E '^[0-9]+:[0-9]+:755:.*:/data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper$' "$work/scriptlet-payload-stat.txt"
+          grep -E '^[0-9]+:[0-9]+:640:.*:/data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check$' "$work/scriptlet-payload-stat.txt"
+          run rpm --verifydb
+          run dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo last \
+            2>&1 | tee "$work/scriptlet-fixture-undo.txt"
+          run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$work/nevra-after-fixture.txt"
+          diff -u "$work/nevra-before-fixture.txt" "$work/nevra-after-fixture.txt"
+          run sh -c 'test ! -e /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper && test ! -L /data/data/com.termux/files/usr/bin/dnf-scriptlet-probe-helper && test ! -e /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check && test ! -L /data/data/com.termux/files/usr/tmp/dnf-scriptlet-owner-check'
+          run rm -f /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report
+          run sh -c 'test ! -e /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report && test ! -L /data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe-report'
+          set +e
+          run rpm -q dnf-scriptlet-probe-provider dnf-scriptlet-probe-consumer \
+            > "$work/scriptlet-fixture-absent.txt" 2>&1
+          absence_status=$?
+          set -e
+          test "$absence_status" -ne 0
+          run rpm --verifydb
+          echo 'PASS: revision-5 RPM installed through DNF; regenerated rich metadata selected the generic provider; both fixture transactions undid to the same normalized inventory.'
+      - name: Upload qualification evidence even when runtime fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-x86-717-metadata-runtime-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/dnf-x86-717/*.txt
+            ${{ runner.temp }}/dnf-x86-717/evidence/
+          if-no-files-found: warn
+          retention-days: 90
