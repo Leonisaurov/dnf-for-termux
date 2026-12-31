@@ -24,6 +24,15 @@ class ScriptletLogTests(unittest.TestCase):
             log.write_text("Finished %post scriptlet\nupdate-mime-database: command not found\n")
             self.assertEqual(len(check([log])), 1)
 
+    def test_rpm_python_file_lookup_exception_is_not_hidden(self):
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root) / "python-helper.txt"
+            log.write_text(
+                "Finished %post scriptlet\n"
+                "Exception: cannot get content of python-yt-dlp from RPM: not installed\n"
+            )
+            self.assertEqual(len(check([log])), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

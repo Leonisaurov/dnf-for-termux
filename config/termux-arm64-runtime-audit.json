@@ -4,6 +4,6 @@
   "max_packages": 240,
   "max_deb_bytes": 1073741824,
   "packages": {"termux-x11": ["xdg-utils"]},
-  "bootstrap_roots": {"termux-main": ["python-yt-dlp", "netcat-openbsd", "at-spi2-core", "dpkg"]},
+  "bootstrap_roots": {"termux-main": ["python-yt-dlp", "netcat-openbsd", "at-spi2-core", "dpkg", "python-pip"]},
   "inventory_sources": ["termux-main"]
 }

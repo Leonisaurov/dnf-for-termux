@@ -36,10 +36,12 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y rpm gpg dpkg file gzip zip unzip jq curl ca-certificates \
-            python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools createrepo-c
+            python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools createrepo-c patch
           pkg-config --modversion talloc
           python3 -m unittest tests.test_dpkg_maintainer_audit -v
           python3 -m unittest tests.test_deb_rpm_file_conflicts -v
+          python3 -m unittest tests.test_termux_python_file_list_patch -v
+          python3 -m unittest tests.test_rpm_scriptlet_logs -v
       - name: Convert signed ARM64 closure and audit DEB scripts
         run: |
           set -euo pipefail
@@ -84,7 +86,8 @@ jobs:
           assert m['arch']=='aarch64'
           assert {'termux-main','termux-x11'} <= set(m['verified_sources'])
           expected={'python-yt-dlp':'termux-main','netcat-openbsd':'termux-main',
-                    'at-spi2-core':'termux-main','dpkg':'termux-main','xdg-utils':'termux-x11'}
+                    'at-spi2-core':'termux-main','dpkg':'termux-main','python-pip':'termux-main',
+                    'xdg-utils':'termux-x11'}
           rows={}
           for name,source in expected.items():
               found=[r for r in m['packages'] if r['name']==name and r['source']==source]
@@ -232,6 +235,13 @@ jobs:
           rm -f "$prefix/SYMLINKS.txt"
           test -x "$rootfs/system/bin/linker64"
           printf '%s  %s\n' "$BOOTSTRAP_RPMDB_SHA256" "$prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum -c -
+          helper="$prefix/lib/python3.14/debpython/files.py"
+          printf '5221d5ab1fa1b3657ae0881a9818e0e0eea6dd20c44fbb460fa8a2e2a6728d0c  %s\n' "$helper" \
+            | sha256sum -c - | tee "$RUNNER_TEMP/arm64-debpython-helper-base-hash.txt"
+          patch -s -d "$rootfs" -p1 < compat/termux-python/0001-debpython-rpm-file-list.patch
+          grep -F "rpm', '-ql'" "$helper" > "$RUNNER_TEMP/arm64-debpython-helper-rpm-query.txt"
+          sha256sum "$helper" > "$RUNNER_TEMP/arm64-debpython-helper-patched-hash.txt"
+          echo 'PASS: exact pinned debpython helper patched for dpkg-first/RPM-fallback file inventory.'
           test ! -e "$prefix/bin/yt-dlp" && test ! -e "$prefix/lib/python3.14/site-packages/yt_dlp/__init__.py"
           install -d "$prefix/var/tmp/dnf-arm64-maintainer-audit"
           cp -a "$work/out/termux-main" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
@@ -278,7 +288,7 @@ jobs:
           runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
           runtime_run dnf5 --version | tee "$RUNNER_TEMP/arm64-dnf5-version.txt"
           runtime_run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
-            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/arm64-before-mixed-manager.txt"
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/arm64-before-runtime-capability.txt"
           runtime_run sh -c 'test -x /system/bin/sh && test -x /system/bin/linker64 && ls -l /system/bin/sh /system/bin/linker64' \
             2>&1 | tee "$RUNNER_TEMP/arm64-bionic-paths-before-provider.txt"
           if runtime_run rpm -q --whatprovides /system/bin/sh > "$RUNNER_TEMP/arm64-bionic-provider-before.txt" 2>&1; then
@@ -291,14 +301,15 @@ jobs:
           runtime_run rpm -q --whatprovides /system/bin/sh \
             | tee "$RUNNER_TEMP/arm64-bionic-provider-after.txt"
           grep -F 'termux-bionic-system' "$RUNNER_TEMP/arm64-bionic-provider-after.txt"
-          bionic_history="$(runtime_run dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
-          test -n "$bionic_history"
+          runtime_run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/arm64-before-mixed-manager.txt"
           runtime_run dnf5 --assumeyes --disablerepo='*' \
-            --enablerepo=arm64-termux-main,arm64-termux-x11 install dpkg \
+            --enablerepo=arm64-termux-main,arm64-termux-x11 install dpkg python-pip \
             2>&1 | tee "$RUNNER_TEMP/arm64-dpkg-install.txt"
           dpkg_history="$(runtime_run dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
           test -n "$dpkg_history"
           runtime_run dpkg --version | tee "$RUNNER_TEMP/arm64-dpkg-version.txt"
+          runtime_run pip --version | tee "$RUNNER_TEMP/arm64-pip-version.txt"
           runtime_run rpm -qal | sort > "$RUNNER_TEMP/arm64-rpm-files-before-dpkg-fixture.txt"
           python3 scripts/check-deb-rpm-file-conflicts.py \
             --deb "$work/dnf-mixed-dpkg-fixture.deb" \
@@ -368,9 +379,6 @@ jobs:
           runtime_run dnf5 --assumeyes --disablerepo='*' \
             --enablerepo=arm64-termux-main,arm64-termux-x11 history undo "$dpkg_history" \
             2>&1 | tee "$RUNNER_TEMP/arm64-dpkg-undo.txt"
-          runtime_run dnf5 --assumeyes --disablerepo='*' \
-            --enablerepo=arm64-bionic-system history undo "$bionic_history" \
-            2>&1 | tee "$RUNNER_TEMP/arm64-bionic-provider-undo.txt"
           runtime_run rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
             | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/arm64-after-mixed-manager.txt"
           diff -u "$RUNNER_TEMP/arm64-before-mixed-manager.txt" "$RUNNER_TEMP/arm64-after-mixed-manager.txt"
@@ -398,7 +406,10 @@ jobs:
             ${{ runner.temp }}/arm64-dnf5-version.txt
             ${{ runner.temp }}/arm64-yt-dlp-*.txt
             ${{ runner.temp }}/arm64-dpkg-*.txt
+            ${{ runner.temp }}/arm64-pip-version.txt
+            ${{ runner.temp }}/arm64-before-runtime-capability.txt
             ${{ runner.temp }}/arm64-bionic-*.txt
+            ${{ runner.temp }}/arm64-debpython-helper-*.txt
             ${{ runner.temp }}/arm64-before-mixed-manager.txt
             ${{ runner.temp }}/arm64-after-mixed-manager.txt
             ${{ runner.temp }}/arm64-rpm-files-*.txt

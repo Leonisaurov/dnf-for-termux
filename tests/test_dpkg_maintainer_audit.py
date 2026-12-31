@@ -35,6 +35,7 @@ dpkg-maintscript-helper rm_conffile /etc/example
 db_get package/question
 ucf /source /target
 cpan -Ti File::MimeInfo
+pip --version
 """
         found = {item["command"]: item for item in AUDIT.findings_in(text)}
         self.assertEqual(set(found), set(AUDIT.COMMANDS))

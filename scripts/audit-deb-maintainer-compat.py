@@ -18,7 +18,7 @@ COMMANDS = {
     "update-alternatives", "py3compile", "py3clean", "ldconfig",
     "update-mime-database", "update-desktop-database", "gtk-update-icon-cache",
     "gtk-query-immodules", "glib-compile-schemas", "gdk-pixbuf-query-loaders",
-    "dpkg-divert", "dpkg-maintscript-helper", "debconf", "ucf", "cpan",
+    "dpkg-divert", "dpkg-maintscript-helper", "debconf", "ucf", "cpan", "pip",
 }
 COMMAND_ALIASES = {
     "debconf": {"debconf", "db_input", "db_go", "db_set", "db_get"},
@@ -51,6 +51,7 @@ CLASSIFICATION = {
     "debconf": ("unresolved", "Needs package-specific configuration semantics; do not stub successful answers."),
     "ucf": ("unresolved", "Needs package-specific configuration semantics; do not stub file ownership or upgrades."),
     "cpan": ("scoped-source-rewrite", "Exact xdg-utils File::MimeInfo installation is replaced by a verified offline Perl bundle; other CPAN calls remain unresolved."),
+    "pip": ("native-command-runtime-gated", "A source script may invoke pip directly; the signed python-pip package and offline scriptlet behavior must be present and verified."),
 }
 
 SCRIPT_NAMES = ("preinst", "postinst", "prerm", "postrm", "triggers")

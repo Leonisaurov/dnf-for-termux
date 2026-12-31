@@ -9,7 +9,8 @@ from pathlib import Path
 
 BAD = re.compile(
     r"(?:\b[1-9][0-9]*\s+scripts?\s+failed\b|command not found|"
-    r"\bnot found\b|No such file or directory)",
+    r"\bnot found\b|No such file or directory|"
+    r"Exception: cannot get content of [^\r\n]+ from RPM:)",
     re.IGNORECASE,
 )
 
