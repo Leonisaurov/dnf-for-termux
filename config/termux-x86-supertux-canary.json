@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "arch": "x86_64",
-  "max_packages": 160,
-  "max_deb_bytes": 536870912,
-  "packages": {"termux-x11": ["supertux", "xdg-utils"]},
+  "max_packages": 240,
+  "max_deb_bytes": 1073741824,
+  "packages": {"termux-main": ["yt-dlp"], "termux-x11": ["supertux", "xdg-utils"]},
   "bootstrap_roots": {"termux-main": ["perl", "fortune"]},
   "inventory_sources": ["termux-main"]
 }

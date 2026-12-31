@@ -17,6 +17,8 @@ on:
       - scripts/build-perl-file-mimeinfo-bundle.py
       - tests/test_xdg_mimeinfo_translation.py
       - tests/test_apt_source_canary.py
+      - scripts/audit-deb-maintainer-compat.py
+      - tests/test_dpkg_maintainer_audit.py
   workflow_dispatch:
 
 permissions:
@@ -49,6 +51,7 @@ jobs:
             createrepo-c
           python3 -m unittest tests.test_mkrepo_richdeps -v
           python3 -m unittest tests.test_xdg_mimeinfo_translation -v
+          python3 -m unittest tests.test_dpkg_maintainer_audit -v
       - name: Convert the exact signed SuperTux dependency closure
         run: |
           set -euo pipefail
@@ -70,6 +73,8 @@ jobs:
             raise SystemExit('current signed SuperTux data DEB hash differs from the pinned request')
           roots=[p for p in manifest['packages'] if p['source']=='termux-x11' and p['name']=='supertux']
           if len(roots)!=1: raise SystemExit(f'expected one SuperTux executable package, found {len(roots)}')
+          ytdlp=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']=='yt-dlp']
+          if len(ytdlp)!=1: raise SystemExit(f'expected one signed yt-dlp source package, found {len(ytdlp)}')
           providers=[p for p in manifest['packages'] if p['source']=='termux-main' and p['name']=='vulkan-loader-generic']
           if len(providers)!=1: raise SystemExit(f'expected one signed generic Vulkan loader provider, found {len(providers)}')
           provider=providers[0]
@@ -77,6 +82,7 @@ jobs:
              provider['deb_sha256']!='a3b5269a6f7298cad8e526ff952ab265c70e35934d1190fddaf15cde5b5c7cad':
             raise SystemExit(f'current signed generic Vulkan provider identity changed: {provider}')
           print(json.dumps({'package_count':manifest['package_count'],'supertux':roots[0],
+            'yt_dlp':ytdlp[0],
             'supertux_data':row,'vulkan_loader_generic':provider,'verified_source_fingerprints':{
               name:proof['key_fingerprint'] for name,proof in manifest['verified_sources'].items()}},sort_keys=True))
           PY
@@ -118,6 +124,11 @@ jobs:
             echo 'FAIL: converted xdg-utils still runs the network-oriented CPAN installer.'
             exit 1
           fi
+          python3 scripts/audit-deb-maintainer-compat.py \
+            --manifest "$work/out/source-manifest.json" \
+            --work "$work/work" \
+            --output "$work/maintainer-compat-audit.json" \
+            | tee "$work/maintainer-compat-audit-summary.txt"
       - name: Verify staged Fortune and build a local signed fixture repository
         env:
           GH_TOKEN: ${{ github.token }}
@@ -647,6 +658,42 @@ jobs:
           }
           run_order "$RUNNER_TEMP/supertux-order-a" supertux-first absent supertux vulkan-loader-generic -- fortune
           run_order "$RUNNER_TEMP/supertux-order-b" fortune-first existing fortune -- supertux vulkan-loader-generic
+          runtime_run "$store" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/yt-dlp-nevra-before.txt"
+          runtime_run "$store" sh -c 'if command -v yt-dlp >/dev/null 2>&1; then echo "yt-dlp already present in bootstrap" >&2; exit 1; fi; if python -c "import yt_dlp" >/dev/null 2>&1; then echo "yt_dlp module already present in bootstrap" >&2; exit 1; fi'
+          runtime_run "$store" dnf5 repoquery --disablerepo='*' --enablerepo="$repo_ids" \
+            --qf '%{name}-%{version}-%{release}.%{arch}' yt-dlp | tee "$RUNNER_TEMP/yt-dlp-repoquery.txt"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" install yt-dlp \
+            2>&1 | tee "$RUNNER_TEMP/yt-dlp-install.txt"
+          runtime_run "$store" sh -c '
+            unset PYTHONPATH
+            executable="$(command -v yt-dlp)"
+            test -n "$executable"
+            printf "yt-dlp path: %s\n" "$executable"
+            printf "yt-dlp shebang: "
+            head -n 1 "$executable"
+            yt-dlp --version
+            python -c "import sys, yt_dlp; print(\"python:\", sys.executable); print(\"yt_dlp:\", yt_dlp.__file__); print(\"sys.path:\", sys.path)"
+            module="$(python -c "import yt_dlp; print(yt_dlp.__file__)")"
+            rpm -qf "$executable" "$module"
+          ' 2>&1 | tee "$RUNNER_TEMP/yt-dlp-runtime.txt"
+          yt_dlp_bin="$(runtime_run "$store" sh -c 'command -v yt-dlp')"
+          yt_dlp_module="$(runtime_run "$store" python -c 'import yt_dlp; print(yt_dlp.__file__)')"
+          printf '%s\n' "$yt_dlp_bin" > "$RUNNER_TEMP/yt-dlp-entrypoint-path.txt"
+          printf '%s\n' "$yt_dlp_module" > "$RUNNER_TEMP/yt-dlp-module-path.txt"
+          runtime_run "$store" rpm -q --requires yt-dlp | tee "$RUNNER_TEMP/yt-dlp-rpm-requires.txt"
+          ytdlp_history="$(runtime_run "$store" dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {n=$1+0; if(n>max) max=n} END {print max}')"
+          test -n "$ytdlp_history"
+          runtime_run "$store" dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" history undo "$ytdlp_history" \
+            2>&1 | tee "$RUNNER_TEMP/yt-dlp-undo.txt"
+          runtime_run "$store" rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/yt-dlp-nevra-after-undo.txt"
+          diff -u "$RUNNER_TEMP/yt-dlp-nevra-before.txt" "$RUNNER_TEMP/yt-dlp-nevra-after-undo.txt"
+          runtime_run "$store" sh -c 'test ! -e "$1" && test ! -L "$1" && test ! -e "$2" && test ! -L "$2"' \
+            sh "$yt_dlp_bin" "$yt_dlp_module"
+          echo 'PASS: yt-dlp entrypoint and module payload paths are absent after DNF history undo.' \
+            | tee "$RUNNER_TEMP/yt-dlp-files-after-undo.txt"
+          echo 'PASS: signed yt-dlp installed and ran with default Termux Python search paths; DNF history undo restored NEVRAs and removed its unowned entrypoints.'
           python3 -m unittest tests.test_rpm_scriptlet_logs -v
           transaction_logs=("$RUNNER_TEMP/supertux-install.txt" "$RUNNER_TEMP/supertux-undo.txt")
           for pattern in '*-first-install.txt' '*-second-install.txt' '*-undo-first.txt' '*-undo-second.txt'; do
@@ -665,6 +712,9 @@ jobs:
             ${{ runner.temp }}/supertux/source-manifest.json.asc
             ${{ runner.temp }}/supertux/perl-bundle-rpm-sha256.txt
             ${{ runner.temp }}/supertux/rev5-rpm-signature.txt
+            ${{ runner.temp }}/supertux/maintainer-compat-audit.json
+            ${{ runner.temp }}/supertux/maintainer-compat-audit-summary.txt
+            ${{ runner.temp }}/yt-dlp-*.txt
             ${{ runner.temp }}/supertux/rpm-signatures.txt
             ${{ runner.temp }}/supertux/share-games-mode-preflight.txt
             ${{ runner.temp }}/supertux/coinstall-*
