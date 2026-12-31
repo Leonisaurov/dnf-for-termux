@@ -8,6 +8,7 @@ on:
       - qualify/x86-supertux-parent-policy-2026-12-31
     paths:
       - .github/workflows/dnf-x86-supertux-qualification.yml
+      - compat/termux-python/0001-debpython-rpm-file-list.patch
       - config/termux-x86-supertux-canary.json
       - config/termux-x86-supertux-shared-directory-policy.json
       - config/perl-file-mimeinfo-bundle.json
@@ -317,6 +318,16 @@ jobs:
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix" \
             | tee "$RUNNER_TEMP/supertux-symlink-restore.txt"
           rm -f "$prefix/SYMLINKS.txt"
+          helper="$prefix/lib/python3.14/debpython/files.py"
+          echo '5221d5ab1fa1b3657ae0881a9818e0e0eea6dd20c44fbb460fa8a2e2a6728d0c  '"$helper" | sha256sum --check
+          patch -s -d "$store/rootfs" -p1 < compat/termux-python/0001-debpython-rpm-file-list.patch
+          python3 - "$helper" <<'PY'
+          import hashlib,sys
+          digest=hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()
+          print('patched debpython.files.py sha256='+digest)
+          if digest != 'c9d7ec79d671bb177f9f5858ec0db16e625dc9adddc23e5e567e22d0fca03efb':
+            raise SystemExit('unexpected patched Termux Python helper digest')
+          PY
           test -L "$prefix/lib/liblua5.4.so.5.4"
           test -s "$prefix/var/lib/rpm/rpmdb.sqlite"
           echo "$BOOTSTRAP_RPMDB_SHA256  $prefix/var/lib/rpm/rpmdb.sqlite" | sha256sum --check
