@@ -164,8 +164,10 @@ jobs:
           printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
             "$repomd_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
           rpm --dbpath "$hostdb" --import "$work/repomd-public.asc"
-          printf '%s\0' "${rich_rpms[@]}" | xargs -0 -r rpm --addsign
-          for rpm_file in "${rich_rpms[@]}"; do rpm --dbpath "$hostdb" -K "$rpm_file"; done \
+          mapfile -d '' rich_repo_rpms < <(find "$repo/qualification-stack" -maxdepth 1 -type f -name 'dnf-rich-*.rpm' -print0 | sort -z)
+          test "${#rich_repo_rpms[@]}" -eq 2
+          printf '%s\0' "${rich_repo_rpms[@]}" | xargs -0 -r rpm --addsign
+          for rpm_file in "${rich_repo_rpms[@]}"; do rpm --dbpath "$hostdb" -K "$rpm_file"; done \
             | tee "$work/rich-fixture-rpm-signatures.txt"
           test "$(wc -l < "$work/rich-fixture-rpm-signatures.txt")" -eq 2
           for source in "$repo"/termux-* "$repo/qualification-stack"; do
