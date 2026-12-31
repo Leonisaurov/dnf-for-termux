@@ -297,7 +297,7 @@ jobs:
               lifecycle_failures=$((lifecycle_failures+1))
             fi
             shared_run "$case_store" rpm -qf "$shared_path" | tee "$work/$label-owners-one.txt"
-            if ! grep -Fxq "dnf-shared-parent-$second_name-1.0-1.noarch" "$work/$label-owners-one.txt"; then
+            if ! grep -Fxq "$second_name-1.0-1.noarch" "$work/$label-owners-one.txt"; then
               echo "FAIL: $label did not leave the expected owner after the first erase."
               lifecycle_failures=$((lifecycle_failures+1))
             fi
@@ -311,8 +311,8 @@ jobs:
               lifecycle_failures=$((lifecycle_failures+1))
             fi
           }
-          run_shared_owner_order shared-a-first shared-a.rpm a shared-b.rpm b
-          run_shared_owner_order shared-b-first shared-b.rpm b shared-a.rpm a
+          run_shared_owner_order shared-a-first shared-a.rpm dnf-shared-parent-a shared-b.rpm dnf-shared-parent-b
+          run_shared_owner_order shared-b-first shared-b.rpm dnf-shared-parent-b shared-a.rpm dnf-shared-parent-a
           existing_empty="$RUNNER_TEMP/shared-existing-empty-store"
           cp -a "$store" "$existing_empty"
           shared_run "$existing_empty" sh -c 'mkdir -m 0711 /data/data/com.termux/files/usr/share/games; stat -c "%F %a %u:%g" /data/data/com.termux/files/usr/share/games' \
