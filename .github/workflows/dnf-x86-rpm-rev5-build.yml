@@ -224,18 +224,17 @@ jobs:
           # DNF5/librepo's supported cold repository-key path reports the first
           # signature miss while importing the pinned public key; refresh after
           # that trust decision and require a clean second verification.
-          cold_cache=/data/data/com.termux/files/usr/tmp/dnf-scriptlet-probe/dnf-cache
-          runtime_run dnf5 --assumeyes --setopt="cachedir=$cold_cache" \
+          runtime_run dnf5 --assumeyes \
             --disablerepo='*' --enablerepo=dnf-scriptlet-probe makecache \
             2>&1 | tee "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
           grep -F 'Bad GPG signature' "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
           grep -F "Fingerprint: $key_fpr" "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
           grep -F 'The key was successfully imported.' "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
           grep -F 'Metadata cache created.' "$RUNNER_TEMP/rpm-rev5-cold-key-first-contact.txt"
-          runtime_run dnf5 --setopt="cachedir=$cold_cache" --disablerepo='*' \
+          runtime_run dnf5 --disablerepo='*' \
             --enablerepo=dnf-scriptlet-probe clean metadata \
             2>&1 | tee "$RUNNER_TEMP/rpm-rev5-cold-key-clean.txt"
-          runtime_run dnf5 --assumeyes --setopt="cachedir=$cold_cache" \
+          runtime_run dnf5 --assumeyes \
             --disablerepo='*' --enablerepo=dnf-scriptlet-probe makecache \
             2>&1 | tee "$RUNNER_TEMP/rpm-rev5-cold-key-followup.txt"
           if grep -F 'Bad GPG signature' "$RUNNER_TEMP/rpm-rev5-cold-key-followup.txt"; then
