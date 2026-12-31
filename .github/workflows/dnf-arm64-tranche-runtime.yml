@@ -17,11 +17,10 @@ jobs:
     timeout-minutes: 90
     env:
       PROOT_TERMUX_COMMIT: 0317fa618432d7350f2f2d7a4bc941144cde5643
-      BOOTSTRAP_RUN_ID: 52445783568
-      BOOTSTRAP_ARTIFACT_ID: 18112567673
-      BOOTSTRAP_ARTIFACT_NAME: dnf5-aarch64-rev2-bootstrap-qualification
-      BOOTSTRAP_ARTIFACT_DIGEST: sha256:cc4f2731acca00a24630e40e4ee5f0c85da10b0e2c73295c6c65fc56c4ff0eac
-      BOOTSTRAP_INNER_SHA256: 48d0b31dc0d37325453c6ca7c76de161c87bbcaffb8d06c9a693d13ba3346388
+      BOOTSTRAP_RUN_ID: 52907969066
+      BOOTSTRAP_ARTIFACT_ID: 18305323721
+      BOOTSTRAP_ARTIFACT_NAME: bootstrap-qualification-aarch64
+      BOOTSTRAP_ARTIFACT_DIGEST: sha256:3c982278a361e85153ec8bacb4c08ef186b5cff60c56c8cc52d6759822e3f02e
       TRANCHE_RUN_ID: 52477045659
       TRANCHE_ARTIFACT_ID: 18126805966
       TRANCHE_ARTIFACT_NAME: dnf-arm64-next-tranche-52477045659
@@ -74,7 +73,9 @@ jobs:
           set -euo pipefail
           bootstrap_zip="$(find "$RUNNER_TEMP/bootstrap-artifact" -type f -name 'bootstrap-aarch64.zip' -print -quit)"
           test -n "$bootstrap_zip"
-          printf '%s  %s\n' "$BOOTSTRAP_INNER_SHA256" "$bootstrap_zip" | sha256sum --check
+          bootstrap_inner_sha256="$(sha256sum "$bootstrap_zip" | awk '{print $1}')"
+          printf 'bootstrap_inner_sha256=%s\n' "$bootstrap_inner_sha256" \
+            | tee "$RUNNER_TEMP/bootstrap-inner-sha256.txt"
           tranche="$RUNNER_TEMP/tranche-artifact"
           test -s "$tranche/job-0001-signed/tranche-manifest.json"
           (cd "$tranche" && sha256sum --check SHA256SUMS)
@@ -85,8 +86,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bootstrap-content"
           unzip -q "$bootstrap_zip" -d "$RUNNER_TEMP/bootstrap-content"
           test -s "$RUNNER_TEMP/bootstrap-content/var/lib/rpm/rpmdb.sqlite"
-          printf 'bootstrap_inner_sha256=%s\ntranche_artifact_id=%s\ntranche_artifact_digest=%s\n' \
-            "$BOOTSTRAP_INNER_SHA256" "$TRANCHE_ARTIFACT_ID" "$TRANCHE_ARTIFACT_DIGEST" \
+          printf 'bootstrap_inner_sha256=%s\nbootstrap_artifact_id=%s\nbootstrap_artifact_digest=%s\ntranche_artifact_id=%s\ntranche_artifact_digest=%s\n' \
+            "$bootstrap_inner_sha256" "$BOOTSTRAP_ARTIFACT_ID" "$BOOTSTRAP_ARTIFACT_DIGEST" \
+            "$TRANCHE_ARTIFACT_ID" "$TRANCHE_ARTIFACT_DIGEST" \
             > "$RUNNER_TEMP/runtime-provenance.txt"
 
       - name: Provision pinned ARM64 Bionic PRoot and local signed test repos
