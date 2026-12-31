@@ -96,8 +96,8 @@ jobs:
           /data/data/com.termux/files/usr/share/games/$shared_name.txt
           %pre -p /system/bin/sh
           for path in /data/data/com.termux/files/usr/share /data/data/com.termux/files/usr/share/games; do
-            if [ -L "$path" ]; then echo "refusing symlink directory component: $path" >&2; exit 1; fi
-            if [ -e "$path" ] && [ ! -d "$path" ]; then echo "refusing non-directory component: $path" >&2; exit 1; fi
+            if [ -L "\$path" ]; then echo "refusing symlink directory component: \$path" >&2; exit 1; fi
+            if [ -e "\$path" ] && [ ! -d "\$path" ]; then echo "refusing non-directory component: \$path" >&2; exit 1; fi
           done
           EOF
             rpmbuild --define "_topdir $work/rpmbuild" -bb "$work/rpmbuild/SPECS/$shared_name.spec"
