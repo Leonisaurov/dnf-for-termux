@@ -268,8 +268,8 @@ jobs:
             fi
           done < "$RUNNER_TEMP/rpm-rev5-candidate-paths.txt"
           set +e
-          runtime_run dnf5 repoquery --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
-            --qf '%{name}-%{version}-%{release}.%{arch}' rpm \
+          runtime_run dnf5 repoquery --available --disablerepo='*' --enablerepo=dnf-scriptlet-probe \
+            --qf '%{name}-%{version}-%{release}.%{arch}\n' rpm \
             | tee "$RUNNER_TEMP/rpm-rev5-repo-candidates.txt"
           set -e
           grep -Fx 'rpm-4.18.1-5.x86_64' "$RUNNER_TEMP/rpm-rev5-repo-candidates.txt"
@@ -283,7 +283,12 @@ jobs:
           if [ "$plan_status" -gt 1 ]; then echo 'DNF solver/preflight failed'; exit "$plan_status"; fi
           grep -q 'Transaction Summary' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
           grep -q '4.18.1-5' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
-          grep -Eiq 'Upgrade[[:space:]]+1 Package' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          grep -Eiq 'Upgrading:[[:space:]]+1 package' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          grep -Eiq 'Replacing:[[:space:]]+1 package' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          grep -E '^[[:space:]]+rpm[[:space:]]+x86_64[[:space:]]+0:4\.18\.1-5[[:space:]]+dnf-scriptlet-probe[[:space:]]' \
+            "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
+          grep -E '^[[:space:]]+replacing rpm[[:space:]]+x86_64[[:space:]]+0:4\.18\.1-4[[:space:]]' \
+            "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"
           if grep -Eiq 'Installing:|Install[[:space:]]+[1-9]|Downgrading:|Reinstalling:' "$RUNNER_TEMP/rpm-rev5-transaction-plan.txt"; then
             echo 'refusing plan with additional install, downgrade, or reinstall actions'; exit 1
           fi
