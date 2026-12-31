@@ -197,6 +197,8 @@ jobs:
           cp -a "$work/out/termux-main" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp -a "$work/out/termux-x11" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           cp "$work/public.asc" "$prefix/var/tmp/dnf-arm64-maintainer-audit/public.asc"
+          cp "$work/dnf-mixed-dpkg-fixture.deb" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
+          cp "$work/dnf-mixed-collision-fixture.deb" "$prefix/var/tmp/dnf-arm64-maintainer-audit/"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             rpm --import /data/data/com.termux/files/usr/var/tmp/dnf-arm64-maintainer-audit/public.asc
           cat > "$prefix/etc/yum.repos.d/arm64-termux-main.repo" <<'EOF'
