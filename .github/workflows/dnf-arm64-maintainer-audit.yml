@@ -18,32 +18,18 @@ permissions:
   actions: read
   contents: read
 jobs:
-  arm64-bionic-scriptlet-audit:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 75
-    env:
-      PROOT_TERMUX_COMMIT: 0317fa618432d7350f2f2d7a4bc941144cde5643
-      BOOTSTRAP_RUN_ID: '52445783568'
-      BOOTSTRAP_ARTIFACT_ID: '18112567673'
-      BOOTSTRAP_ARTIFACT_NAME: dnf5-aarch64-rev2-bootstrap-qualification
-      BOOTSTRAP_WRAPPER_SHA256: cc4f2731acca00a24630e40e4ee5f0c85da10b0e2c73295c6c65fc56c4ff0eac
-      BOOTSTRAP_INNER_SHA256: 48d0b31dc0d37325453c6ca7c76de161c87bbcaffb8d06c9a693d13ba3346388
-      BOOTSTRAP_RPMDB_SHA256: 28b1d30254d64e1ff1d78f9b9ef293f3eae0c4d9f60a14bc5f791cb55896a651
-      TERMUX_PACKAGES_COMMIT: 14b4cf094b98f44f4c012102c31660788d268760
+  build-arm64-rpm-rev5:
+    # The pinned Termux package-builder image is amd64-only. Build the
+    # architecture-qualified aarch64 package from an amd64 host; the guest
+    # transaction remains on the native ARM runner below.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Install tools and run audit regressions
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y rpm gpg dpkg file gzip zip unzip jq curl ca-certificates \
-            python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools createrepo-c patch
-          pkg-config --modversion talloc
-          python3 -m unittest tests.test_dpkg_maintainer_audit -v
-          python3 -m unittest tests.test_deb_rpm_file_conflicts -v
-          python3 -m unittest tests.test_termux_python_file_list_patch -v
-          python3 -m unittest tests.test_rpm_scriptlet_logs -v
-          python3 -m unittest tests.test_local_built_deb_to_test_rpm -v
+      - name: Install build metadata tools
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev file
       - name: Build pinned Termux ARM64 RPM revision 5
         run: |
           set -euo pipefail
@@ -77,6 +63,45 @@ jobs:
           printf '%s\n' "termux-packages=$pin" 'trust=local-build-test-only' \
             'architecture=aarch64' "recipe_sha256=$(sha256sum "$GITHUB_WORKSPACE/packages/rpm/build.sh" | awk '{print $1}')" \
             > "$RUNNER_TEMP/arm64-rpm-rev5-build-provenance.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm64-rpm-rev5-deb-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/rpm_4.18.1-5_aarch64.deb
+            ${{ runner.temp }}/arm64-rpm-rev5-*.txt
+          if-no-files-found: error
+          retention-days: 7
+  arm64-bionic-scriptlet-audit:
+    needs: build-arm64-rpm-rev5
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    env:
+      PROOT_TERMUX_COMMIT: 0317fa618432d7350f2f2d7a4bc941144cde5643
+      BOOTSTRAP_RUN_ID: '52445783568'
+      BOOTSTRAP_ARTIFACT_ID: '18112567673'
+      BOOTSTRAP_ARTIFACT_NAME: dnf5-aarch64-rev2-bootstrap-qualification
+      BOOTSTRAP_WRAPPER_SHA256: cc4f2731acca00a24630e40e4ee5f0c85da10b0e2c73295c6c65fc56c4ff0eac
+      BOOTSTRAP_INNER_SHA256: 48d0b31dc0d37325453c6ca7c76de161c87bbcaffb8d06c9a693d13ba3346388
+      BOOTSTRAP_RPMDB_SHA256: 28b1d30254d64e1ff1d78f9b9ef293f3eae0c4d9f60a14bc5f791cb55896a651
+      TERMUX_PACKAGES_COMMIT: 14b4cf094b98f44f4c012102c31660788d268760
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools and run audit regressions
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg dpkg file gzip zip unzip jq curl ca-certificates \
+            python3-rpm build-essential libtalloc-dev pkg-config xz-utils libarchive-tools createrepo-c patch
+          pkg-config --modversion talloc
+          python3 -m unittest tests.test_dpkg_maintainer_audit -v
+          python3 -m unittest tests.test_deb_rpm_file_conflicts -v
+          python3 -m unittest tests.test_termux_python_file_list_patch -v
+          python3 -m unittest tests.test_rpm_scriptlet_logs -v
+          python3 -m unittest tests.test_local_built_deb_to_test_rpm -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm64-rpm-rev5-deb-${{ github.run_id }}
+          path: ${{ runner.temp }}
       - name: Convert signed ARM64 closure and audit DEB scripts
         run: |
           set -euo pipefail

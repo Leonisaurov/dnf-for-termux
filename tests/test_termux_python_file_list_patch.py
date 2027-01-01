@@ -62,7 +62,10 @@ class TermuxPythonFileListPatchTests(unittest.TestCase):
             calls.append(tuple(command))
             if not responses:
                 self.fail(f"unexpected package query: {command!r}")
-            return responses.pop(0)
+            response = responses.pop(0)
+            if isinstance(response, BaseException):
+                raise response
+            return response
 
         with patch.object(self.module, "Popen", side_effect=fake_popen):
             result = list(self.module.from_package(package))
@@ -87,6 +90,30 @@ class TermuxPythonFileListPatchTests(unittest.TestCase):
         self.assertEqual(result, ["/prefix/lib/python3.14/site-packages/rpm_fixture.py"])
         self.assertIn("-q", calls[2])
         self.assertIn("-ql", calls[3])
+
+    def test_missing_dpkg_query_after_dpkg_removal_falls_back_to_rpm_inventory(self):
+        dpkg_query = "/data/data/com.termux/files/usr/bin/dpkg-query"
+        missing = FileNotFoundError(2, "No such file or directory", dpkg_query)
+        result, calls = self.run_queries([
+            missing,
+            CompletedProcess(0, "rpm_fixture-1-1.aarch64\n"),
+            CompletedProcess(0, "/prefix/lib/python3.14/site-packages/rpm_fixture.py\n"),
+        ], package="rpm_fixture")
+        self.assertEqual(result, ["/prefix/lib/python3.14/site-packages/rpm_fixture.py"])
+        self.assertEqual(calls[1][0], dpkg_query)
+        self.assertIn("-q", calls[2])
+        self.assertIn("-ql", calls[3])
+
+    def test_missing_dpkg_query_does_not_mask_package_absent_from_rpm(self):
+        dpkg_query = "/data/data/com.termux/files/usr/bin/dpkg-query"
+        missing = FileNotFoundError(2, "No such file or directory", dpkg_query)
+        with patch.object(self.module, "Popen", side_effect=[
+            CompletedProcess(0, "apt\n"), missing,
+            CompletedProcess(1, stderr="package missing is not installed"),
+        ]) as popen:
+            with self.assertRaisesRegex(Exception, "cannot get content of missing from RPM"):
+                list(self.module.from_package("missing"))
+        self.assertEqual(popen.call_count, 3)
 
     def test_partial_dpkg_record_fails_closed_without_rpm_fallback(self):
         responses = [CompletedProcess(0, "unpacked\n")]

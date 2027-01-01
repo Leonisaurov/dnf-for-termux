@@ -47,7 +47,7 @@
 -    stdout, stderr = process.communicate()
 +        stdout=PIPE, stderr=PIPE, env=env)
 +    manager_out, manager_err = process.communicate()
-@@ -68,2 +84,39 @@
+@@ -68,2 +84,48 @@
 -        raise Exception("cannot get content of %s" % package_name)
 -    stdout = stdout.decode('utf-8', errors='replace')
 +        raise Exception("cannot determine system package manager: %s" %
@@ -55,22 +55,31 @@
 +    manager = manager_out.decode('utf-8', errors='replace').strip()
 +
 +    if manager == "apt":
-+        status, stdout, stderr = _run_package_query(
-+            ('/data/data/com.termux/files/usr/bin/dpkg-query', '-W',
-+             '-f=${db:Status-Status}\n', package_name), env)
-+        absent = status != 0 and "no packages found matching %s" % package_name in stderr
-+        if status == 0:
-+            if stdout.strip() != "installed":
-+                raise Exception("dpkg package %s is present but not fully installed (%s)" %
-+                                (package_name, stdout.strip()))
++        dpkg_query = '/data/data/com.termux/files/usr/bin/dpkg-query'
++        try:
 +            status, stdout, stderr = _run_package_query(
-+                ('/data/data/com.termux/files/usr/bin/dpkg', '-L', package_name), env)
-+            if status != 0:
-+                raise Exception("cannot list dpkg content of %s: %s" % (package_name, stderr.strip()))
-+        elif absent:
++                (dpkg_query, '-W', '-f=${db:Status-Status}\n', package_name), env)
++        except FileNotFoundError as error:
++            # During a DNF erase, dpkg may already be removed while RPM still
++            # runs another package's py3clean scriptlet. Fall back only when
++            # dpkg-query itself is absent; RPM must confirm exact ownership.
++            if error.filename != dpkg_query:
++                raise
 +            stdout = _rpm_package_files(package_name, env)
 +        else:
-+            raise Exception("cannot query dpkg status for %s: %s" % (package_name, stderr.strip()))
++            absent = status != 0 and "no packages found matching %s" % package_name in stderr
++            if status == 0:
++                if stdout.strip() != "installed":
++                    raise Exception("dpkg package %s is present but not fully installed (%s)" %
++                                    (package_name, stdout.strip()))
++                status, stdout, stderr = _run_package_query(
++                    ('/data/data/com.termux/files/usr/bin/dpkg', '-L', package_name), env)
++                if status != 0:
++                    raise Exception("cannot list dpkg content of %s: %s" % (package_name, stderr.strip()))
++            elif absent:
++                stdout = _rpm_package_files(package_name, env)
++            else:
++                raise Exception("cannot query dpkg status for %s: %s" % (package_name, stderr.strip()))
 +    elif manager == "pacman":
 +        status, _, stderr = _run_package_query(
 +            ('/data/data/com.termux/files/usr/bin/pacman', '-Q', package_name), env)
