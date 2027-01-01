@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import os
+import sys
 
 
 class VerifyError(RuntimeError):
@@ -113,7 +114,9 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                 raise VerifyError(f"signed RPM digest/size mismatch: {signed_path.name}")
             if sha256(cache_path) != cache.get("rpm_sha256_unsigned"):
                 raise VerifyError(f"unsigned cache digest mismatch: {cache_path.name}")
-            header = subprocess.run(["rpm", "-qp", "--qf", "%{NAME}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm", str(signed_path)],
+            header = subprocess.run(["rpm", "-qp", "--nosignature", "--qf",
+                                     "%{NAME}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
+                                     str(signed_path)],
                                     capture_output=True, text=True, check=False)
             expected_header = f"{signed['name']}|{signed['version']}|{signed['architecture']}|{signed['rpm_filename']}"
             if header.returncode or header.stdout != expected_header:
