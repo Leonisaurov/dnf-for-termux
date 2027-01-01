@@ -133,9 +133,10 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
             if result.returncode or "signatures OK" not in (result.stdout + result.stderr):
                 raise VerifyError(f"RPM signature failed: {path.name}: {result.stdout}{result.stderr}")
             header = subprocess.run(["rpm", "--dbpath", str(db), "-qp", "--qf",
-                                     "%{NAME}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
+                                     "%{NAME}|%{EPOCHNUM}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
                                      str(path)], capture_output=True, text=True, check=False)
-            expected_header = f"{row['name']}|{row['version']}|{row['architecture']}|{row['rpm_filename']}"
+            epoch, version = row["version"].split(":", 1) if ":" in row["version"] else ("0", row["version"])
+            expected_header = f"{row['name']}|{epoch}|{version}|{row['architecture']}|{row['rpm_filename']}"
             if header.returncode or header.stdout.rstrip("\n") != expected_header:
                 raise VerifyError(
                     f"RPM header identity mismatch: {path.name}: rc={header.returncode} "
