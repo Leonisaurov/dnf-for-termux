@@ -334,7 +334,10 @@ jobs:
           if [ "$plan_status" -ne 0 ] && ! grep -Fq 'Operation aborted' "$RUNNER_TEMP/xsv-ucw-plan.txt"; then
             echo 'DNF5 transaction plan failed for a reason other than expected user decline' >&2; exit 1
           fi
-          grep -F "$spec" "$RUNNER_TEMP/xsv-ucw-plan.txt"
+          # repoquery above enforces the exact NEVRA; DNF's human transaction
+          # table prints name, arch, and EVR in separate columns.
+          grep -F 'xsv-ucw' "$RUNNER_TEMP/xsv-ucw-plan.txt"
+          grep -F 'pcre' "$RUNNER_TEMP/xsv-ucw-plan.txt"
           if grep -Eiq '(^|[[:space:]])Remove[[:space:]]+[1-9]|Removing[[:space:]]+[1-9]|Erase[[:space:]]+[1-9]' "$RUNNER_TEMP/xsv-ucw-plan.txt"; then
             echo 'DNF5 plan includes removals' >&2; exit 1
           fi
