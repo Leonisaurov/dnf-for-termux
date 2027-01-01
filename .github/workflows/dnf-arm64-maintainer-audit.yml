@@ -69,6 +69,7 @@ jobs:
           path: |
             ${{ runner.temp }}/rpm_4.18.1-5_aarch64.deb
             ${{ runner.temp }}/arm64-rpm-rev5-*.txt
+            ${{ runner.temp }}/arm64-rpm-rev5-*.sha256
           if-no-files-found: error
           retention-days: 7
   arm64-bionic-scriptlet-audit:
