@@ -354,9 +354,12 @@ jobs:
             'printf "left,right\\nalpha,beta\\n" | /data/data/com.termux/files/usr/bin/xsv --csv --tsv')"
           printf '%s\n' "$actual" | tee "$RUNNER_TEMP/xsv-ucw-execute.txt"
           printf 'xsv_output_shell=%q\n' "$actual" | tee "$RUNNER_TEMP/xsv-ucw-output-escaped.txt"
+          expected=$'left\tright\nalpha\tbeta'
+          if [ "$actual" != "$expected" ]; then
+            printf 'expected_shell=%q\nactual_shell=%q\n' "$expected" "$actual" >&2
+            exit 1
+          fi
           printf '%s\n' "$actual" > "$RUNNER_TEMP/xsv-ucw-actual.tsv"
-          printf 'left\tright\nalpha\tbeta\n' > "$RUNNER_TEMP/xsv-ucw-expected.tsv"
-          cmp "$RUNNER_TEMP/xsv-ucw-expected.tsv" "$RUNNER_TEMP/xsv-ucw-actual.tsv"
           history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list 2>&1 | tee "$RUNNER_TEMP/xsv-ucw-history.txt")"
           txid="$(printf '%s\n' "$history" | awk -F'|' '/^[[:space:]]*[0-9]+[[:space:]]*\|/ {gsub(/[[:space:]]/, "", $1); print $1; exit}')"
