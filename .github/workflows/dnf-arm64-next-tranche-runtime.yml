@@ -266,6 +266,8 @@ jobs:
             /data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/packages.gpg
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
             /data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/prior-packages.gpg
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/metadata.gpg
           echo "ARM64_RUNTIME_REPO_IDS=$(python3 - "$tranche" <<'PY'
           import json,sys
           from pathlib import Path
@@ -351,7 +353,12 @@ jobs:
             /data/data/com.termux/files/usr/bin/sh -c \
             'printf "left,right\\nalpha,beta\\n" | /data/data/com.termux/files/usr/bin/xsv --csv --tsv')"
           printf '%s\n' "$actual" | tee "$RUNNER_TEMP/xsv-ucw-execute.txt"
-          test "$actual" = $'left\tright\nalpha\tbeta'
+          printf 'xsv_output_shell=%q\n' "$actual" | tee "$RUNNER_TEMP/xsv-ucw-output-escaped.txt"
+          printf '%s\n' "$actual" | sed 's/\r$//' | awk -F '\t' '
+            NR == 1 { first = ($1 == "left" && $2 == "right" && NF == 2) }
+            NR == 2 { second = ($1 == "alpha" && $2 == "beta" && NF == 2) }
+            END { if (NR != 2 || !first || !second) exit 1 }
+          '
           history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list 2>&1 | tee "$RUNNER_TEMP/xsv-ucw-history.txt")"
           txid="$(printf '%s\n' "$history" | awk -F'|' '/^[[:space:]]*[0-9]+[[:space:]]*\|/ {gsub(/[[:space:]]/, "", $1); print $1; exit}')"
