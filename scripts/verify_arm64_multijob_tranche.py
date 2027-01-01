@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import os
+import sys
 
 
 class VerifyError(RuntimeError):
@@ -25,6 +26,21 @@ def sha256(path: Path) -> str:
 
 def identity(row: dict) -> tuple:
     return row["source"], row["name"], row["version"], row["architecture"], row["deb_sha256"]
+
+
+def expected_rpm_evr(debian_version: str) -> tuple[str, str, str]:
+    """Mirror the converter's documented Debian-version to RPM-EVR mapping."""
+    epoch, version = (debian_version.split(":", 1) if ":" in debian_version
+                      else ("0", debian_version))
+    if "-" in version:
+        upstream, release = version.rsplit("-", 1)
+    else:
+        upstream, release = version, "0"
+    return epoch, upstream.replace("-", "^"), release
+
+
+def expected_rpm_architecture(debian_architecture: str) -> str:
+    return "noarch" if debian_architecture == "all" else debian_architecture
 
 
 def fingerprint(key: Path) -> str:
@@ -113,11 +129,6 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                 raise VerifyError(f"signed RPM digest/size mismatch: {signed_path.name}")
             if sha256(cache_path) != cache.get("rpm_sha256_unsigned"):
                 raise VerifyError(f"unsigned cache digest mismatch: {cache_path.name}")
-            header = subprocess.run(["rpm", "-qp", "--qf", "%{NAME}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm", str(signed_path)],
-                                    capture_output=True, text=True, check=False)
-            expected_header = f"{signed['name']}|{signed['version']}|{signed['architecture']}|{signed['rpm_filename']}"
-            if header.returncode or header.stdout != expected_header:
-                raise VerifyError(f"RPM header identity mismatch: {signed_path.name}: {header.stdout}{header.stderr}")
             signed_rows[key] = signed
             cache_rows[key] = cache
         per_job[job_id] = len(signed_by_id)
@@ -136,6 +147,16 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                                     capture_output=True, text=True, check=False)
             if result.returncode or "signatures OK" not in (result.stdout + result.stderr):
                 raise VerifyError(f"RPM signature failed: {path.name}: {result.stdout}{result.stderr}")
+            header = subprocess.run(["rpm", "--dbpath", str(db), "-qp", "--qf",
+                                     "%{NAME}|%{EPOCHNUM}|%{VERSION}|%{RELEASE}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
+                                     str(path)], capture_output=True, text=True, check=False)
+            epoch, version, release = expected_rpm_evr(row["version"])
+            expected_header = f"{row['name']}|{epoch}|{version}|{release}|{expected_rpm_architecture(row['architecture'])}|{row['rpm_filename']}"
+            if header.returncode or header.stdout.rstrip("\n") != expected_header:
+                raise VerifyError(
+                    f"RPM header identity mismatch: {path.name}: rc={header.returncode} "
+                    f"stdout={header.stdout!r} stderr={header.stderr!r} expected={expected_header!r}"
+                )
 
     with tempfile.TemporaryDirectory(prefix="arm64-multijob-gpg-") as temp:
         home = Path(temp) / "gnupg"
