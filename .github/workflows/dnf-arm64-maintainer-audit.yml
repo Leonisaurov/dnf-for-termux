@@ -405,7 +405,7 @@ jobs:
           EOF
           runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
           runtime_run dnf5 --version | tee "$RUNNER_TEMP/arm64-dnf5-version.txt"
-          runtime_run dnf5 repoquery --available --disablerepo='*' --enablerepo=arm64-rpm-rev5 \
+          runtime_run dnf5 --assumeyes repoquery --available --disablerepo='*' --enablerepo=arm64-rpm-rev5 \
             --queryformat='%{name}-%{version}-%{release}.%{arch}' rpm \
             | tee "$RUNNER_TEMP/arm64-rpm-rev5-repo-candidate.txt"
           grep -Fx 'rpm-4.18.1-5.aarch64' "$RUNNER_TEMP/arm64-rpm-rev5-repo-candidate.txt"
