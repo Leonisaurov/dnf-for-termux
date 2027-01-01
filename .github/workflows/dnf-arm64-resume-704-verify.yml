@@ -418,10 +418,49 @@ jobs:
                 --cache-root "$ADVANCE_WORK/rpm-cache" --output-root "$root/global-out" \
                 --prior-artifact "$RESUME_INPUT/state/state/catalog-state.json" \
                 --export-root "$RUNNER_TEMP/advance-export"
-              cp -a "$RUNNER_TEMP/advance-export/job-0001-cache" \
-                "$RUNNER_TEMP/advance-export/job-0001-signed" "$RUNNER_TEMP/advance-export/state.json" \
-                "$RUNNER_TEMP/advance-evidence/"
+              cp -a "$RUNNER_TEMP/advance-export/." "$RUNNER_TEMP/advance-evidence/"
               cp "$RUNNER_TEMP/advance-checkpoint.json" "$RUNNER_TEMP/advance-evidence/"
+              python3 - "$RUNNER_TEMP/advance-evidence" "$RUNNER_TEMP/new-tranche-plan.json" <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          root, plan_path = Path(sys.argv[1]), Path(sys.argv[2])
+          plan = json.loads(plan_path.read_text())
+          expected = {(row['source'], row['name'], row['version'], row['architecture'], row['deb_sha256'])
+                      for row in plan['new_packages']}
+          observed = set()
+          for job_id in ('job-0001', 'job-0002', 'job-0003'):
+              cache = json.loads((root / f'{job_id}-cache' / 'tranche-manifest.json').read_text())
+              signed = json.loads((root / f'{job_id}-signed' / 'tranche-manifest.json').read_text())
+              cache_ids = {(r['source'], r['name'], r['version'], r['architecture'], r['deb_sha256'])
+                           for r in cache['packages']}
+              signed_ids = {(r['source'], r['name'], r['version'], r['architecture'], r['deb_sha256'])
+                            for r in signed['packages']}
+              if cache['job_id'] != job_id or signed['job_id'] != job_id or cache_ids != signed_ids:
+                  raise SystemExit(f'{job_id} cache/signed identity mismatch')
+              if len(cache_ids) != cache['package_count'] or len(signed_ids) != signed['package_count']:
+                  raise SystemExit(f'{job_id} manifest count mismatch')
+              if observed & signed_ids:
+                  raise SystemExit(f'{job_id} repeats an earlier tranche identity')
+              observed |= signed_ids
+              for kind in ('cache', 'signed'):
+                  directory = root / f'{job_id}-{kind}'
+                  checked = subprocess.run(['sha256sum', '--check', 'SHA256SUMS'], cwd=directory,
+                                           capture_output=True, text=True)
+                  if checked.returncode:
+                      raise SystemExit(f'{job_id}-{kind} internal checksums failed: {checked.stdout}{checked.stderr}')
+          if observed != expected:
+              raise SystemExit(f'exported identities differ from signed plan: expected={len(expected)} observed={len(observed)}')
+          state = json.loads((root / 'state.json').read_text())
+          state_ids = {(r['source'], r['name'], r['version'], r['architecture'], r['deb_sha256'])
+                       for r in state['new_packages']}
+          if state_ids != expected or len(state['new_packages']) != len(expected):
+              raise SystemExit('exported state differs from complete three-job signed plan')
+          print(json.dumps({'exported_distinct_signed_rpms': len(observed),
+                            'jobs': {job: json.loads((root / f'{job}-signed' / 'tranche-manifest.json').read_text())['package_count']
+                                     for job in ('job-0001', 'job-0002', 'job-0003')},
+                            'state_matches_plan': True}, sort_keys=True))
+          PY
+              (cd "$RUNNER_TEMP/advance-evidence" && sha256sum --check SHA256SUMS)
             fi
           fi
           cp config/termux-bootstrap-owned-directories.txt "$RUNNER_TEMP/advance-evidence/"
@@ -429,7 +468,8 @@ jobs:
           echo "commit=$GITHUB_SHA" >> "$RUNNER_TEMP/advance-evidence/run.txt"
           echo "production_secrets_used=false" >> "$RUNNER_TEMP/advance-evidence/run.txt"
           echo "publish_or_release=false" >> "$RUNNER_TEMP/advance-evidence/run.txt"
-          (cd "$RUNNER_TEMP/advance-evidence" && sha256sum * > SHA256SUMS)
+          (cd "$RUNNER_TEMP/advance-evidence" && \
+            find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - name: Retain compact verification evidence
         if: always()
         run: |
@@ -450,7 +490,8 @@ jobs:
           echo "commit=$GITHUB_SHA" >> "$RUNNER_TEMP/resume-evidence/run.txt"
           echo "production_secrets_used=false" >> "$RUNNER_TEMP/resume-evidence/run.txt"
           echo "release_or_pages_publish=false" >> "$RUNNER_TEMP/resume-evidence/run.txt"
-          (cd "$RUNNER_TEMP/resume-evidence" && sha256sum * > SHA256SUMS)
+          (cd "$RUNNER_TEMP/resume-evidence" && \
+            find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
