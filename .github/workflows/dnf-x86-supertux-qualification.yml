@@ -336,7 +336,7 @@ jobs:
           import hashlib,sys
           digest=hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()
           print('patched debpython.files.py sha256='+digest)
-          if digest != 'c9d7ec79d671bb177f9f5858ec0db16e625dc9adddc23e5e567e22d0fca03efb':
+          if digest != '9807c75cc27da002f1104f0883577c3ff30459b1b46c8dd9aa50046da0a5d7c8':
             raise SystemExit('unexpected patched Termux Python helper digest')
           PY
           test -L "$prefix/lib/liblua5.4.so.5.4"
