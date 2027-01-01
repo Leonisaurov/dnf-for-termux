@@ -136,8 +136,11 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                                      "%{NAME}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
                                      str(path)], capture_output=True, text=True, check=False)
             expected_header = f"{row['name']}|{row['version']}|{row['architecture']}|{row['rpm_filename']}"
-            if header.returncode or header.stdout != expected_header:
-                raise VerifyError(f"RPM header identity mismatch: {path.name}: {header.stdout}{header.stderr}")
+            if header.returncode or header.stdout.rstrip("\n") != expected_header:
+                raise VerifyError(
+                    f"RPM header identity mismatch: {path.name}: rc={header.returncode} "
+                    f"stdout={header.stdout!r} stderr={header.stderr!r} expected={expected_header!r}"
+                )
 
     with tempfile.TemporaryDirectory(prefix="arm64-multijob-gpg-") as temp:
         home = Path(temp) / "gnupg"
