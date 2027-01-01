@@ -39,6 +39,10 @@ def expected_rpm_evr(debian_version: str) -> tuple[str, str, str]:
     return epoch, upstream.replace("-", "^"), release
 
 
+def expected_rpm_architecture(debian_architecture: str) -> str:
+    return "noarch" if debian_architecture == "all" else debian_architecture
+
+
 def fingerprint(key: Path) -> str:
     result = subprocess.run(["gpg", "--batch", "--with-colons", "--show-keys", str(key)],
                             capture_output=True, text=True, check=False)
@@ -147,7 +151,7 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                                      "%{NAME}|%{EPOCHNUM}|%{VERSION}|%{RELEASE}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
                                      str(path)], capture_output=True, text=True, check=False)
             epoch, version, release = expected_rpm_evr(row["version"])
-            expected_header = f"{row['name']}|{epoch}|{version}|{release}|{row['architecture']}|{row['rpm_filename']}"
+            expected_header = f"{row['name']}|{epoch}|{version}|{release}|{expected_rpm_architecture(row['architecture'])}|{row['rpm_filename']}"
             if header.returncode or header.stdout.rstrip("\n") != expected_header:
                 raise VerifyError(
                     f"RPM header identity mismatch: {path.name}: rc={header.returncode} "
