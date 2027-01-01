@@ -114,13 +114,6 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                 raise VerifyError(f"signed RPM digest/size mismatch: {signed_path.name}")
             if sha256(cache_path) != cache.get("rpm_sha256_unsigned"):
                 raise VerifyError(f"unsigned cache digest mismatch: {cache_path.name}")
-            header = subprocess.run(["rpm", "-qp", "--nosignature", "--qf",
-                                     "%{NAME}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
-                                     str(signed_path)],
-                                    capture_output=True, text=True, check=False)
-            expected_header = f"{signed['name']}|{signed['version']}|{signed['architecture']}|{signed['rpm_filename']}"
-            if header.returncode or header.stdout != expected_header:
-                raise VerifyError(f"RPM header identity mismatch: {signed_path.name}: {header.stdout}{header.stderr}")
             signed_rows[key] = signed
             cache_rows[key] = cache
         per_job[job_id] = len(signed_by_id)
@@ -139,6 +132,12 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                                     capture_output=True, text=True, check=False)
             if result.returncode or "signatures OK" not in (result.stdout + result.stderr):
                 raise VerifyError(f"RPM signature failed: {path.name}: {result.stdout}{result.stderr}")
+            header = subprocess.run(["rpm", "--dbpath", str(db), "-qp", "--qf",
+                                     "%{NAME}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
+                                     str(path)], capture_output=True, text=True, check=False)
+            expected_header = f"{row['name']}|{row['version']}|{row['architecture']}|{row['rpm_filename']}"
+            if header.returncode or header.stdout != expected_header:
+                raise VerifyError(f"RPM header identity mismatch: {path.name}: {header.stdout}{header.stderr}")
 
     with tempfile.TemporaryDirectory(prefix="arm64-multijob-gpg-") as temp:
         home = Path(temp) / "gnupg"
