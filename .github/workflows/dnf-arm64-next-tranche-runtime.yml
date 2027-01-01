@@ -347,10 +347,11 @@ jobs:
           if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/xsv-ucw-install.txt"; then
             echo 'DNF install log contains a scriptlet or command failure' >&2; exit 1
           fi
-          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            /data/data/com.termux/files/usr/bin/xsv --help \
-            | tee "$RUNNER_TEMP/xsv-ucw-execute.txt"
-          test -s "$RUNNER_TEMP/xsv-ucw-execute.txt"
+          actual="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/sh -c \
+            'printf "left,right\\nalpha,beta\\n" | /data/data/com.termux/files/usr/bin/xsv --csv --tsv')"
+          printf '%s\n' "$actual" | tee "$RUNNER_TEMP/xsv-ucw-execute.txt"
+          test "$actual" = $'left\tright\nalpha\tbeta'
           history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list 2>&1 | tee "$RUNNER_TEMP/xsv-ucw-history.txt")"
           txid="$(printf '%s\n' "$history" | awk -F'|' '/^[[:space:]]*[0-9]+[[:space:]]*\|/ {gsub(/[[:space:]]/, "", $1); print $1; exit}')"
