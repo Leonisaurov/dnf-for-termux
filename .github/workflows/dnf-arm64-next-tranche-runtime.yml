@@ -354,11 +354,9 @@ jobs:
             'printf "left,right\\nalpha,beta\\n" | /data/data/com.termux/files/usr/bin/xsv --csv --tsv')"
           printf '%s\n' "$actual" | tee "$RUNNER_TEMP/xsv-ucw-execute.txt"
           printf 'xsv_output_shell=%q\n' "$actual" | tee "$RUNNER_TEMP/xsv-ucw-output-escaped.txt"
-          printf '%s\n' "$actual" | sed 's/\r$//' | awk -F '\t' '
-            NR == 1 { first = ($1 == "left" && $2 == "right" && NF == 2) }
-            NR == 2 { second = ($1 == "alpha" && $2 == "beta" && NF == 2) }
-            END { if (NR != 2 || !first || !second) exit 1 }
-          '
+          printf '%s\n' "$actual" > "$RUNNER_TEMP/xsv-ucw-actual.tsv"
+          printf 'left\tright\nalpha\tbeta\n' > "$RUNNER_TEMP/xsv-ucw-expected.tsv"
+          cmp "$RUNNER_TEMP/xsv-ucw-expected.tsv" "$RUNNER_TEMP/xsv-ucw-actual.tsv"
           history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list 2>&1 | tee "$RUNNER_TEMP/xsv-ucw-history.txt")"
           txid="$(printf '%s\n' "$history" | awk -F'|' '/^[[:space:]]*[0-9]+[[:space:]]*\|/ {gsub(/[[:space:]]/, "", $1); print $1; exit}')"
@@ -392,7 +390,7 @@ jobs:
              "$RUNNER_TEMP/prior-package-public.gpg" "$out/" 2>/dev/null || true
           cp "$RUNNER_TEMP/tranche-verification.json" "$RUNNER_TEMP/tranche-verification.log" \
              "$RUNNER_TEMP/bootstrap-inner-sha256.txt" "$out/" 2>/dev/null || true
-          cp "$RUNNER_TEMP"/xsv-ucw-*.txt "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP"/xsv-ucw-* "$out/" 2>/dev/null || true
           echo "run_id=$GITHUB_RUN_ID" > "$out/run.txt"
           echo "commit=$GITHUB_SHA" >> "$out/run.txt"
           echo 'runtime=Termux Runtime native ARM64 Bionic PRoot' >> "$out/run.txt"
