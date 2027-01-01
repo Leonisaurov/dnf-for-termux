@@ -5,7 +5,9 @@ on:
     branches:
       - feat/arm64-catalog-continuation-2026-12-29
       - qualify/arm64-release-foundation-2026-12-31
+      - qualify/arm64-catalog-next-2027-01-01
     paths:
+      - .github/workflows/dnf-arm64-resume-704-verify.yml
       - scripts/verify-arm64-resume-artifacts.py
       - scripts/rebuild-arm64-consumer-repos.py
       - scripts/reattest-arm64-assembled-checkpoint.py
@@ -21,7 +23,7 @@ on:
         description: Existing already-converted tranche run ID (skips conversion)
         required: false
         type: string
-        default: "52477045659"
+        default: ""
       reuse_artifact_id:
         description: Exact uploaded tranche artifact ID
         required: false
@@ -47,7 +49,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
-      REUSE_RUN_ID: ${{ inputs.reuse_run_id || '52477045659' }}
+      REUSE_RUN_ID: ${{ inputs.reuse_run_id || '' }}
       REUSE_ARTIFACT_ID: ${{ inputs.reuse_artifact_id || '18126805966' }}
       REUSE_ARTIFACT_DIGEST: ${{ inputs.reuse_artifact_digest || 'sha256:bb656d77159d87b9c2e45687179f0323a214604ad32fff7565bb529563b28b4a' }}
       REUSE_EXPECTED_COUNT: ${{ inputs.reuse_expected_count || '83' }}
@@ -199,7 +201,7 @@ jobs:
           cp "$RUNNER_TEMP/reused-tranche-report.json" "$RUNNER_TEMP/reused-tranche/"
           cp "$RUNNER_TEMP/reused-tranche-report.log" "$RUNNER_TEMP/reused-tranche/"
           (cd "$RUNNER_TEMP/reused-tranche" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
-      - name: Stage one bounded continuation job from the verified 704-record base
+      - name: Stage three bounded continuation jobs from the verified 787-record base
         if: ${{ env.REUSE_RUN_ID == '' }}
         run: |
           set -euo pipefail
@@ -251,21 +253,34 @@ jobs:
           schedule_path,checkpoint_path=map(Path,sys.argv[1:])
           schedule=json.loads(schedule_path.read_text())
           if not schedule['jobs']: raise SystemExit('no safe pending ARM64 batches remain')
-          first=schedule['jobs'][0]
-          if first['deb_download_bytes'] > 67108864: raise SystemExit('first job exceeds 64 MiB payload cap')
+          selected=schedule['jobs'][:3]
+          if len(selected) != 3: raise SystemExit(f'expected three bounded jobs, found {len(selected)}')
+          for job in selected:
+            if job['deb_download_bytes'] > 67108864:
+              raise SystemExit(f"{job['id']} exceeds the 64 MiB payload cap")
           checkpoint=json.loads(checkpoint_path.read_text())
           canonical=json.dumps(schedule,sort_keys=True,separators=(',',':')).encode()
           checkpoint['plan_sha256']=hashlib.sha256(canonical).hexdigest()
           checkpoint_path.write_text(json.dumps(checkpoint,indent=2,sort_keys=True)+'\n')
-          print(json.dumps({'selected_job':first,'schedule_sha256':hashlib.sha256(schedule_path.read_bytes()).hexdigest(),
-                            'verified_704_base':len(checkpoint['packages']),'new_inventory':schedule['totals']},sort_keys=True))
+          print(json.dumps({'selected_jobs':selected,'schedule_sha256':hashlib.sha256(schedule_path.read_bytes()).hexdigest(),
+                            'verified_787_base':len(checkpoint['packages']),'new_inventory':schedule['totals']},sort_keys=True))
           PY
-          python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id job-0001 \
-            --work "$work" --out "$stage_out" --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" \
-            --roll-forward --max-packages 16 --max-deb-bytes 1048576 \
-            --max-single-package-bytes 8388608 --max-job-deb-bytes 67108864 \
-            --continue-on-batch-error --failure-report "$RUNNER_TEMP/job-0001-advance-failures.json" \
-            | tee "$RUNNER_TEMP/job-0001-advance-staging.log"
+          for job_id in job-0001 job-0002 job-0003; do
+            python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id "$job_id" \
+              --work "$work" --out "$stage_out" --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" \
+              --roll-forward --max-packages 16 --max-deb-bytes 1048576 \
+              --max-single-package-bytes 8388608 --max-job-deb-bytes 67108864 \
+              --continue-on-batch-error --failure-report "$RUNNER_TEMP/$job_id-advance-failures.json" \
+              | tee "$RUNNER_TEMP/$job_id-advance-staging.log"
+            python3 - "$RUNNER_TEMP/$job_id-advance-failures.json" <<'PY'
+          import json,sys
+          report=json.load(open(sys.argv[1]))
+          if report['failed_batch_count'] or report['completed_batch_count'] != report['batch_count']:
+            raise SystemExit(f"{report['job_id']} did not fully complete: " + json.dumps(report,sort_keys=True))
+          print(json.dumps({'job_id':report['job_id'],'completed_batches':report['completed_batch_count'],
+                            'failed_batches':0},sort_keys=True))
+          PY
+          done
           python3 scripts/package-apt-source-tranches.py filter-manifest \
             --manifest "$stage_out/source-manifest.json" --output-root "$stage_out"
           echo "ADVANCE_ROOT=$root" >> "$GITHUB_ENV"
@@ -383,8 +398,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/advance-evidence"
           [ ! -f "$RUNNER_TEMP/advance-reattest-report.json" ] || cp "$RUNNER_TEMP/advance-reattest-report.json" "$RUNNER_TEMP/advance-evidence/"
           [ ! -f "$RUNNER_TEMP/advance-inventory.log" ] || cp "$RUNNER_TEMP/advance-inventory.log" "$RUNNER_TEMP/advance-evidence/"
-          [ ! -f "$RUNNER_TEMP/job-0001-advance-staging.log" ] || cp "$RUNNER_TEMP/job-0001-advance-staging.log" "$RUNNER_TEMP/advance-evidence/"
-          [ ! -f "$RUNNER_TEMP/job-0001-advance-failures.json" ] || cp "$RUNNER_TEMP/job-0001-advance-failures.json" "$RUNNER_TEMP/advance-evidence/"
+          for job_id in job-0001 job-0002 job-0003; do
+            [ ! -f "$RUNNER_TEMP/$job_id-advance-staging.log" ] || cp "$RUNNER_TEMP/$job_id-advance-staging.log" "$RUNNER_TEMP/advance-evidence/"
+            [ ! -f "$RUNNER_TEMP/$job_id-advance-failures.json" ] || cp "$RUNNER_TEMP/$job_id-advance-failures.json" "$RUNNER_TEMP/advance-evidence/"
+          done
           [ ! -f "$RUNNER_TEMP/advance-repodata-report.json" ] || cp "$RUNNER_TEMP/advance-repodata-report.json" "$RUNNER_TEMP/advance-evidence/"
           [ ! -f "$RUNNER_TEMP/new-package-public.gpg" ] || cp "$RUNNER_TEMP/new-package-public.gpg" "$RUNNER_TEMP/advance-evidence/"
           [ ! -f "$RUNNER_TEMP/new-tranche-plan.json" ] || cp "$RUNNER_TEMP/new-tranche-plan.json" "$RUNNER_TEMP/advance-evidence/"
