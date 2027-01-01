@@ -28,6 +28,17 @@ def identity(row: dict) -> tuple:
     return row["source"], row["name"], row["version"], row["architecture"], row["deb_sha256"]
 
 
+def expected_rpm_evr(debian_version: str) -> tuple[str, str, str]:
+    """Mirror the converter's documented Debian-version to RPM-EVR mapping."""
+    epoch, version = (debian_version.split(":", 1) if ":" in debian_version
+                      else ("0", debian_version))
+    if "-" in version:
+        upstream, release = version.rsplit("-", 1)
+    else:
+        upstream, release = version, "0"
+    return epoch, upstream.replace("-", "^"), release
+
+
 def fingerprint(key: Path) -> str:
     result = subprocess.run(["gpg", "--batch", "--with-colons", "--show-keys", str(key)],
                             capture_output=True, text=True, check=False)
@@ -133,10 +144,10 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
             if result.returncode or "signatures OK" not in (result.stdout + result.stderr):
                 raise VerifyError(f"RPM signature failed: {path.name}: {result.stdout}{result.stderr}")
             header = subprocess.run(["rpm", "--dbpath", str(db), "-qp", "--qf",
-                                     "%{NAME}|%{EPOCHNUM}|%{VERSION}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
+                                     "%{NAME}|%{EPOCHNUM}|%{VERSION}|%{RELEASE}|%{ARCH}|%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
                                      str(path)], capture_output=True, text=True, check=False)
-            epoch, version = row["version"].split(":", 1) if ":" in row["version"] else ("0", row["version"])
-            expected_header = f"{row['name']}|{epoch}|{version}|{row['architecture']}|{row['rpm_filename']}"
+            epoch, version, release = expected_rpm_evr(row["version"])
+            expected_header = f"{row['name']}|{epoch}|{version}|{release}|{row['architecture']}|{row['rpm_filename']}"
             if header.returncode or header.stdout.rstrip("\n") != expected_header:
                 raise VerifyError(
                     f"RPM header identity mismatch: {path.name}: rc={header.returncode} "
