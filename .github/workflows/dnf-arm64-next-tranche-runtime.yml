@@ -362,7 +362,8 @@ jobs:
           printf '%s\n' "$actual" > "$RUNNER_TEMP/xsv-ucw-actual.tsv"
           history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 history list 2>&1 | tee "$RUNNER_TEMP/xsv-ucw-history.txt")"
-          txid="$(printf '%s\n' "$history" | awk -F'|' '/^[[:space:]]*[0-9]+[[:space:]]*\|/ {gsub(/[[:space:]]/, "", $1); print $1; exit}')"
+          # DNF5's history list is a whitespace table, not a pipe-delimited one.
+          txid="$(printf '%s\n' "$history" | awk 'NR > 1 && $1 ~ /^[0-9]+$/ {print $1; exit}')"
           test -n "$txid"
           printf 'history_id=%s\n' "$txid" | tee "$RUNNER_TEMP/xsv-ucw-history-id.txt"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
