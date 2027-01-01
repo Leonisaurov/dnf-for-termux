@@ -12,10 +12,12 @@ on:
       - scripts/rebuild-arm64-consumer-repos.py
       - scripts/reattest-arm64-assembled-checkpoint.py
       - scripts/verify-arm64-incremental-tranche.py
+      - scripts/verify_apt_stage_job_results.py
       - scripts/mkrepo-entry-from-dep.sh
       - scripts/mkrepo.sh
       - tests/test_arm64_resume_artifacts.py
       - tests/test_arm64_incremental_tranche_union.py
+      - tests/test_verify_apt_stage_job_results.py
       - tests/test_mkrepo_richdeps.py
   workflow_dispatch:
     inputs:
@@ -266,20 +268,22 @@ jobs:
                             'verified_787_base':len(checkpoint['packages']),'new_inventory':schedule['totals']},sort_keys=True))
           PY
           for job_id in job-0001 job-0002 job-0003; do
+            cat > "$RUNNER_TEMP/known-source-404.json" <<'JSON'
+          [
+            ["termux-tur", "ddns-go", "7.0.8", "aarch64", "bdd603ae1f81616038464b6971e6e13d0204abf471aeaec05ba5482486899787", "download failed for https://tur.kcubeterm.com/pool/tur/ddns-go_7.0.8_aarch64.deb: HTTP Error 404: Not Found"],
+            ["termux-tur", "ndk-sysroot-gcc-compact", "30", "aarch64", "eb4220e65571292a7cc247ca758a989eee5c42ec3f0c6ef2536351c80e868463", "download failed for https://tur.kcubeterm.com/pool/tur/ndk-sysroot-gcc-compact_30_aarch64.deb: HTTP Error 404: Not Found"]
+          ]
+          JSON
             python3 scripts/stage-apt-source-job.py --arch aarch64 --job-id "$job_id" \
               --work "$work" --out "$stage_out" --checkpoint "$RUNNER_TEMP/advance-checkpoint.json" \
               --roll-forward --max-packages 16 --max-deb-bytes 1048576 \
               --max-single-package-bytes 8388608 --max-job-deb-bytes 67108864 \
               --continue-on-batch-error --failure-report "$RUNNER_TEMP/$job_id-advance-failures.json" \
               | tee "$RUNNER_TEMP/$job_id-advance-staging.log"
-            python3 - "$RUNNER_TEMP/$job_id-advance-failures.json" <<'PY'
-          import json,sys
-          report=json.load(open(sys.argv[1]))
-          if report['failed_batch_count'] or report['completed_batch_count'] != report['batch_count']:
-            raise SystemExit(f"{report['job_id']} did not fully complete: " + json.dumps(report,sort_keys=True))
-          print(json.dumps({'job_id':report['job_id'],'completed_batches':report['completed_batch_count'],
-                            'failed_batches':0},sort_keys=True))
-          PY
+            python3 scripts/verify_apt_stage_job_results.py \
+              --report "$RUNNER_TEMP/$job_id-advance-failures.json" \
+              --allowed-404 "$RUNNER_TEMP/known-source-404.json" \
+              --output "$RUNNER_TEMP/$job_id-advance-acceptance.json"
           done
           python3 scripts/package-apt-source-tranches.py filter-manifest \
             --manifest "$stage_out/source-manifest.json" --output-root "$stage_out"
@@ -401,7 +405,9 @@ jobs:
           for job_id in job-0001 job-0002 job-0003; do
             [ ! -f "$RUNNER_TEMP/$job_id-advance-staging.log" ] || cp "$RUNNER_TEMP/$job_id-advance-staging.log" "$RUNNER_TEMP/advance-evidence/"
             [ ! -f "$RUNNER_TEMP/$job_id-advance-failures.json" ] || cp "$RUNNER_TEMP/$job_id-advance-failures.json" "$RUNNER_TEMP/advance-evidence/"
+            [ ! -f "$RUNNER_TEMP/$job_id-advance-acceptance.json" ] || cp "$RUNNER_TEMP/$job_id-advance-acceptance.json" "$RUNNER_TEMP/advance-evidence/"
           done
+          [ ! -f "$RUNNER_TEMP/known-source-404.json" ] || cp "$RUNNER_TEMP/known-source-404.json" "$RUNNER_TEMP/advance-evidence/"
           [ ! -f "$RUNNER_TEMP/advance-repodata-report.json" ] || cp "$RUNNER_TEMP/advance-repodata-report.json" "$RUNNER_TEMP/advance-evidence/"
           [ ! -f "$RUNNER_TEMP/new-package-public.gpg" ] || cp "$RUNNER_TEMP/new-package-public.gpg" "$RUNNER_TEMP/advance-evidence/"
           [ ! -f "$RUNNER_TEMP/new-tranche-plan.json" ] || cp "$RUNNER_TEMP/new-tranche-plan.json" "$RUNNER_TEMP/advance-evidence/"
@@ -462,6 +468,9 @@ jobs:
           PY
               (cd "$RUNNER_TEMP/advance-evidence" && sha256sum --check SHA256SUMS)
             fi
+          elif [ -d "$RUNNER_TEMP/advance-stage-out" ]; then
+            mkdir -p "$RUNNER_TEMP/advance-evidence/partial-unsigned-stage"
+            cp -a "$RUNNER_TEMP/advance-stage-out/." "$RUNNER_TEMP/advance-evidence/partial-unsigned-stage/"
           fi
           cp config/termux-bootstrap-owned-directories.txt "$RUNNER_TEMP/advance-evidence/"
           echo "run_id=$GITHUB_RUN_ID" > "$RUNNER_TEMP/advance-evidence/run.txt"
