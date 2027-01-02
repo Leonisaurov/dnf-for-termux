@@ -6,6 +6,9 @@ on:
       - qualify/arm64-catalog-next-2027-01-01
     paths:
       - .github/workflows/dnf-arm64-next-tranche-runtime.yml
+      - scripts/audit_arm64_candidate_plans.py
+      - config/arm64-cli-candidates-532635.jsonl
+      - tests/test_arm64_candidate_plan_audit.py
       - scripts/verify_arm64_multijob_tranche.py
 
 permissions:
@@ -26,11 +29,11 @@ jobs:
       BASE_RPM_ARTIFACT_ID: 18111402263
       BASE_RPM_ARTIFACT_NAME: dnf-arm64-catalog-continuation-52440924809
       BASE_RPM_ARTIFACT_DIGEST: sha256:4dd698f6ff3e46e849ee988b622db90a8f6cea6f71eae35fe637d9151890e81f
-      TRANCHE_RUN_ID: 53075199768
-      TRANCHE_ARTIFACT_ID: 18376052681
-      TRANCHE_ARTIFACT_NAME: dnf-arm64-next-tranche-53075199768
-      TRANCHE_ARTIFACT_DIGEST: sha256:e2dbfe8260cf8b8608697819bf25597411cf7050f78076d0f7cfca61933c084e
-      TRANCHE_EXPECTED_COUNT: 284
+      TRANCHE_RUN_ID: 53244672260
+      TRANCHE_ARTIFACT_ID: 18444247082
+      TRANCHE_ARTIFACT_NAME: dnf-arm64-next-tranche-53244672260
+      TRANCHE_ARTIFACT_DIGEST: sha256:0cda72de29c968d838372c6daafdacdec8a81b90bc0a69fe38acb69e7b5d7b8f
+      TRANCHE_EXPECTED_COUNT: 211
 
     steps:
       - uses: actions/checkout@v4
@@ -66,7 +69,7 @@ jobs:
               if (data.expired || data.digest !== expected) throw new Error(`artifact ${artifact_id} digest differs`);
             }
 
-      - name: Download the exact 284 RPM signed tranche
+      - name: Download the exact 211 RPM signed tranche
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -278,6 +281,20 @@ jobs:
           PY
           )" >> "$GITHUB_ENV"
 
+      - name: Audit bounded candidate dependency plans against exact signed union
+        run: |
+          set -euo pipefail
+          python3 -m unittest tests.test_arm64_candidate_plan_audit -v
+          python3 scripts/audit_arm64_candidate_plans.py \
+            --tranche "$RUNNER_TEMP/tranche" \
+            --candidates config/arm64-cli-candidates-532635.jsonl \
+            --output "$RUNNER_TEMP/arm64-provider-plan-audit" \
+            --runtime "$ARM64_RUNTIME_EXECUTABLE" \
+            --store "$ARM64_RUNTIME_STORE" \
+            --repo-ids "$ARM64_RUNTIME_REPO_IDS" \
+            --timeout-seconds 25 --require-package fzf \
+            | tee "$RUNNER_TEMP/arm64-provider-plan-audit-summary.json"
+
       - name: Install, execute, and undo an exact new TUR package
         run: |
           set -euo pipefail
@@ -383,18 +400,172 @@ jobs:
           sha256sum "$RUNNER_TEMP/xsv-ucw-before.txt" "$RUNNER_TEMP/xsv-ucw-after-undo.txt" \
             | tee "$RUNNER_TEMP/xsv-ucw-nevra-sha256.txt"
 
+      - name: Install, execute, and undo exact fzf candidate from audited closure
+        run: |
+          set -euo pipefail
+          runtime="$ARM64_RUNTIME_EXECUTABLE"
+          store="$ARM64_RUNTIME_STORE"
+          repos="$ARM64_RUNTIME_REPO_IDS"
+          tranche="$RUNNER_TEMP/tranche"
+          row="$(python3 - "$tranche" <<'PY'
+          import json,sys
+          from pathlib import Path
+          rows=[]
+          for job in ('job-0001-signed','job-0002-signed','job-0003-signed'):
+              rows.extend(json.loads((Path(sys.argv[1])/job/'tranche-manifest.json').read_text())['packages'])
+          matches=[r for r in rows if r['source']=='termux-main' and r['name']=='fzf'
+                   and r['version']=='0.77.0' and r['architecture']=='aarch64'
+                   and r['deb_sha256']=='f91d499d4d5b39f005ed55e63680c3b990c21202edbfa25fbc0f994e89040993'
+                   and r['rpm_sha256_signed']=='fb4029f8f932b29de8b417cb52d32461c6e2e1ae1d99d68386fdfc7feacac68e']
+          if len(matches)!=1: raise SystemExit(f'exact signed fzf identity count is {len(matches)}')
+          print(json.dumps(matches[0],sort_keys=True))
+          PY
+          )"
+          spec="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_filename"][:-4])' "$row")"
+          printf 'source=termux-main\nname=fzf\nversion=0.77.0\narchitecture=aarch64\ndeb_sha256=f91d499d4d5b39f005ed55e63680c3b990c21202edbfa25fbc0f994e89040993\nrpm_sha256_signed=fb4029f8f932b29de8b417cb52d32461c6e2e1ae1d99d68386fdfc7feacac68e\nrpm_signer=%s\n' \
+            "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_signer_fingerprint"])' "$row")" \
+            | tee "$RUNNER_TEMP/fzf-provenance.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q fzf \
+            > "$RUNNER_TEMP/fzf-not-preinstalled.txt" 2>&1 && { echo 'fzf unexpectedly preinstalled' >&2; exit 1; }
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/fzf-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install --assumeno "$spec" \
+            > "$RUNNER_TEMP/fzf-install-plan.txt" 2>&1 || plan_status=$?
+          plan_status="${plan_status:-0}"
+          python3 scripts/dnf5_plan_gate.py --plan "$RUNNER_TEMP/fzf-install-plan.txt" \
+            --exit-status "$plan_status" --package fzf --arch aarch64 \
+            | tee "$RUNNER_TEMP/fzf-plan-classification.json"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install "$spec" \
+            2>&1 | tee "$RUNNER_TEMP/fzf-install.txt"
+          if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/fzf-install.txt"; then
+            echo 'DNF fzf install log contains a scriptlet or command failure' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/fzf --version | tee "$RUNNER_TEMP/fzf-execute.txt"
+          grep -E '^0\.77\.0([[:space:]]|$)' "$RUNNER_TEMP/fzf-execute.txt"
+          history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list 2>&1 | tee "$RUNNER_TEMP/fzf-history.txt")"
+          txid="$(printf '%s\n' "$history" | awk 'NR > 1 && $1 ~ /^[0-9]+$/ {print $1; exit}')"
+          test -n "$txid"
+          printf 'history_id=%s\n' "$txid" | tee "$RUNNER_TEMP/fzf-history-id.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" history undo "$txid" \
+            2>&1 | tee "$RUNNER_TEMP/fzf-undo.txt"
+          if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/fzf-undo.txt"; then
+            echo 'DNF fzf undo log contains a scriptlet or command failure' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q fzf \
+            > "$RUNNER_TEMP/fzf-removed.txt" 2>&1 && { echo 'fzf remains installed after history undo' >&2; exit 1; }
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            test ! -e /data/data/com.termux/files/usr/bin/fzf
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/fzf-after-undo.txt"
+          diff -u "$RUNNER_TEMP/fzf-before.txt" "$RUNNER_TEMP/fzf-after-undo.txt"
+          sha256sum "$RUNNER_TEMP/fzf-before.txt" "$RUNNER_TEMP/fzf-after-undo.txt" \
+            | tee "$RUNNER_TEMP/fzf-nevra-sha256.txt"
+
+      - name: Install, execute, and undo a second exact ARM64 package closure
+        run: |
+          set -euo pipefail
+          runtime="$ARM64_RUNTIME_EXECUTABLE"
+          store="$ARM64_RUNTIME_STORE"
+          repos="$ARM64_RUNTIME_REPO_IDS"
+          tranche="$RUNNER_TEMP/tranche"
+          package_row="$(python3 - "$tranche" <<'PY'
+          import json,sys
+          from pathlib import Path
+          rows=[]
+          for job in ('job-0001-signed','job-0002-signed','job-0003-signed'):
+              rows.extend(json.loads((Path(sys.argv[1])/job/'tranche-manifest.json').read_text())['packages'])
+          matches=[r for r in rows if r['source']=='termux-main' and r['name']=='fzf'
+                   and r['version']=='0.77.0' and r['architecture']=='aarch64'
+                   and r['deb_sha256']=='f91d499d4d5b39f005ed55e63680c3b990c21202edbfa25fbc0f994e89040993'
+                   and r['rpm_sha256_signed']=='fb4029f8f932b29de8b417cb52d32461c6e2e1ae1d99d68386fdfc7feacac68e']
+          if len(matches)!=1: raise SystemExit(f'exact signed fzf source identity count is {len(matches)}')
+          print(json.dumps(matches[0],sort_keys=True))
+          PY
+          )"
+          spec="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_filename"][:-4])' "$package_row")"
+          printf 'source=termux-main\nname=fzf\nversion=0.77.0\narchitecture=aarch64\ndeb_sha256=f91d499d4d5b39f005ed55e63680c3b990c21202edbfa25fbc0f994e89040993\nrpm_sha256_signed=fb4029f8f932b29de8b417cb52d32461c6e2e1ae1d99d68386fdfc7feacac68e\nrpm_signer=%s\n' \
+            "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_signer_fingerprint"])' "$package_row")" \
+            | tee "$RUNNER_TEMP/fzf-provenance.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q fzf \
+            > "$RUNNER_TEMP/fzf-not-preinstalled.txt" 2>&1 && { echo 'fzf unexpectedly preinstalled' >&2; exit 1; }
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/fzf-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" repoquery \
+            --queryformat='%{name}-%{version}-%{release}.%{arch}' "$spec" \
+            | tee "$RUNNER_TEMP/fzf-query.txt"
+          grep -Fx "$spec" "$RUNNER_TEMP/fzf-query.txt"
+          set +e
+          plan="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install --assumeno "$spec" 2>&1)"
+          plan_status=$?
+          set -e
+          printf '%s\n' "$plan" | tee "$RUNNER_TEMP/fzf-plan.txt"
+          python3 scripts/dnf5_plan_gate.py --plan "$RUNNER_TEMP/fzf-plan.txt" \
+            --exit-status "$plan_status" --package fzf --arch aarch64 \
+            | tee "$RUNNER_TEMP/fzf-plan-classification.json"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/fzf-before-install.txt"
+          if ! cmp -s "$RUNNER_TEMP/fzf-before.txt" "$RUNNER_TEMP/fzf-before-install.txt"; then
+            echo 'RPM inventory changed during fzf plan' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install "$spec" \
+            2>&1 | tee "$RUNNER_TEMP/fzf-install.txt"
+          if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/fzf-install.txt"; then
+            echo 'DNF fzf install log contains a scriptlet or command failure' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            /data/data/com.termux/files/usr/bin/fzf --version \
+            | tee "$RUNNER_TEMP/fzf-execute.txt"
+          grep -Fx '0.77.0 (aarch64-unknown-linux-android)' "$RUNNER_TEMP/fzf-execute.txt"
+          history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 history list 2>&1 | tee "$RUNNER_TEMP/fzf-history.txt")"
+          txid="$(printf '%s\n' "$history" | awk 'NR > 1 && $1 ~ /^[0-9]+$/ {print $1; exit}')"
+          test -n "$txid"
+          printf 'history_id=%s\n' "$txid" | tee "$RUNNER_TEMP/fzf-history-id.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" history undo "$txid" \
+            2>&1 | tee "$RUNNER_TEMP/fzf-undo.txt"
+          if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/fzf-undo.txt"; then
+            echo 'DNF fzf undo log contains a scriptlet or command failure' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q fzf \
+            > "$RUNNER_TEMP/fzf-removed.txt" 2>&1 && { echo 'fzf remains installed after undo' >&2; exit 1; }
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            test ! -e /data/data/com.termux/files/usr/bin/fzf
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' \
+            | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/fzf-after-undo.txt"
+          diff -u "$RUNNER_TEMP/fzf-before.txt" "$RUNNER_TEMP/fzf-after-undo.txt"
+          sha256sum "$RUNNER_TEMP/fzf-before.txt" "$RUNNER_TEMP/fzf-after-undo.txt" \
+            | tee "$RUNNER_TEMP/fzf-nevra-sha256.txt"
+
       - name: Retain runtime evidence
         if: always()
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/arm64-next-runtime-evidence"
           mkdir -p "$out"
+          cp -a "$RUNNER_TEMP/arm64-provider-plan-audit" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/arm64-provider-plan-audit-summary.json" "$out/" 2>/dev/null || true
           cp "$RUNNER_TEMP/tranche-artifact.json" "$out/" 2>/dev/null || true
           cp "$RUNNER_TEMP/prior-base-artifact.json" "$RUNNER_TEMP/prior-pcre-provenance.json" \
              "$RUNNER_TEMP/prior-package-public.gpg" "$out/" 2>/dev/null || true
           cp "$RUNNER_TEMP/tranche-verification.json" "$RUNNER_TEMP/tranche-verification.log" \
              "$RUNNER_TEMP/bootstrap-inner-sha256.txt" "$out/" 2>/dev/null || true
           cp "$RUNNER_TEMP"/xsv-ucw-* "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP"/fzf-* "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP"/fzf-* "$out/" 2>/dev/null || true
           echo "run_id=$GITHUB_RUN_ID" > "$out/run.txt"
           echo "commit=$GITHUB_SHA" >> "$out/run.txt"
           echo 'runtime=Termux Runtime native ARM64 Bionic PRoot' >> "$out/run.txt"
