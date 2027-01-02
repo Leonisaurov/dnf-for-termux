@@ -18,6 +18,10 @@ test -n "$key_fpr"
 public_key="$work/public.asc"
 gpg --batch --armor --export "$key_fpr" > "$public_key"
 printf '%%_openpgp_sign_id %s\n%%_openpgp_sign gpg\n' "$key_fpr" > "$HOME/.rpmmacros"
+hostdb="$work/host-rpmdb"
+mkdir -p "$hostdb"
+rpm --dbpath "$hostdb" --initdb
+rpm --dbpath "$hostdb" --import "$public_key"
 
 make_rpm() {
   local name="$1" version="$2" release="$3" requires="$4" provides="$5"
@@ -45,7 +49,8 @@ EOF
   test -n "$rpm_file"
   cp "$rpm_file" "$work/"
   rpmsign --addsign --key-id "$key_fpr" "$work/$(basename "$rpm_file")"
-  rpm -K "$work/$(basename "$rpm_file")" | grep -Eq 'digests signatures OK'
+  rpm --dbpath "$hostdb" -K "$work/$(basename "$rpm_file")" \
+    | tee -a "$work/signature-checks.log" | grep -Eq 'digests signatures OK'
 }
 
 make_repo() {
