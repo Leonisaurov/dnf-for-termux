@@ -24,9 +24,33 @@ REATTEST = importlib.machinery.SourceFileLoader(
 class ResumeArtifactTests(unittest.TestCase):
     def test_continuation_selector_shell_and_python_argument_counts_match(self):
         workflow = (ROOT / ".github/workflows/dnf-arm64-next-scheduler-continuation.yml").read_text()
-        self.assertIn('"$RUNNER_TEMP/advance-inventory.json" "$RUNNER_TEMP/selected-job-ids.txt" <<\'PY\'', workflow)
-        self.assertIn("if len(sys.argv) != 5:", workflow)
-        self.assertIn("inventory_path,checkpoint_path,out_path,selected_jobs_path=map(Path,sys.argv[1:5])", workflow)
+        self.assertIn("scripts/select-apt-source-continuation.py annotate", workflow)
+        self.assertIn("scripts/select-apt-source-continuation.py select", workflow)
+
+    def test_continuation_selector_cli_writes_selected_jobs_and_checkpoint_hash(self):
+        selector = importlib.machinery.SourceFileLoader(
+            "select_apt_source_continuation", str(ROOT / "scripts/select-apt-source-continuation.py")
+        ).load_module()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            checkpoint = root / "checkpoint.json"
+            checkpoint.write_text(json.dumps({"arch": "aarch64", "packages": {"a": {}}}))
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps({"arch": "aarch64", "verified_prior_conversion_keys": ["k"]}))
+            schedule = root / "schedule.json"
+            schedule.write_text(json.dumps({"arch": "aarch64", "jobs": [
+                {"id": f"job-{i:04d}", "deb_download_bytes": 10} for i in range(1, 4)], "totals": {"pending": 3}}))
+            selected = root / "selected.txt"
+            result = selector.select(schedule, checkpoint, inventory, selected)
+            self.assertEqual(selected.read_text(), "job-0001\njob-0002\njob-0003\n")
+            saved = json.loads(checkpoint.read_text())
+            self.assertEqual(len(saved["plan_sha256"]), 64)
+            self.assertEqual(result["verified_prior_conversion_keys"], 1)
+            bad_schedule = root / "bad.json"
+            bad_schedule.write_text(json.dumps({"arch": "aarch64", "jobs": [
+                {"id": f"job-{i:04d}", "deb_download_bytes": 67108865} for i in range(1, 4)]}))
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                selector.select(bad_schedule, checkpoint, inventory, selected)
 
     def test_reattest_keeps_signed_history_but_reports_currently_stale_checkpoint_rows(self):
         with tempfile.TemporaryDirectory() as temp:
