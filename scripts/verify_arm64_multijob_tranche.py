@@ -31,6 +31,24 @@ def selected_job_ids(state: dict) -> list[str]:
     return ids
 
 
+def verify_prior_union(prior: dict, full_rows: dict, signed_rows: dict,
+                       state_prior_count: int) -> None:
+    prior_rows = {identity(row): row for row in prior.get("packages", [])}
+    if (prior.get("arch") != "aarch64"
+            or prior.get("package_count") != len(prior_rows)
+            or len(prior_rows) != state_prior_count):
+        raise VerifyError("pinned prior manifest architecture/count differs from tranche state")
+    if set(prior_rows) & set(signed_rows):
+        raise VerifyError("new tranche repeats a source-qualified prior identity")
+    if set(full_rows) != set(prior_rows) | set(signed_rows):
+        raise VerifyError("full signed manifest is not the exact prior plus tranche union")
+    for key, old in prior_rows.items():
+        current = full_rows[key]
+        for field in ("rpm_filename", "rpm_sha256_signed", "rpm_size_signed", "rpm_signer_fingerprint"):
+            if old.get(field) != current.get(field):
+                raise VerifyError(f"full manifest changes prior {field}: {key}")
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -77,7 +95,8 @@ def check_sums(root: Path, name: str) -> None:
         raise VerifyError(f"checksum failure in {name}: {result.stdout}{result.stderr}")
 
 
-def verify(root: Path, output: Path, expected_count: int) -> dict:
+def verify(root: Path, output: Path, expected_count: int,
+           prior_manifest_path: Path | None = None) -> dict:
     root = root.resolve()
     check_sums(root, "tranche")
     full_path = root / "source-manifest-signed.json"
@@ -157,6 +176,11 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
     if set(signed_rows) != planned:
         raise VerifyError("three signed job manifests do not equal the exact conversion plan")
 
+    prior_count = int(state["prior_package_count"])
+    if prior_manifest_path is not None:
+        prior = json.loads(prior_manifest_path.read_text())
+        verify_prior_union(prior, full_rows, signed_rows, prior_count)
+
     with tempfile.TemporaryDirectory(prefix="arm64-multijob-rpmdb-") as temp:
         db = Path(temp) / "rpmdb"
         subprocess.run(["rpm", "--dbpath", str(db), "--initdb"], check=True, capture_output=True, text=True)
@@ -206,7 +230,7 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
 
     report = {
         "arch": "aarch64", "new_distinct_signed_rpms": len(signed_rows),
-        "prior_manifest_records": int(state["prior_package_count"]),
+        "prior_manifest_records": prior_count,
         "full_manifest_records": len(full_rows), "by_job": per_job,
         "by_source": {source: sum(row["source"] == source for row in signed_rows.values())
                       for source in sorted({row["source"] for row in signed_rows.values()})},
@@ -225,9 +249,12 @@ def main() -> int:
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--expected-count", required=True, type=int)
+    parser.add_argument("--prior-manifest", type=Path,
+                        help="verify the exact signed union against a pinned prior manifest")
     args = parser.parse_args()
     try:
-        print(json.dumps(verify(args.root, args.output, args.expected_count), sort_keys=True))
+        print(json.dumps(verify(args.root, args.output, args.expected_count,
+                                args.prior_manifest), sort_keys=True))
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError,
             subprocess.CalledProcessError, VerifyError) as error:
         print(f"verify-arm64-multijob-tranche: {error}", file=sys.stderr)

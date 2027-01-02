@@ -34,5 +34,38 @@ class SelectedJobIdTests(unittest.TestCase):
             MODULE.selected_job_ids(state)
 
 
+class PriorUnionTests(unittest.TestCase):
+    def row(self, name, digest, rpm_digest):
+        return {"source": "termux-main", "name": name, "version": "1-0",
+                "architecture": "aarch64", "deb_sha256": digest,
+                "rpm_filename": f"{name}-1-0.aarch64.rpm",
+                "rpm_sha256_signed": rpm_digest, "rpm_size_signed": 10,
+                "rpm_signer_fingerprint": "A" * 40}
+
+    def test_accepts_exact_disjoint_union_and_unchanged_prior_bytes(self):
+        old = self.row("old", "1" * 64, "2" * 64)
+        new = self.row("new", "3" * 64, "4" * 64)
+        prior = {"arch": "aarch64", "package_count": 1, "packages": [old]}
+        MODULE.verify_prior_union(prior, {MODULE.identity(old): old, MODULE.identity(new): new},
+                                  {MODULE.identity(new): new}, 1)
+
+    def test_rejects_prior_identity_repeated_as_new(self):
+        old = self.row("old", "1" * 64, "2" * 64)
+        prior = {"arch": "aarch64", "package_count": 1, "packages": [old]}
+        with self.assertRaisesRegex(MODULE.VerifyError, "repeats"):
+            MODULE.verify_prior_union(prior, {MODULE.identity(old): old},
+                                      {MODULE.identity(old): old}, 1)
+
+    def test_rejects_changed_prior_signed_bytes(self):
+        old = self.row("old", "1" * 64, "2" * 64)
+        changed = {**old, "rpm_sha256_signed": "5" * 64}
+        new = self.row("new", "3" * 64, "4" * 64)
+        prior = {"arch": "aarch64", "package_count": 1, "packages": [old]}
+        with self.assertRaisesRegex(MODULE.VerifyError, "changes prior rpm_sha256_signed"):
+            MODULE.verify_prior_union(prior, {MODULE.identity(changed): changed,
+                                              MODULE.identity(new): new},
+                                      {MODULE.identity(new): new}, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
