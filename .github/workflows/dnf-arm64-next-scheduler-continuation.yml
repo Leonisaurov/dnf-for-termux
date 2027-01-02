@@ -199,7 +199,17 @@ jobs:
           new_rows = state["new_packages"]
           new_ids = {(r["source"], r["name"], r["version"], r["architecture"], r["deb_sha256"]) for r in new_rows}
           if len(new_ids) != 284 or full_ids != prior_ids | new_ids or prior_ids & new_ids:
-              raise SystemExit("exact 704 + 284 identity union invariant failed")
+              missing = sorted((prior_ids | new_ids) - full_ids)[:5]
+              unexpected = sorted(full_ids - (prior_ids | new_ids))[:5]
+              overlap = sorted(prior_ids & new_ids)[:5]
+              raise SystemExit(
+                  "exact 704 + 284 identity union invariant failed: "
+                  f"prior={len(prior_ids)} tranche_rows={len(new_rows)} "
+                  f"tranche_unique={len(new_ids)} full={len(full_ids)} "
+                  f"union={len(prior_ids | new_ids)} overlap={len(prior_ids & new_ids)} "
+                  f"missing_examples={missing!r} unexpected_examples={unexpected!r} "
+                  f"overlap_examples={overlap!r}"
+              )
           checkpoint_rows = checkpoint.get("packages", {})
           if not checkpoint_rows or checkpoint.get("arch") != "aarch64":
               raise SystemExit("continuation checkpoint is empty or has the wrong architecture")
