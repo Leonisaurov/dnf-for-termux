@@ -90,6 +90,30 @@ prior failure and inverse negative, named package versus virtual alternative,
 versioned/unversioned Provides, epoch/upstream hyphen/revision/tildes,
 Pre-Depends, rich alternatives, architecture aliases/negation/wildcards,
 build-profile fail-closed behavior, non-applicable versus applicable
-Replaces, and explicit Conflicts/Breaks rendering. These are translator tests
-only; an authenticated source index, real RPM headers, native RPM version
-ordering, DNF solver, install, and rollback remain unverified by this slice.
+Replaces, and explicit Conflicts/Breaks rendering. Those tests alone do not
+cover an authenticated catalog or Termux/Bionic runtime; the hosted native
+solver evidence is recorded below.
+
+## Native RPM/DNF5 solver fixture
+
+Hosted run `53278089625`, job `164994210092`, passed on Fedora 45 using RPM
+6.1.0, DNF5/libdnf5 5.4.6.0. It builds disposable RPMs from the emitted
+relation forms, signs the RPMs and `repomd.xml` with an ephemeral test key,
+imports that key into isolated RPM databases, and runs DNF5 against temporary
+installroots with `gpgcheck=1` and `repo_gpgcheck=1`.
+
+- An exact named provider at the required EVR installed successfully.
+- A rich alternative whose exact-name candidate was too old resolved through
+  a versioned virtual provider at epoch 2; RPM/DNF5 accepted
+  `2:1.0-1 >= 2:1.0~rc1-1`.
+- The inverse tilde case rejected `2:1.0~rc1-1` for a requirement of
+  `>= 2:1.0-1`.
+- A modified `repomd.xml` with the original detached signature was rejected.
+- The translator rejected applicable Debian `Replaces` rather than emitting
+  RPM `Obsoletes`; in the separate safe-package transaction, the legacy RPM
+  remained installed and the candidate RPM had no `Obsoletes` header.
+
+This is native glibc RPM/DNF5 solver evidence only. It does not qualify
+Termux/Bionic RPM behavior, the project stack's RPM/libdnf build, source
+catalog conversion, or a physical Android installation. The Fedora 45
+container is an ephemeral hosted fixture environment, not a deployment target.
