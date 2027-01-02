@@ -397,11 +397,14 @@ runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
 test "$(inventory | sha256sum | awk '{print $1}')" = "$baseline_hash"
 echo 'expected rejection: second RPM could not replace an already-owned payload; owner bytes and inventory stayed unchanged'
 
-# A package claiming a child of a symlink or regular-file parent must fail
-# without following/replacing it. Each target and sentinel is inside the
-# disposable guest prefix and is observed before and after the DNF attempt.
+# A package claiming a child of a symlink or regular-file parent should fail
+# without following/replacing it. If RPM accepts either case, observe and
+# safely undo that transaction in this disposable prefix, then keep the gate
+# red so it cannot be mistaken for supported collision behavior.
 probe_parent=/data/data/com.termux/files/usr/share/dnf5-fs/parent-probe
 probe_target=/data/data/com.termux/files/usr/share/dnf5-fs/symlink-target
+symlink_accepted=0
+non_directory_accepted=0
 runtime_run install -d -m 0755 "$probe_target"
 runtime_run sh -c 'printf target-sentinel > "$1"' sh "$probe_target/sentinel"
 runtime_run ln -s "$probe_target" "$probe_parent"
@@ -410,15 +413,39 @@ link_sentinel_sha="$(runtime_run sha256sum "$probe_target/sentinel" | awk '{prin
 link_inventory_hash="$(inventory | sha256sum | awk '{print $1}')"
 if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
   install fixture-parent-probe > "$work/symlink-parent-rejection.log" 2>&1; then
-  echo 'Bionic RPM followed or accepted a symlink parent for an owned directory' >&2
-  exit 1
+  symlink_accepted=1
+  cat "$work/symlink-parent-rejection.log"
+  runtime_run rpm -q fixture-parent-probe >/dev/null
+  if runtime_run test -L "$probe_parent"; then
+    test "$(runtime_run readlink "$probe_parent")" = "$link_before"
+    if runtime_run test -f "$probe_target/payload"; then
+      test "$(runtime_run cat "$probe_target/payload")" = should-not-appear
+      echo 'unsafe observation: DNF accepted the package and wrote payload through the symlink parent'
+    else
+      echo 'unsafe observation: DNF accepted the package while symlink parent remained; payload was not at link target'
+    fi
+  else
+    echo "unsafe observation: DNF accepted the package and changed parent type to $(runtime_run stat -c '%F' "$probe_parent")"
+  fi
+  symlink_history="$(latest_history_id)"
+  runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+    history undo "$symlink_history"
+  test "$(inventory | sha256sum | awk '{print $1}')" = "$link_inventory_hash"
+  test "$(runtime_run sha256sum "$probe_target/sentinel" | awk '{print $1}')" = "$link_sentinel_sha"
+  runtime_run test ! -e "$probe_target/payload"
+  runtime_run test -L "$probe_parent"
+  test "$(runtime_run readlink "$probe_parent")" = "$link_before"
+  echo 'cleanup observation: test transaction undo removed its package record/payload and preserved symlink target sentinel'
+else
+  cat "$work/symlink-parent-rejection.log"
+  grep -F "$probe_parent" "$work/symlink-parent-rejection.log"
+  test "$(inventory | sha256sum | awk '{print $1}')" = "$link_inventory_hash"
+  runtime_run test ! -e "$probe_target/payload"
+  runtime_run test -L "$probe_parent"
+  test "$(runtime_run readlink "$probe_parent")" = "$link_before"
+  test "$(runtime_run sha256sum "$probe_target/sentinel" | awk '{print $1}')" = "$link_sentinel_sha"
+  echo 'expected rejection: symlink parent remained unchanged and target sentinel/payload inventory were unchanged'
 fi
-grep -F "$probe_parent" "$work/symlink-parent-rejection.log"
-test "$(runtime_run readlink "$probe_parent")" = "$link_before"
-test "$(runtime_run sha256sum "$probe_target/sentinel" | awk '{print $1}')" = "$link_sentinel_sha"
-runtime_run test ! -e "$probe_target/payload"
-test "$(inventory | sha256sum | awk '{print $1}')" = "$link_inventory_hash"
-echo 'expected rejection: symlink parent remained unchanged and target sentinel/payload inventory were unchanged'
 
 runtime_run rm "$probe_parent"
 runtime_run sh -c 'printf non-directory-sentinel > "$1"' sh "$probe_parent"
@@ -427,15 +454,26 @@ file_sentinel_sha="$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')"
 file_inventory_hash="$(inventory | sha256sum | awk '{print $1}')"
 if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
   install fixture-parent-probe > "$work/non-directory-parent-rejection.log" 2>&1; then
-  echo 'Bionic RPM accepted a regular-file parent for an owned directory' >&2
-  exit 1
+  non_directory_accepted=1
+  cat "$work/non-directory-parent-rejection.log"
+  runtime_run rpm -q fixture-parent-probe >/dev/null
+  echo 'unsafe observation: DNF accepted a package with a pre-existing regular-file parent'
+  non_directory_history="$(latest_history_id)"
+  runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+    history undo "$non_directory_history"
+  test "$(inventory | sha256sum | awk '{print $1}')" = "$file_inventory_hash"
+  test "$(guest_path_snapshot "$probe_parent")" = "$file_before"
+  test "$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')" = "$file_sentinel_sha"
+  echo 'cleanup observation: test transaction undo restored RPM inventory and preserved non-directory sentinel'
+else
+  cat "$work/non-directory-parent-rejection.log"
+  grep -F "$probe_parent" "$work/non-directory-parent-rejection.log"
+  test "$(guest_path_snapshot "$probe_parent")" = "$file_before"
+  test "$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')" = "$file_sentinel_sha"
+  runtime_run test ! -e "$probe_parent/payload"
+  test "$(inventory | sha256sum | awk '{print $1}')" = "$file_inventory_hash"
+  echo 'expected rejection: non-directory parent remained byte/type/mode stable and RPM inventory was unchanged'
 fi
-grep -F "$probe_parent" "$work/non-directory-parent-rejection.log"
-test "$(guest_path_snapshot "$probe_parent")" = "$file_before"
-test "$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')" = "$file_sentinel_sha"
-runtime_run test ! -e "$probe_parent/payload"
-test "$(inventory | sha256sum | awk '{print $1}')" = "$file_inventory_hash"
-echo 'expected rejection: non-directory parent remained byte/type/mode stable and RPM inventory was unchanged'
 
 empty_dir=/data/data/com.termux/files/usr/share/dnf5-fs/initially-absent
 runtime_run test ! -e "$empty_dir"
@@ -451,6 +489,10 @@ if runtime_run test -d "$empty_dir"; then
   echo 'observed filesystem residue: initially absent shared directory remains empty after RPM history undo'
 else
   echo 'observed filesystem result: initially absent shared directory was removed by RPM history undo'
+fi
+if [ "$symlink_accepted" -ne 0 ] || [ "$non_directory_accepted" -ne 0 ]; then
+  echo "FAIL: RPM accepted invalid parent path type (symlink=$symlink_accepted non-directory=$non_directory_accepted)" >&2
+  exit 1
 fi
 set +x
 
