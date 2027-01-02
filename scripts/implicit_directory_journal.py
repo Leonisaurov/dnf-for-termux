@@ -29,12 +29,14 @@ class JournalError(RuntimeError):
 class ImplicitDirectoryJournal:
     SCHEMA = 1
 
-    def __init__(self, root: Path, journal: Path, key: bytes):
+    def __init__(self, root: Path, journal: Path, key: bytes, *,
+                 trusted_single_writer_fixture: bool = False):
         self.root = root
         self.journal = journal
         if len(key) < 32:
             raise ValueError("journal authentication key must be at least 32 bytes")
         self._key = key
+        self._trusted_single_writer_fixture = trusted_single_writer_fixture
         self._root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         root_stat = os.fstat(self._root_fd)
         if not stat.S_ISDIR(root_stat.st_mode):
@@ -48,9 +50,9 @@ class ImplicitDirectoryJournal:
             self.close()
             raise
         parent_info = os.fstat(self._journal_parent_fd)
-        if parent_info.st_uid != os.geteuid() or stat.S_IMODE(parent_info.st_mode) & 0o022:
+        if parent_info.st_uid != os.geteuid() or stat.S_IMODE(parent_info.st_mode) & 0o077:
             self.close()
-            raise JournalError("journal parent must be private to the current user")
+            raise JournalError("journal parent must grant no group/other permissions")
 
     def close(self) -> None:
         if self._root_fd is not None:
@@ -129,7 +131,8 @@ class ImplicitDirectoryJournal:
             raise
 
     @staticmethod
-    def _rename_noreplace(parent_fd: int, source: str, target: str) -> None:
+    def _rename_noreplace(source_parent_fd: int, source: str,
+                          target_parent_fd: int, target: str) -> None:
         """Use Linux renameat2(RENAME_NOREPLACE); otherwise fail closed."""
         libc = ctypes.CDLL(None, use_errno=True)
         renameat2 = getattr(libc, "renameat2", None)
@@ -137,7 +140,8 @@ class ImplicitDirectoryJournal:
             raise JournalError("atomic no-replace directory publication unavailable")
         renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
         renameat2.restype = ctypes.c_int
-        result = renameat2(parent_fd, os.fsencode(source), parent_fd, os.fsencode(target), 1)  # RENAME_NOREPLACE
+        result = renameat2(source_parent_fd, os.fsencode(source),
+                           target_parent_fd, os.fsencode(target), 1)  # RENAME_NOREPLACE
         if result != 0:
             error = ctypes.get_errno()
             raise OSError(error, os.strerror(error), target)
@@ -299,15 +303,20 @@ class ImplicitDirectoryJournal:
         """Test-only callback model using private staging + no-replace rename."""
         self.begin_directory_intent(transaction, package, relative)
         parts = self._safe_relative(relative)
-        parent, name = self._parent_fd(parts)
+        target_parent, name = self._parent_fd(parts)
+        staging_parent = self._journal_parent_fd
         stage_name = ".dnf-journal-stage-" + secrets.token_hex(16)
         stage_fd = None
         try:
-            os.mkdir(stage_name, mode, dir_fd=parent)
-            stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-            os.fsync(parent)
-            self._rename_noreplace(parent, stage_name, name)
-            os.fsync(parent)
+            if os.fstat(staging_parent).st_dev != os.fstat(target_parent).st_dev:
+                raise JournalError("private staging and target must share a filesystem")
+            os.mkdir(stage_name, mode, dir_fd=staging_parent)
+            stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                               dir_fd=staging_parent)
+            os.fsync(staging_parent)
+            self._rename_noreplace(staging_parent, stage_name, target_parent, name)
+            os.fsync(staging_parent)
+            os.fsync(target_parent)
             identity = self._identity_from_stat(os.fstat(stage_fd))
             # A replacement before this check is rejected. A replacement after
             # it cannot alter the descriptor-derived identity stored below, so
@@ -317,7 +326,7 @@ class ImplicitDirectoryJournal:
         finally:
             if stage_fd is not None:
                 os.close(stage_fd)
-            os.close(parent)
+            os.close(target_parent)
         def attest(payload):
             record = payload["directories"].get(relative)
             if not record or record["creator"] != transaction or record["state"] != "intent":
@@ -423,8 +432,8 @@ class ImplicitDirectoryJournal:
                 return False, "directory identity is stale or changed"
             if not empty:
                 return False, "directory is not empty"
-            if not test_only:
-                return False, "runtime cleanup decisions are disabled"
+            if not test_only or not self._trusted_single_writer_fixture:
+                return False, "cleanup eligibility is limited to an explicitly trusted test fixture"
             return True, "eligible for a separately reviewed cleanup operation"
         except (JournalError, OSError) as error:
             return False, str(error)

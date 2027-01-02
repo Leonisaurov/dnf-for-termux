@@ -9,16 +9,28 @@ eligibility decision; there is deliberately no removal method, RPM hook,
 scriptlet, runtime integration, or call to `rmdir`.
 
 The experiment demonstrates a narrow test-only creation path: the callback
-persists an intent, creates a randomized sibling directory under a pinned
-parent descriptor, opens and retains that directory descriptor, and publishes
-it with Linux `renameat2(RENAME_NOREPLACE)`. The journal stores identity from
-the retained descriptor, never from a later lookup of the destination name.
-If publication is unavailable, the destination appears concurrently, or a
-swap is observed before attestation, the operation fails closed. A crash after
-publication but before the journal commit leaves an intent that is never
-eligible. Simulating RPM making the same directory without calling this
-callback remains ineligible. This still does **not** establish provenance for
-RPM's current implicit parent creation.
+persists an intent, creates a randomized staging directory in the pinned,
+private journal-parent directory, retains its descriptor, and publishes it to
+the target parent with Linux `renameat2(RENAME_NOREPLACE)`. The staging and
+target parents must be on the same filesystem. The journal stores identity
+from the retained descriptor, never from a later lookup of the destination
+name. The journal parent must be owned by the current user and grant no group
+or other permissions. This is a **single trusted writer fixture** assumption; another
+process running under the same UID can still manipulate the staging parent and
+has access to the same-user journal/key boundary. HMAC is tamper evidence
+against parties without the key, not authentication against the same UID.
+
+Runtime eligibility is denied by default. A positive point-in-time test
+decision requires the explicit `trusted_single_writer_fixture=True` constructor
+precondition and `test_only=True` planner opt-in. If publication is unavailable,
+the destination appears concurrently, or a swap is observed before
+attestation, the operation fails closed. A crash after publication but before
+the journal commit leaves an intent that is never eligible. The reproduced
+same-UID stage swap is explicitly outside the trusted-fixture assumption and
+is denied whenever that assumption is not granted. Simulating RPM making the
+same directory without calling this callback also remains ineligible. This
+still does **not** establish provenance for RPM's current implicit parent
+creation.
 
 ## Prototype safeguards
 
@@ -76,12 +88,13 @@ should be added based solely on an empty-directory scan.
 The temporary-root suite covers successful callback creation and read-only,
 repeatable planning; pre-existing empty directories; foreign sentinels;
 shared owners; failed and incomplete transactions; both crash windows (before
-mkdir and after publication/before attestation); the reported destination-swap
-race; concurrent destination creation and no-replace collision; missing and
-tampered journals; root open/path swap; lock symlink replacement; path
-traversal; parent and target symlinks; stale inode/mode; unverified or foreign
-RPM owners; active transactions; and atomic-replace fault injection. None of
-these tests models an actual RPM transaction.
+mkdir and after publication/before attestation); the reported post-publication
+destination swap; the reported same-UID staging-name swap under the
+untrusted/default-deny mode; concurrent destination creation and no-replace
+collision; missing and tampered journals; root open/path swap; lock symlink
+replacement; path traversal; parent and target symlinks; stale inode/mode;
+unverified or foreign RPM owners; active transactions; and atomic-replace
+fault injection. None of these tests models an actual RPM transaction.
 
 Command:
 

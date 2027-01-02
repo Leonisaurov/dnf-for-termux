@@ -21,7 +21,9 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         (self.root / "share").mkdir()
         self.path = self.base / "journal.json"
         self.key = b"unit-test-key-material-32-bytes!!"
-        self.journal = JOURNAL.ImplicitDirectoryJournal(self.root, self.path, self.key)
+        self.journal = JOURNAL.ImplicitDirectoryJournal(
+            self.root, self.path, self.key, trusted_single_writer_fixture=True
+        )
         self.journal.initialize()
 
     def tearDown(self):
@@ -44,7 +46,7 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         self.release(rel)
         before = self.journal._identity(rel)
         self.assertEqual(self.journal.plan_cleanup(rel, []),
-                         (False, "runtime cleanup decisions are disabled"))
+                         (False, "cleanup eligibility is limited to an explicitly trusted test fixture"))
         self.assertEqual(self.journal.plan_cleanup(rel, [], test_only=True),
                          (True, "eligible for a separately reviewed cleanup operation"))
         self.assertEqual(self.journal.plan_cleanup(rel, [], test_only=True),
@@ -109,8 +111,8 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
     def test_swap_after_atomic_publication_is_not_attested_as_creation(self):
         self.journal.start_transaction("install-a", "pkg-a")
         real_rename = self.journal._rename_noreplace
-        def publish_then_swap(parent_fd, source, target):
-            real_rename(parent_fd, source, target)
+        def publish_then_swap(source_parent, source, target_parent, target):
+            real_rename(source_parent, source, target_parent, target)
             (self.root / "share/games").rename(self.root / "share/original")
             (self.root / "share/games").mkdir()
         with mock.patch.object(self.journal, "_rename_noreplace", side_effect=publish_then_swap):
@@ -122,14 +124,47 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
     def test_no_replace_publication_rejects_concurrent_destination_creation(self):
         self.journal.start_transaction("install-a", "pkg-a")
         real_rename = self.journal._rename_noreplace
-        def create_target_then_publish(parent_fd, source, target):
+        def create_target_then_publish(source_parent, source, target_parent, target):
             (self.root / "share/games").mkdir()
-            return real_rename(parent_fd, source, target)
+            return real_rename(source_parent, source, target_parent, target)
         with mock.patch.object(self.journal, "_rename_noreplace", side_effect=create_target_then_publish):
             with self.assertRaises(FileExistsError):
                 self.journal.create_for_test_transaction("install-a", "pkg-a", "share/games")
         self.journal.finish_transaction("install-a", False)
         self.assertFalse(self.journal.plan_cleanup("share/games", [])[0])
+
+    def test_same_uid_stage_swap_is_outside_trust_and_denied_by_default(self):
+        root = self.base / "untrusted-root"
+        root.mkdir()
+        (root / "share").mkdir()
+        journal_path = self.base / "untrusted-journal.json"
+        untrusted = JOURNAL.ImplicitDirectoryJournal(root, journal_path, self.key)
+        try:
+            untrusted.initialize()
+            untrusted.start_transaction("install-a", "pkg-a")
+            real_mkdir = os.mkdir
+            stage_inodes = []
+            def swap_stage(name, mode=0o777, *, dir_fd=None):
+                result = real_mkdir(name, mode, dir_fd=dir_fd)
+                if isinstance(name, str) and name.startswith(".dnf-journal-stage-"):
+                    original = name + "-original"
+                    os.rename(name, original, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                    real_mkdir(name, mode, dir_fd=dir_fd)
+                    stage_inodes.append((
+                        os.stat(original, dir_fd=dir_fd, follow_symlinks=False).st_ino,
+                        os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_ino,
+                    ))
+                return result
+            with mock.patch.object(JOURNAL.os, "mkdir", side_effect=swap_stage):
+                untrusted.create_for_test_transaction("install-a", "pkg-a", "share/games")
+            self.assertNotEqual(*stage_inodes[0])
+            untrusted.finish_transaction("install-a", True)
+            untrusted.start_transaction("erase-a", "pkg-a")
+            untrusted.release_owner_after_test_erase("share/games", "erase-a", "pkg-a")
+            untrusted.finish_transaction("erase-a", True)
+            self.assertFalse(untrusted.plan_cleanup("share/games", [], test_only=True)[0])
+        finally:
+            untrusted.close()
 
     def test_path_swap_between_open_and_empty_check_is_rejected(self):
         rel = self.committed_creation()
@@ -152,6 +187,13 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         lock.symlink_to(moved)
         with self.assertRaises(OSError):
             self.journal.start_transaction("install-a", "pkg-a")
+
+    def test_group_or_other_accessible_journal_parent_is_rejected(self):
+        exposed = self.base / "exposed"
+        exposed.mkdir(mode=0o700)
+        exposed.chmod(0o755)
+        with self.assertRaisesRegex(JOURNAL.JournalError, "no group/other permissions"):
+            JOURNAL.ImplicitDirectoryJournal(self.root, exposed / "journal.json", self.key)
 
     def test_root_open_is_pinned_before_path_replacement(self):
         root = self.base / "race-root"
