@@ -1,11 +1,15 @@
-import importlib.machinery
+import importlib.util
 from pathlib import Path
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-APT = importlib.machinery.SourceFileLoader(
-    "termux_apt_to_rpm_versioned_provides", str(ROOT / "scripts/termux-apt-to-rpm.py")
-).load_module()
+APT_SPEC = importlib.util.spec_from_file_location(
+    "termux_apt_to_rpm_versioned_provides", ROOT / "scripts/termux-apt-to-rpm.py"
+)
+APT = importlib.util.module_from_spec(APT_SPEC)
+sys.modules[APT_SPEC.name] = APT
+APT_SPEC.loader.exec_module(APT)
 
 
 def package(name, version, *, depends="", provides="", pre_depends=""):
