@@ -6,7 +6,7 @@ This is an offline audit of the exact 787-row ARM64 manifest retained from the p
 
 Input directory: `/tmp/arm64-704-multijob-check`. The detached manifest was retained from prior verified artifact `18111402263` (producer run `52440924809`, outer digest `sha256:4dd698f6ff3e46e849ee988b622db90a8f6cea6f71eae35fe637d9151890e81f`). In this turn, the manifest file SHA-256 was `d142bb3be7808cc5cda0a529d65e04f7e8b5be679a70c5f7112ad1999ac3e5ed`; its detached signature file SHA-256 was `0b18e5835c4ae13c17ac850fad3b21d1b235db307e596a187bb22b11ef01b75f`. The signature was not re-verified here because `gpgv` is unavailable in this workspace; signature verification is inherited from the recorded prior artifact qualification.
 
-The matching `job-0001-signed` directory contains 83 RPM files. The audit checked exact source/version/architecture manifest dependency edges and SHA-256 for RPM files that were locally present. It found 1,302 dependency edges with zero missing exact providers in the 787-row manifest. Of 787 manifest rows, 83 staged payloads matched their recorded signed RPM SHA-256; 704 historical payloads were absent from this local directory. This is byte availability only; this offline checker does not verify RPM signatures or RPM header `Provides`.
+The matching `job-0001-signed` directory contains 83 RPM files. The audit checked exact source/version/architecture manifest dependency edges and SHA-256 for RPM files that were locally present. It found 1,302 dependency edges with zero missing exact providers in the 787-row manifest. Of 787 manifest rows, 83 staged payloads matched their recorded signed RPM SHA-256; 704 historical payloads were absent from this local directory. A bounded read-only RPM header reader parsed `NAME`, `VERSION`, `RELEASE`, `ARCH`, `REQUIRES`, and `PROVIDES` for those 83 exact-byte matches. All 83 header names and architectures matched their manifest rows; the headers contained 328 `Requires` records and 162 `Provides` records in total. The RPM signature was not verified by this parser.
 
 ## Provider findings
 
@@ -18,7 +18,7 @@ The matching `job-0001-signed` directory contains 83 RPM files. The audit checke
 
 The 787 manifest contains `flex 2.7.27-0.aarch64`, and its exact dependency record points to `termux-main:m4=1.4.21`. It does **not** contain the later runtime candidate `flex 2.7.31-0.aarch64`. `edbrowse` is also absent from this older 787 manifest. Those absences do not establish that the packages are absent from a later signed source index or the 1,199-row union.
 
-The runtime plan log for `edbrowse 3.8.19-1` reports no usable `quickjs-ng` or `unixodbc` provider in the repositories and installed RPMDB enabled for that DNF invocation. The log for `flex 2.7.31` similarly reports no usable `m4` provider. The historical manifest proves exact identities existed in an earlier converted union for the three named provider rows, but it does not prove those RPMs were present in the runtime repositories, that their current RPM headers export compatible `Provides`, or that the later 1,199-row union contains the same source versions. No source-to-RPM mapping defect is proven by these results; no package-specific conversion exception is justified.
+The runtime plan log for `edbrowse 3.8.19-1` reports no usable `quickjs-ng` or `unixodbc` provider in the repositories and installed RPMDB enabled for that DNF invocation. The log for `flex 2.7.31` similarly reports no usable `m4` provider. The historical manifest proves exact identities existed in an earlier converted union for the three named provider rows, but it does not prove those RPMs were present in the runtime repositories, that their current RPM headers export compatible `Provides`, or that the later 1,199-row union contains the same source versions. No source-to-RPM mapping defect is proven by these results; no package-specific conversion exception is justified. The manifest `dependencies` field is the selected resolved closure, not the original DEB `Depends`/`Pre-Depends` text. The staged files do not include the source DEBs or raw control stanzas, so comparing every closure row directly to a package RPM `Requires` array would incorrectly treat transitive dependencies as direct requirements. Exact source-constraint-to-header comparison is therefore not available from this evidence.
 
 ## Index and payload boundary
 
@@ -40,10 +40,12 @@ python3 scripts/audit_signed_manifest_closure.py \
 Observed summary:
 
 ```text
-Ran 7 tests in 0.005s
+Ran 9 tests in 0.007s
 OK
 manifest_records=787 dependency_edges=1302 unresolved_exact_manifest_dependencies=0
 payload-sha256-match=83 payload-absent=704 payload-sha256-mismatch=0
+parsed RPM headers=83 header identity mismatches=0
+requires records=328 provides records=162
 ```
 
-The checker deliberately reports payload SHA-256 status separately and emits `payload_signatures_verified: false`; it does not confuse a manifest name or digest with a DNF provider or signature check. Tests cover an exact provider, missing provider, wrong source identity, duplicate identity, and tampered RPM bytes.
+The checker deliberately reports payload SHA-256 status separately and emits `payload_signatures_verified: false`; it does not confuse a manifest name or digest with a DNF provider or signature check. For example, the hash-matched `htop` header has `Requires: libandroid-support, ncurses, rpmlib(...)` and `Provides: htop, htop(aarch-64)`; `dufs` has `/system/bin/sh` plus `rpmlib(...)` requirements and provides `dufs, dufs(aarch-64)`. Tests cover an exact provider, missing provider, wrong source/version/architecture, duplicate identity, tampered RPM bytes, and valid/truncated synthetic RPM headers.

@@ -15,6 +15,11 @@ from pathlib import Path
 import re
 import sys
 
+try:
+    from .rpm_readonly_header import RPMHeaderError, read_rpm_header
+except ImportError:
+    from rpm_readonly_header import RPMHeaderError, read_rpm_header
+
 
 class AuditError(ValueError):
     pass
@@ -90,17 +95,30 @@ def audit(manifest_path: Path, payload_roots: list[Path]) -> dict:
             continue
         path = matches[0]
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        package_payloads.append({
+        item = {
             "identity": _identity(row), "path": str(path),
             "status": "payload-sha256-match" if digest == row["rpm_sha256_signed"]
                      else "payload-sha256-mismatch",
             "expected_sha256": row["rpm_sha256_signed"], "observed_sha256": digest,
             "expected_size": row.get("rpm_size_signed"), "observed_size": path.stat().st_size,
-        })
+        }
+        if digest == row["rpm_sha256_signed"]:
+            try:
+                header = read_rpm_header(path)
+            except RPMHeaderError as error:
+                raise AuditError(f"RPM header parse failed for {path}: {error}") from error
+            expected_arch = "noarch" if row["architecture"] == "all" else row["architecture"]
+            item["rpm_header"] = header
+            item["header_identity_matches_manifest"] = (
+                header["name"] == row["name"] and header["architecture"] == expected_arch
+            )
+        package_payloads.append(item)
 
     counts = {}
     for item in package_payloads:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
+    header_identity_mismatches = [item for item in package_payloads
+                                  if item.get("header_identity_matches_manifest") is False]
     return {
         "schema": "signed-manifest-closure-audit-v1",
         "manifest_arch": arch,
@@ -109,6 +127,8 @@ def audit(manifest_path: Path, payload_roots: list[Path]) -> dict:
         "unresolved_exact_manifest_dependencies": unresolved,
         "payload_status_counts": counts,
         "payload_signatures_verified": False,
+        "rpm_headers_parsed_for_hash_matched_payloads": True,
+        "header_identity_mismatches": header_identity_mismatches,
         "package_payloads": package_payloads,
         "duplicate_payload_names": duplicate_payload_names,
     }

@@ -3,8 +3,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+import struct
 
 from scripts.audit_signed_manifest_closure import AuditError, audit
+from scripts.rpm_readonly_header import RPMHeaderError, read_rpm_header
 
 
 def row(source, name, version, arch, deb, rpm, rpm_digest):
@@ -16,14 +18,47 @@ def row(source, name, version, arch, deb, rpm, rpm_digest):
     }
 
 
+def _header(entries):
+    store = bytearray()
+    index = bytearray()
+    for tag, kind, values in entries:
+        offset = len(store)
+        if kind in (6, 8):
+            for value in values:
+                store.extend(value.encode() + b"\x00")
+        elif kind == 4:
+            for value in values:
+                store.extend(struct.pack(">I", value))
+        index.extend(struct.pack(">IIII", tag, kind, offset, len(values)))
+    return (b"\x8e\xad\xe8\x01\x00\x00\x00\x00"
+            + struct.pack(">II", len(entries), len(store)) + index + store)
+
+
+def _rpm_fixture(name="consumer", requires=None):
+    lead = b"\xed\xab\xee\xdb" + bytes(92)
+    empty_header = b"\x8e\xad\xe8\x01\x00\x00\x00\x00" + bytes(8)
+    requires = requires or []
+    main = _header([
+        (1000, 6, [name]), (1001, 6, ["2"]),
+        (1002, 6, ["0"]), (1022, 6, ["aarch64"]),
+        (1049, 8, [item[0] for item in requires]),
+        (1050, 8, [item[1] for item in requires]),
+        (1048, 4, [item[2] for item in requires]),
+        (1047, 8, [name, f"{name}-virtual"]),
+        (1113, 8, ["2-0", "2-0"]), (1112, 4, [0, 0]),
+    ])
+    return lead + empty_header + main
+
+
 class SignedManifestClosureAuditTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.payloads = self.root / "payloads"
         self.payloads.mkdir()
-        self.provider_bytes = b"provider rpm bytes"
-        self.consumer_bytes = b"consumer rpm bytes"
+        self.provider_bytes = _rpm_fixture("provider")
+        self.consumer_bytes = _rpm_fixture("consumer", [("provider", "1-0", 12),
+                                                          ("rpmlib(CompressedFileNames)", "", 0)])
         self.provider = row("main", "provider", "1", "aarch64",
                             "a" * 64, "provider-1.aarch64.rpm",
                             hashlib.sha256(self.provider_bytes).hexdigest())
@@ -86,6 +121,25 @@ class SignedManifestClosureAuditTests(unittest.TestCase):
         self.write_manifest([self.provider, self.provider])
         with self.assertRaises(AuditError):
             audit(self.manifest, [self.payloads])
+
+    def test_readonly_rpm_header_extracts_requires_and_provides(self):
+        path = self.payloads / "fixture.rpm"
+        path.write_bytes(_rpm_fixture("consumer", [("provider", "1-0", 12),
+                                                     ("rpmlib(CompressedFileNames)", "", 0)]))
+        header = read_rpm_header(path)
+        self.assertEqual(header["name"], "consumer")
+        self.assertEqual(header["architecture"], "aarch64")
+        self.assertEqual([x["name"] for x in header["requires"]],
+                         ["provider", "rpmlib(CompressedFileNames)"])
+        self.assertEqual(header["requires"][0]["version"], "1-0")
+        self.assertEqual([x["name"] for x in header["provides"]],
+                         ["consumer", "consumer-virtual"])
+
+    def test_readonly_rpm_header_rejects_truncation(self):
+        path = self.payloads / "truncated.rpm"
+        path.write_bytes(b"\xed\xab\xee\xdb" + bytes(92) + b"short")
+        with self.assertRaises(RPMHeaderError):
+            read_rpm_header(path)
 
 
 if __name__ == "__main__":
