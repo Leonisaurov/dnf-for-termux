@@ -43,6 +43,7 @@ DEPENDENCY_PATTERN = re.compile(
     r"(?:\s*\((<<|<=|=|>=|>>)\s*([^()]*)\))?"
     r"(?:\s+\[[^]]+\])?(?:\s+<[^>]+>)?$"
 )
+RELATION_QUALIFIER = re.compile(r"^\s*[a-z0-9][a-z0-9+_.-]*:([a-z0-9-]+)(?=\s|\(|\[|<|$)")
 RPM_OPERATORS = {"<<": "<", "<=": "<=", "=": "=", ">=": ">=", ">>": ">"}
 DPKG_COMPARE_PACKAGES = {"nodejs", "nodejs-lts", "openjdk-17", "openjdk-21"}
 DPKG_ARCH_PACKAGES = {
@@ -315,12 +316,34 @@ def parse_atom(value: str) -> tuple[str, str, str] | None:
     return name, operator or "", (version or "").strip()
 
 
+def validate_relation_architecture(value: str, arch: str) -> None:
+    """Reject Debian qualifiers whose cross-architecture semantics are unmodeled."""
+    match = RELATION_QUALIFIER.match(value)
+    if not match:
+        return
+    qualifier = match.group(1)
+    if qualifier == "any":
+        raise ConversionError(
+            f"cannot represent Debian :any dependency without Multi-Arch validation: {value}"
+        )
+    aliases = {
+        "aarch64": {"aarch64", "arm64"},
+        "x86_64": {"x86_64", "amd64"},
+    }.get(arch)
+    if qualifier != "native" and (aliases is None or qualifier not in aliases):
+        raise ConversionError(
+            f"Debian architecture qualifier {qualifier!r} is not validated for {arch}: {value}"
+        )
+
+
 def relation_applies(value: str, arch: str) -> bool:
     match = re.search(r"\s+\[([^]]+)\]", value)
     if not match:
         return True
     restrictions = match.group(1).split()
-    aliases = {arch, "arm64" if arch == "aarch64" else arch}
+    aliases = {arch}
+    aliases.update({"arm64"} if arch == "aarch64" else set())
+    aliases.update({"amd64"} if arch == "x86_64" else set())
     included = [item for item in restrictions if not item.startswith("!")]
     excluded = {item[1:] for item in restrictions if item.startswith("!")}
     if included and not any(item in aliases for item in included):
@@ -345,7 +368,8 @@ def debian_version_matches(candidate: str, operator: str, required: str) -> bool
 
 
 def provides_candidates(
-    packages: dict[str, dict[str, str]], requested: str, operator: str, version: str
+    packages: dict[str, dict[str, str]], requested: str, operator: str, version: str,
+    arch: str,
 ) -> list[str]:
     candidates = []
     for name, package in packages.items():
@@ -353,6 +377,7 @@ def provides_candidates(
             provides = parse_atom(item)
             if not provides or provides[0] != requested:
                 continue
+            validate_relation_architecture(item, arch)
             _, provided_operator, provided_version = provides
             if operator and (provided_operator != "=" or not provided_version):
                 continue
@@ -364,21 +389,16 @@ def provides_candidates(
 
 
 def candidates_for_atom(
-    packages: dict[str, dict[str, str]], atom: tuple[str, str, str]
+    packages: dict[str, dict[str, str]], atom: tuple[str, str, str], arch: str
 ) -> list[str]:
     name, operator, version = atom
     exact = packages.get(name)
     exact_satisfies = exact and debian_version_matches(exact["Version"], operator, version)
-    candidates = (
-        [name]
-        if exact_satisfies
-        else provides_candidates(packages, name, operator, version)
-    )
-    return [
-        candidate
-        for candidate in candidates
-        if debian_version_matches(packages[candidate]["Version"], operator, version)
-    ]
+    if exact_satisfies:
+        return [name]
+    # Versioned Debian Provides constrains the virtual version declared in the
+    # Provides field, not the concrete provider package's own Version.
+    return provides_candidates(packages, name, operator, version, arch)
 
 
 def resolve_closure(
@@ -402,11 +422,12 @@ def resolve_closure(
                 for alternative in alternatives:
                     if not relation_applies(alternative, "aarch64"):
                         continue
+                    validate_relation_architecture(alternative, "aarch64")
                     atom = parse_atom(alternative)
                     if atom is None:
                         parse_errors.append(alternative)
                         continue
-                    choices.extend(candidates_for_atom(packages, atom))
+                    choices.extend(candidates_for_atom(packages, atom, "aarch64"))
                 if parse_errors:
                     raise ConversionError(
                         f"cannot parse {field} of {name}: {'; '.join(parse_errors)}"
@@ -615,6 +636,7 @@ def rpm_relation_groups(value: str, field_name: str, arch: str) -> list[str]:
         for alternative in split_relation(group, "|"):
             if not relation_applies(alternative, arch):
                 continue
+            validate_relation_architecture(alternative, arch)
             atom = parse_atom(alternative)
             if atom is None:
                 raise ConversionError(f"cannot represent {field_name} relation: {alternative}")
@@ -630,6 +652,23 @@ def rpm_relation_groups(value: str, field_name: str, arch: str) -> list[str]:
             rendered.append(atoms[0])
         else:
             rendered.append("(" + " or ".join(atoms) + ")")
+    return rendered
+
+
+def rpm_control_relations(control: dict[str, str], arch: str) -> list[tuple[str, str]]:
+    """Render only Debian relations with a conservative RPM interpretation."""
+    rendered: list[tuple[str, str]] = []
+    for field, rpm_field in (("Provides", "Provides:"), ("Conflicts", "Conflicts:"),
+                             ("Breaks", "Conflicts:")):
+        for relation in rpm_relation_groups(control.get(field, ""), field, arch):
+            rendered.append((rpm_field, relation))
+    if split_relation(control.get("Replaces", ""), ","):
+        # Debian Replaces grants file-ownership/overwrite behavior. RPM
+        # Obsoletes schedules package removal, which is not equivalent and
+        # could silently remove an installed package during DNF transactions.
+        raise ConversionError(
+            "Debian Replaces cannot be represented safely as RPM Obsoletes"
+        )
     return rendered
 
 
@@ -1252,9 +1291,8 @@ def write_rpm(package: dict[str, str], deb: Path, output: Path, work: Path, arch
         for requirement in requirements:
             prefix = "Requires(pre):" if field == "Pre-Depends" else "Requires:"
             spec.append(f"{prefix} {requirement}")
-    for field, rpm_field in (("Provides", "Provides:"), ("Conflicts", "Conflicts:"), ("Breaks", "Conflicts:"), ("Replaces", "Obsoletes:")):
-        for relation in rpm_relation_groups(control.get(field, ""), field, arch):
-            spec.append(f"{rpm_field} {relation}")
+    for rpm_field, relation in rpm_control_relations(control, arch):
+        spec.append(f"{rpm_field} {relation}")
     if name == "netcat-openbsd":
         spec.append("Requires: termux-update-alternatives")
     for requirement in supplemental_rpm_requirements(name):
