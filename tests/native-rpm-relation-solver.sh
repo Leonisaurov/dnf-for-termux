@@ -17,7 +17,7 @@ key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" {pr
 test -n "$key_fpr"
 public_key="$work/public.asc"
 gpg --batch --armor --export "$key_fpr" > "$public_key"
-printf '%%_gpg_name %s\n' "$key_fpr" > "$HOME/.rpmmacros"
+printf '%%_openpgp_sign_id %s\n%%_openpgp_sign gpg\n' "$key_fpr" > "$HOME/.rpmmacros"
 
 make_rpm() {
   local name="$1" version="$2" release="$3" requires="$4" provides="$5"
@@ -44,7 +44,7 @@ EOF
   rpm_file="$(find "$top/RPMS" -type f -name "$name-$version-$release.noarch.rpm" -print -quit)"
   test -n "$rpm_file"
   cp "$rpm_file" "$work/"
-  rpmsign --addsign "$work/$(basename "$rpm_file")"
+  rpmsign --addsign --key-id "$key_fpr" "$work/$(basename "$rpm_file")"
   rpm -K "$work/$(basename "$rpm_file")" | grep -Eq 'digests signatures OK'
 }
 
