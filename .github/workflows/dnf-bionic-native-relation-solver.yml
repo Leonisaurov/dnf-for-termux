@@ -28,6 +28,7 @@ jobs:
       REV5_STAGE_ARTIFACT_ID: '18374345198'
       REV5_STAGE_ARTIFACT_NAME: dnf-arm64-maintainer-audit-stage-53070139384
       REV5_STAGE_WRAPPER_SHA256: ca73e7828575ff5130230d9dec5009c07bb0f1442a41ac3c00c82fee04df1e66
+      REV5_RPM_SHA256: 26851e6287475ff64f7cdafe48c40e0fad6b1c3c94a6945b5b46696030664867
       PROOT_TERMUX_COMMIT: 0317fa618432d7350f2f2d7a4bc941144cde5643
     steps:
       - uses: actions/checkout@v4
@@ -116,11 +117,14 @@ jobs:
           set -euo pipefail
           archive="$(find "$RUNNER_TEMP/bootstrap-evidence" -type f -name bootstrap-aarch64.zip -print -quit)"
           rev5_repo="$(find "$RUNNER_TEMP/rev5-stage" -type f -path '*/termux-rpm-rev5-test/repodata/repomd.xml' -print -quit | sed 's#/repodata/repomd.xml##')"
-          rev5_public="$(find "$RUNNER_TEMP/rev5-stage" -type f -path '*/arm64-audit/work/public.asc' -print -quit)"
-          rev5_hash="$(find "$RUNNER_TEMP/rev5-stage" -type f -name arm64-rpm-rev5-rpm.sha256 -print -quit)"
-          rev5_fpr="$(find "$RUNNER_TEMP/rev5-stage" -type f -name test-signer-fingerprint.txt -print -quit)"
+          rev5_public="$(find "$RUNNER_TEMP/rev5-stage" -type f -path '*/arm64-audit/public.asc' -print -quit)"
+          rev5_fpr="$(find "$RUNNER_TEMP/rev5-stage" -type f -path '*/arm64-audit/test-signer-fingerprint.txt' -print -quit)"
           rev5_provenance="$(find "$RUNNER_TEMP/rev5-stage" -type f -name rpm-rev5-local-provenance.json -print -quit)"
-          test -n "$rev5_repo" && test -n "$rev5_public" && test -n "$rev5_hash" && test -n "$rev5_fpr" && test -n "$rev5_provenance"
+          test -n "$rev5_repo" && test -n "$rev5_public" && test -n "$rev5_fpr" && test -n "$rev5_provenance"
+          rev5_hash="$RUNNER_TEMP/arm64-rpm-rev5-rpm.sha256"
+          printf '%s  %s\n' "$REV5_RPM_SHA256" \
+            "$(find "$rev5_repo" -maxdepth 1 -type f -name 'rpm-4.18.1-5.aarch64.rpm' -print -quit)" \
+            > "$rev5_hash"
           python3 - "$rev5_provenance" <<'PY'
           import json,sys
           p=json.load(open(sys.argv[1]))
@@ -174,9 +178,9 @@ jobs:
           path: |
             ${{ runner.temp }}/bionic-relation-fixture-*.txt
             ${{ runner.temp }}/bionic-relation-fixture-runtime.log
-            ${{ runner.temp }}/rev5-stage/**/arm64-rpm-rev5-rpm.sha256
-            ${{ runner.temp }}/rev5-stage/**/arm64-audit/work/out/termux-rpm-rev5-test/rpm-4.18.1-5.aarch64.rpm
-            ${{ runner.temp }}/rev5-stage/**/arm64-audit/work/public.asc
+            ${{ runner.temp }}/arm64-rpm-rev5-rpm.sha256
+            ${{ runner.temp }}/rev5-stage/**/arm64-audit/out/termux-rpm-rev5-test/rpm-4.18.1-5.aarch64.rpm
+            ${{ runner.temp }}/rev5-stage/**/arm64-audit/public.asc
             ${{ runner.temp }}/bionic-relation-fixture/
             !${{ runner.temp }}/bionic-relation-fixture/gnupg/**
             !${{ runner.temp }}/bionic-relation-fixture/home/**
