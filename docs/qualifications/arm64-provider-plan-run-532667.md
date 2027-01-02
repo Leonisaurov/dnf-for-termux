@@ -53,6 +53,15 @@ The recursive evidence checksum fix worked and the diagnostic artifact
 bounded diagnostic raises only this exact fzf plan timeout to 120 seconds; it
 does not repeat the 37-candidate scan.
 
+That targeted retry completed as run `53269205703`, job `164965655771`, at
+commit `214450bab6626c64c40e3d62ec4d98a6c7f11338`. The DNF plan again timed
+out, this time at 120 seconds. Its emitted summary had one exact candidate,
+zero accepted plans, zero provider errors, zero preinstalled records, and one
+timeout for fzf. The package was not installed. Evidence artifact
+`18453902127` uploaded successfully with SHA-256
+`5e8b53d0f4d8f4b490faa9a2a4bff207e6f7868bc9437508eaf61e65d5ecfbd1`; recursive
+checksums and evidence retention passed. No further fzf plan retry is queued.
+
 ## Next safe checkpoint
 
 Read the retained provider summary through an authorized route before changing
