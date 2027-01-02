@@ -27,6 +27,8 @@ if [ -z "$rev5_rpm" ] || [ ! -s "$rev5_repo/repodata/repomd.xml.asc" ] || [ ! -s
   find "$(dirname "$rev5_repo")" -maxdepth 3 -type f -print 2>&1 | head -100 >&2 || true
   exit 2
 fi
+expected_rev5_sha="$(awk 'NR==1 {print $1}' "$rpm_hash")"
+test "${#expected_rev5_sha}" -eq 64
 runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
 inventory() {
   runtime_run rpm -qa --qf '[%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n]' | LC_ALL=C sort
@@ -110,12 +112,15 @@ make_repo "$work/repo-wrong" \
 make_repo "$work/repo-keep" \
   "$work/fixture-legacy-owner-1-1.noarch.rpm" \
   "$work/fixture-safe-consumer-1-1.noarch.rpm"
+make_repo "$work/repo-rpm-rev5" "$rev5_rpm"
+printf 'RPM revision-5 payload is reused unchanged; only isolated repodata is freshly test-signed. sha256=%s\n' \
+  "$expected_rev5_sha"
 cp -a "$work/repo-good" "$work/repo-tampered"
 printf ' ' >> "$work/repo-tampered/repodata/repomd.xml"
 
 repo_root="$prefix/var/tmp/dnf5-native-relation"
 install -d -m 0755 "$repo_root"
-cp -a "$rev5_repo" "$repo_root/rpm-rev5"
+cp -a "$work/repo-rpm-rev5" "$repo_root/rpm-rev5"
 cp "$rev5_public" "$repo_root/rpm-rev5-public.asc"
 cat > "$prefix/etc/yum.repos.d/native-relation-rpm-rev5.repo" <<EOF
 [native-relation-rpm-rev5]
@@ -125,7 +130,7 @@ enabled=1
 gpgcheck=1
 repo_gpgcheck=1
 skip_if_unavailable=0
-gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf5-native-relation/rpm-rev5-public.asc
+gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf5-native-relation/public.asc
 metadata_expire=0
 EOF
 for name in good alt wrong keep tampered; do
@@ -143,8 +148,6 @@ metadata_expire=0
 EOF
 done
 cp "$public_key" "$repo_root/public.asc"
-test -n "$rpm_hash"
-expected_rev5_sha="$(awk 'NR==1 {print $1}' "$rpm_hash")"
 printf '%s  %s\n' "$expected_rev5_sha" "$rev5_rpm" | sha256sum --check
 runtime_run rpm --import /data/data/com.termux/files/usr/var/tmp/dnf5-native-relation/rpm-rev5-public.asc
 runtime_run rpm --import /data/data/com.termux/files/usr/var/tmp/dnf5-native-relation/public.asc
