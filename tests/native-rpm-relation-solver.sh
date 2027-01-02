@@ -17,8 +17,7 @@ key_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" {pr
 test -n "$key_fpr"
 public_key="$work/public.asc"
 gpg --batch --armor --export "$key_fpr" > "$public_key"
-printf '%%_gpg_name %s\n%%__gpg_sign_cmd %s --batch --no-tty --no-verbose --no-armor --output %%{__signature_filename} --detach-sign --local-user %%{_gpg_name} %%{__plaintext_filename}\n' \
-  "$key_fpr" "$(command -v gpg)" > "$HOME/.rpmmacros"
+printf '%%_gpg_name %s\n' "$key_fpr" > "$HOME/.rpmmacros"
 
 make_rpm() {
   local name="$1" version="$2" release="$3" requires="$4" provides="$5"
