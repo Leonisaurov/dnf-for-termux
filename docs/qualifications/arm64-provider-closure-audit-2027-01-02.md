@@ -24,7 +24,7 @@ The runtime plan log for `edbrowse 3.8.19-1` reports no usable `quickjs-ng` or `
 
 The source inventory records the 2026-12-28 signed `termux-main` aarch64 index hash as `a0ca32469f05751bd9606ca0d78c4e70b8990be952850a272227ae198cba96d4`. The locally retained `/tmp/termux-Packages-aarch64.gz` decompresses to `185de225dfc34be35f87c66f6b9f04711b7ef34d829594a348f5a27c192b5c5e`, so it does not match that recorded index hash. The other local file, `/tmp/termux-main-Packages.gz`, decompresses to `eeb3e8488f00e274d6be488e5bc5705fe01b470a4e414a534b8f9fcb4f44c7dc`; the saved 2026-12-30 InRelease binds that hash to `main/binary-x86_64/Packages`, not aarch64. Neither is a usable substitute for the exact current ARM64 signed index.
 
-The larger 1,199-row union and the missing historical provider RPM bytes were not materialized from the timed-out/403 artifacts. No artifact retrieval was retried. Therefore this checkpoint does not choose or run a new provider closure in Bionic. The next qualification needs the exact currently signed ARM64 source index/union and authenticated RPM bytes for the provider closure, then a DNF plan and real ARM64 Bionic install/execute/history-undo gate. Until then, the `edbrowse`, `flex 2.7.31`, and general provider cases remain unqualified.
+The larger 1,199-row union and the missing historical provider RPM bytes were not materialized from the timed-out/403 artifacts. No artifact retrieval was retried. A local Termux Runtime probe also found no ready ARM64 guest: `termux doctor --json --arch aarch64` reported `runtime not provisioned`, `PRoot unavailable`, and `QEMU user emulator unavailable`; `termux env list --arch aarch64` returned only its table header. An extracted 209 MiB bootstrap directory exists locally, but it is not a provisioned runtime environment and cannot be executed in this host (no PRoot/QEMU and no native aarch64 Bionic linker). Therefore this checkpoint does not choose or run a new provider closure in Bionic. The next qualification needs the exact currently signed ARM64 source index/union and authenticated RPM bytes for the provider closure, then a ready ARM64 Bionic runtime for DNF plan and install/execute/history-undo. Until then, the `edbrowse`, `flex 2.7.31`, and general provider cases remain unqualified.
 
 ## Reproducible checks
 
@@ -35,6 +35,7 @@ python3 scripts/audit_signed_manifest_closure.py \
   --manifest /tmp/arm64-704-multijob-check/source-manifest-signed.json \
   --payload-root /tmp/arm64-704-multijob-check/job-0001-signed \
   --output /tmp/arm64-provider-closure-audit.json
+/workspace/proot-termux/termux-runtime/termux doctor --json --arch aarch64
 ```
 
 Observed summary:
@@ -49,3 +50,9 @@ requires records=328 provides records=162
 ```
 
 The checker deliberately reports payload SHA-256 status separately and emits `payload_signatures_verified: false`; it does not confuse a manifest name or digest with a DNF provider or signature check. For example, the hash-matched `htop` header has `Requires: libandroid-support, ncurses, rpmlib(...)` and `Provides: htop, htop(aarch-64)`; `dufs` has `/system/bin/sh` plus `rpmlib(...)` requirements and provides `dufs, dufs(aarch-64)`. Tests cover an exact provider, missing provider, wrong source/version/architecture, duplicate identity, tampered RPM bytes, and valid/truncated synthetic RPM headers.
+
+The runtime capability command returned this relevant output:
+
+```json
+{"host_arch":"x86_64","target_arch":"aarch64","userns":0,"proot_namespaces":0,"qemu":0,"qemu_runtime":0,"abi_native":0,"rootfs":0,"native_linker":0,"selected_backend":"none","blockers":["runtime not provisioned: run 'termux setup --arch aarch64'","PRoot unavailable","QEMU user emulator unavailable: install qemu-user or add it to PATH"]}
+```
