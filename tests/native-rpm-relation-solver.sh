@@ -158,12 +158,15 @@ new_root "$root_keep"
 run_install "$root_keep" "$repo_keep" fixture-legacy-owner
 run_install "$root_keep" "$repo_keep" fixture-safe-consumer
 rpm --root "$root_keep" -q --qf '%{NAME}\n' fixture-legacy-owner | grep -Fx fixture-legacy-owner
-test -z "$(rpm -qp --obsoletes "$work/fixture-safe-consumer-1-1.noarch.rpm")"
+test -z "$(rpm --dbpath "$hostdb" -qp --obsoletes "$work/fixture-safe-consumer-1-1.noarch.rpm")"
 
 python3 - "$PWD/scripts/termux-apt-to-rpm.py" <<'PY'
-import importlib.machinery
+import importlib.util
 import sys
-module = importlib.machinery.SourceFileLoader('apt_rpm', sys.argv[1]).load_module()
+spec = importlib.util.spec_from_file_location('apt_rpm', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
 try:
     module.rpm_control_relations({'Replaces': 'fixture-legacy-owner'}, 'x86_64')
 except module.ConversionError as error:
