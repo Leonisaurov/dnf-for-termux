@@ -22,6 +22,12 @@ REATTEST = importlib.machinery.SourceFileLoader(
 
 
 class ResumeArtifactTests(unittest.TestCase):
+    def test_continuation_selector_shell_and_python_argument_counts_match(self):
+        workflow = (ROOT / ".github/workflows/dnf-arm64-next-scheduler-continuation.yml").read_text()
+        self.assertIn('"$RUNNER_TEMP/advance-inventory.json" "$RUNNER_TEMP/selected-job-ids.txt" <<\'PY\'', workflow)
+        self.assertIn("if len(sys.argv) != 5:", workflow)
+        self.assertIn("inventory_path,checkpoint_path,out_path,selected_jobs_path=map(Path,sys.argv[1:5])", workflow)
+
     def test_reattest_keeps_signed_history_but_reports_currently_stale_checkpoint_rows(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

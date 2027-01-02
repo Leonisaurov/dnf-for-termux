@@ -282,7 +282,9 @@ jobs:
             "$RUNNER_TEMP/advance-inventory.json" "$RUNNER_TEMP/selected-job-ids.txt" <<'PY' | tee "$RUNNER_TEMP/advance-inventory.log"
           import json,sys
           from pathlib import Path
-          inventory_path,checkpoint_path,out_path=map(Path,sys.argv[1:])
+          if len(sys.argv) != 5:
+            raise SystemExit(f'expected inventory, checkpoint, output, and selected-job path; got {len(sys.argv)-1} arguments')
+          inventory_path,checkpoint_path,out_path,selected_jobs_path=map(Path,sys.argv[1:5])
           inventory=json.load(open(inventory_path)); checkpoint=json.load(open(checkpoint_path))
           retained={(row['source'],row['name'],row['version'],row['architecture'],row['deb_sha256'])
                     for row in checkpoint['packages'].values()}
@@ -297,6 +299,7 @@ jobs:
                   'checkpoint_records_reattested':len(checkpoint['packages']),
                   'source_snapshots':inventory['source_snapshots']}
           out_path.write_text(json.dumps(inventory,indent=2,sort_keys=True)+'\n')
+          selected_jobs_path.write_text('')
           print(json.dumps(result,sort_keys=True))
           PY
           python3 scripts/build-apt-source-global-schedule.py \
