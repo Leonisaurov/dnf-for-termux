@@ -11,13 +11,22 @@ store="$3"
 rev5_repo="$4"
 rev5_public="$5"
 rpm_hash="$6"
-rev5_rpm="$(find "$rev5_repo" -maxdepth 1 -type f -name 'rpm-4.18.1-5.aarch64.rpm' -print -quit)"
-test -n "$rev5_rpm"
-test -s "$rev5_repo/repodata/repomd.xml.asc"
-test -s "$rev5_public"
+rev5_rpm="$(find "$rev5_repo" -maxdepth 1 -type f -name 'rpm-4.18.1-5.aarch64.rpm' -print -quit 2>/dev/null || true)"
+printf 'fixture inputs: prefix=%s repo=%s public-key=%s sha-file=%s rpm=%s\n' \
+  "$prefix" "$rev5_repo" "$rev5_public" "$rpm_hash" "${rev5_rpm:-missing}"
 for tool in rpm rpmbuild gpg createrepo_c python3; do
-  command -v "$tool" >/dev/null || { echo "missing host fixture tool: $tool" >&2; exit 2; }
+  tool_path="$(command -v "$tool" || true)"
+  if [ -z "$tool_path" ]; then
+    echo "missing host fixture tool: $tool" >&2
+    exit 2
+  fi
+  printf 'host tool %s=%s\n' "$tool" "$tool_path"
 done
+if [ -z "$rev5_rpm" ] || [ ! -s "$rev5_repo/repodata/repomd.xml.asc" ] || [ ! -s "$rev5_public" ] || [ ! -s "$rpm_hash" ]; then
+  echo 'missing pinned RPM revision-5 repository, signer, or checksum input' >&2
+  find "$(dirname "$rev5_repo")" -maxdepth 3 -type f -print 2>&1 | head -100 >&2 || true
+  exit 2
+fi
 runtime_run() { TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$@"; }
 inventory() {
   runtime_run rpm -qa --qf '[%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n]' | LC_ALL=C sort
