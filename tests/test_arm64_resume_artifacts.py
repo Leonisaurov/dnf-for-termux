@@ -68,6 +68,31 @@ class ResumeArtifactTests(unittest.TestCase):
             self.assertEqual(report["assembled_manifest_rows"], 2)
             self.assertEqual(len(report["stale_or_unreachable"]), 1)
             self.assertEqual(len(json.loads((root / "out.json").read_text())["packages"]), 1)
+            checkpoint_path = root / "checkpoint.json"
+            inventory_path = root / "inventory.json"
+            checkpoint_path.write_text(json.dumps({**checkpoint, "packages": {}}))
+            inventory["root_closures"][0]["package_identities"].append({
+                "source": "termux-main", "name": "stale", "version": "1-0",
+                "architecture": "aarch64", "sha256": "b" * 64})
+            inventory_path.write_text(json.dumps(inventory))
+            with self.assertRaisesRegex(REATTEST.ReattestError, "current signed identities missing"):
+                REATTEST.reattest(checkpoint_path, inventory_path, root / "manifest.json",
+                                  cache_root, signed_root, converter_hash, root / "missing.json")
+            altered = {**checkpoint, "packages": {
+                "termux-main/stale/1-0/aarch64": {**stale, "deb_sha256": "c" * 64,
+                                                   "converter_sha256": converter}}}
+            checkpoint_path.write_text(json.dumps(altered))
+            inventory["root_closures"][0]["package_identities"].pop()
+            inventory_path.write_text(json.dumps(inventory))
+            with self.assertRaisesRegex(REATTEST.ReattestError, "absent from signed assembled manifest"):
+                REATTEST.reattest(checkpoint_path, inventory_path, root / "manifest.json",
+                                  cache_root, signed_root, converter_hash, root / "altered.json")
+            checkpoint_path.write_text(json.dumps({**checkpoint, "packages": {
+                "termux-main/stale/1-0/aarch64/extra": checkpoint["packages"][
+                    "termux-main/stale/1-0/aarch64"]}}))
+            with self.assertRaisesRegex(REATTEST.ReattestError, "not canonical"):
+                REATTEST.reattest(checkpoint_path, inventory_path, root / "manifest.json",
+                                  cache_root, signed_root, converter_hash, root / "noncanonical.json")
 
     def test_assembled_checkpoint_rollforward_requires_exact_signed_and_unsigned_bytes(self):
         with tempfile.TemporaryDirectory() as temp:

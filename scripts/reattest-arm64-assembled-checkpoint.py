@@ -52,9 +52,15 @@ def reattest(checkpoint_path: Path, inventory_path: Path, manifest_path: Path,
     checkpoint_rows = checkpoint.get("packages", {})
     if not isinstance(checkpoint_rows, dict):
         raise ReattestError("checkpoint packages must be an identity-keyed object")
-    retained, rejected = {}, []
+    retained, rejected, checkpoint_identities = {}, [], set()
     for key, row in sorted(checkpoint_rows.items()):
         item = (row["source"], row["name"], row["version"], row["architecture"], row["deb_sha256"])
+        canonical_key = "/".join(item[:4])
+        if key != canonical_key:
+            raise ReattestError(f"checkpoint key is not canonical for its signed identity: {key}")
+        if item in checkpoint_identities:
+            raise ReattestError(f"checkpoint repeats a source-qualified identity: {key}")
+        checkpoint_identities.add(item)
         signed_row = manifest_rows.get(item)
         if signed_row is None:
             raise ReattestError(f"checkpoint identity is absent from signed assembled manifest: {key}")
@@ -75,6 +81,11 @@ def reattest(checkpoint_path: Path, inventory_path: Path, manifest_path: Path,
         updated = dict(row)
         updated["snapshot_id"] = inventory["source_snapshots"][row["source"]]
         retained[key] = updated
+    current_signed = set(manifest_rows) & current
+    current_checkpoint = checkpoint_identities & current
+    if current_checkpoint != current_signed:
+        missing = sorted(current_signed - current_checkpoint)[:5]
+        raise ReattestError(f"current signed identities missing from checkpoint: {missing!r}")
     result = {"schema": 1, "arch": "aarch64", "source_registry": inventory["source_registry"],
               "plan_sha256": "", "converter_sha256": inventory["converter_identity"],
               "source_snapshots": inventory["source_snapshots"], "packages": retained,
