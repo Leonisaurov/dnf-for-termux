@@ -68,13 +68,22 @@ new_root() {
   mkdir -p "$root"
   rpm --root "$root" --initdb
   rpm --root "$root" --import "$public_key"
+  mkdir -p "$root/etc/dnf" "$root/etc/yum.repos.d"
+  cat > "$root/etc/dnf/dnf.conf" <<EOF
+[main]
+gpgcheck=1
+install_weak_deps=False
+reposdir=/etc/yum.repos.d
+cachedir=/var/cache/dnf
+logdir=/var/log/dnf5
+EOF
 }
 
 run_install() {
   local root="$1" repo="$2" package="$3"
-  rm -rf "$work/cache" "$work/log"
-  mkdir -p "$work/repos"
-  cat > "$work/repos/fixture.repo" <<EOF
+  rm -rf "$root/var/cache/dnf" "$root/var/log/dnf5"
+  mkdir -p "$root/etc/yum.repos.d"
+  cat > "$root/etc/yum.repos.d/fixture.repo" <<EOF
 [fixture]
 name=Disposable signed relation fixture
 baseurl=file://$repo
@@ -84,18 +93,8 @@ repo_gpgcheck=1
 gpgkey=file://$public_key
 metadata_expire=never
 EOF
-  dnf5 --config "$work/dnf5.conf" --installroot "$root" --releasever=1 \
-    --assumeyes install "$package"
+  dnf5 --installroot "$root" --releasever=1 --assumeyes install "$package"
 }
-
-cat > "$work/dnf5.conf" <<EOF
-[main]
-gpgcheck=1
-install_weak_deps=False
-reposdir=$work/repos
-cachedir=$work/cache
-logdir=$work/log
-EOF
 
 make_rpm fixture-exact-api 2.0 1 '' '' ''
 make_rpm fixture-exact-api 1.0 1 '' '' ''
