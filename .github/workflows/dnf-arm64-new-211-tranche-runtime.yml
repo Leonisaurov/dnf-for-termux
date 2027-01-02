@@ -286,15 +286,17 @@ jobs:
           store="$ARM64_RUNTIME_STORE"
           repos="$ARM64_RUNTIME_REPO_IDS"
           tranche="$RUNNER_TEMP/tranche"
-          package_row="$(python3 - "$tranche" <<'PYSEL'
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}\n' | sort > "$RUNNER_TEMP/new-cli-preinstalled-names.txt"
+          package_row="$(python3 - "$tranche" "$RUNNER_TEMP/new-cli-preinstalled-names.txt" <<'PYSEL'
           import json,subprocess,sys
           from pathlib import Path
-          root=Path(sys.argv[1]); rows=[]
+          root=Path(sys.argv[1]); installed=set(Path(sys.argv[2]).read_text().splitlines()); rows=[]
           for job_dir in ('job-0001-signed','job-0002-signed','job-0003-signed'):
               for item in json.loads((root/job_dir/'tranche-manifest.json').read_text())['packages']:
                   row=dict(item); row['_job_dir']=job_dir; rows.append(row)
           for row in sorted(rows,key=lambda r:(r['source'],r['name'])):
-              if row['architecture']!='aarch64': continue
+              if row['architecture']!='aarch64' or row['name'] in installed: continue
               rpm_path=root/row['_job_dir']/row['source']/row['rpm_filename']
               command=row['name']
               listing=subprocess.run(['rpm','-qpl',str(rpm_path)],capture_output=True,text=True)
