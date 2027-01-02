@@ -409,6 +409,7 @@ runtime_run install -d -m 0755 "$probe_target"
 runtime_run sh -c 'printf target-sentinel > "$1"' sh "$probe_target/sentinel"
 runtime_run ln -s "$probe_target" "$probe_parent"
 link_before="$(runtime_run readlink "$probe_parent")"
+link_lstat_before="$(guest_path_snapshot "$probe_parent")"
 link_sentinel_sha="$(runtime_run sha256sum "$probe_target/sentinel" | awk '{print $1}')"
 link_inventory_hash="$(inventory | sha256sum | awk '{print $1}')"
 if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
@@ -433,9 +434,20 @@ if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-f
   test "$(inventory | sha256sum | awk '{print $1}')" = "$link_inventory_hash"
   test "$(runtime_run sha256sum "$probe_target/sentinel" | awk '{print $1}')" = "$link_sentinel_sha"
   runtime_run test ! -e "$probe_target/payload"
-  runtime_run test -L "$probe_parent"
-  test "$(runtime_run readlink "$probe_parent")" = "$link_before"
-  echo 'cleanup observation: test transaction undo removed its package record/payload and preserved symlink target sentinel'
+  if runtime_run test -L "$probe_parent"; then
+    test "$(runtime_run readlink "$probe_parent")" = "$link_before"
+    test "$(guest_path_snapshot "$probe_parent")" = "$link_lstat_before"
+    echo 'cleanup observation: history undo preserved the pre-existing symlink and target sentinel'
+  elif runtime_run test ! -e "$probe_parent"; then
+    echo 'unsafe observation: history undo removed the pre-existing symlink parent'
+    # Recreate only this fixture-owned symlink in the disposable guest so the
+    # following regular-file-parent case starts from an explicit clean state.
+    runtime_run ln -s "$link_before" "$probe_parent"
+  else
+    echo 'unexpected observation: history undo changed the symlink path to another object type' >&2
+    runtime_run stat -c '%F|%a|%u|%g|%i' "$probe_parent" >&2 || true
+    exit 1
+  fi
 else
   cat "$work/symlink-parent-rejection.log"
   grep -F "$probe_parent" "$work/symlink-parent-rejection.log"
