@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import sys
 
@@ -24,6 +25,41 @@ def sha256(path: Path) -> str:
 
 def identity(row: dict) -> tuple:
     return (row["source"], row["name"], row["version"], row["architecture"], row["deb_sha256"])
+
+
+def select_jobs(schedule: dict, requested: list[str] | None = None) -> list[dict]:
+    """Select an exact scheduler-ordered job set for tranche export.
+
+    A caller may pin IDs from a verified schedule. The default remains the
+    first three jobs for compatibility with existing continuation runs.
+    """
+    jobs = schedule.get("jobs")
+    if not isinstance(jobs, list) or not jobs:
+        raise TrancheError("schedule has no jobs")
+    by_id = {}
+    for job in jobs:
+        job_id = job.get("id") if isinstance(job, dict) else None
+        if not isinstance(job_id, str) or not re.fullmatch(r"job-[0-9]{4}", job_id):
+            raise TrancheError("schedule contains an unsafe or malformed job ID")
+        if job_id in by_id:
+            raise TrancheError(f"schedule contains duplicate job ID: {job_id}")
+        by_id[job_id] = job
+    if requested is None:
+        selected = jobs[:3]
+    else:
+        if not requested:
+            raise TrancheError("requested job selection is empty")
+        if len(requested) != len(set(requested)):
+            raise TrancheError("requested job selection contains duplicates")
+        if any(job_id not in by_id for job_id in requested):
+            raise TrancheError("requested job is absent from the verified schedule")
+        requested_set = set(requested)
+        selected = [job for job in jobs if job["id"] in requested_set]
+        if [job["id"] for job in selected] != requested:
+            raise TrancheError("requested jobs are not in scheduler order")
+    if not selected:
+        raise TrancheError("no scheduler jobs selected")
+    return selected
 
 
 def checked_rpm(root: Path, source: str, filename: str) -> Path:
@@ -73,8 +109,9 @@ def export(args: argparse.Namespace) -> dict:
     checkpoint = json.loads(args.checkpoint.read_text())
     schedule = json.loads(args.schedule.read_text())
     old = {identity(row) for row in previous["packages"]}
-    selected_jobs = {job["id"] for job in schedule["jobs"][:3]}
-    batch_to_job = {batch_id: job["id"] for job in schedule["jobs"][:3]
+    selected = select_jobs(schedule, args.job_ids)
+    selected_jobs = {job["id"] for job in selected}
+    batch_to_job = {batch_id: job["id"] for job in selected
                     for batch_id in job["batch_ids"]}
     by_checkpoint_key = checkpoint.get("packages", {})
     groups = {job_id: [] for job_id in sorted(selected_jobs)}
@@ -145,7 +182,7 @@ def export(args: argparse.Namespace) -> dict:
         "schedule_sha256": sha256(args.schedule),
         "signed_delta_manifest_sha256": sha256(args.manifest),
         "new_packages": [row for packages in groups.values() for row, _unsigned, _signed in packages],
-        "selected_jobs": schedule["jobs"][:3], "tranche_sizes_bytes": size_reports,
+        "selected_jobs": selected, "tranche_sizes_bytes": size_reports,
         "repo_metadata_sha256": {
             str(path.relative_to(repo_metadata)): sha256(path)
             for path in sorted(repo_metadata.rglob("*")) if path.is_file()
@@ -174,6 +211,8 @@ def main() -> int:
     pack.add_argument("--output-root", type=Path, required=True)
     pack.add_argument("--prior-artifact", type=Path, required=True)
     pack.add_argument("--export-root", type=Path, required=True)
+    pack.add_argument("--job-id", dest="job_ids", action="append",
+                      help="exact scheduler job ID to export; repeat in scheduler order")
     args = parser.parse_args()
     try:
         if args.command == "filter-manifest":
