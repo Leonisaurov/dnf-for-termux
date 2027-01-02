@@ -9,11 +9,26 @@ from pathlib import Path
 import subprocess
 import tempfile
 import os
+import re
 import sys
 
 
 class VerifyError(RuntimeError):
     pass
+
+
+def selected_job_ids(state: dict) -> list[str]:
+    """Use the job IDs recorded by the scheduler in the tranche state."""
+    selected = state.get("selected_jobs")
+    if not isinstance(selected, list) or not selected:
+        raise VerifyError("tranche state has no selected scheduler jobs")
+    ids = [row.get("id") if isinstance(row, dict) else None for row in selected]
+    if any(not isinstance(job_id, str) or not re.fullmatch(r"job-[0-9]{4}", job_id)
+           for job_id in ids):
+        raise VerifyError("tranche state contains an unsafe or malformed job ID")
+    if len(ids) != len(set(ids)):
+        raise VerifyError("tranche state contains duplicate selected job IDs")
+    return ids
 
 
 def sha256(path: Path) -> str:
@@ -84,17 +99,21 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
         raise VerifyError("repodata metadata signer differs from retained public key")
     if len(state.get("new_packages", [])) != expected_count or len(plan.get("new_packages", [])) != expected_count:
         raise VerifyError("state or conversion plan count differs from expected tranche count")
+    job_ids = selected_job_ids(state)
     if int(state.get("prior_package_count", -1)) + expected_count != len(full_rows):
         raise VerifyError("full manifest is not prior union plus this tranche")
     planned = {identity(row) for row in plan["new_packages"]}
     state_ids = {identity(row) for row in state["new_packages"]}
     if len(planned) != expected_count or planned != state_ids:
         raise VerifyError("plan/state identities differ or duplicate")
+    assigned_jobs = {row.get("job_id") for row in state["new_packages"]}
+    if assigned_jobs != set(job_ids):
+        raise VerifyError("selected scheduler jobs differ from the jobs assigned to tranche rows")
 
     signed_rows = {}
     cache_rows = {}
     per_job = {}
-    for job_id in ("job-0001", "job-0002", "job-0003"):
+    for job_id in job_ids:
         cache_root, signed_root = root / f"{job_id}-cache", root / f"{job_id}-signed"
         check_sums(cache_root, f"{job_id}-cache")
         check_sums(signed_root, f"{job_id}-signed")
@@ -111,6 +130,8 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
                 or set(cache_by_id) != set(signed_by_id)):
             raise VerifyError(f"{job_id} cache/signed identities or counts differ")
         for key, signed in signed_by_id.items():
+            if signed.get("job_id") != job_id:
+                raise VerifyError(f"{job_id} manifest contains a row assigned to another job: {key}")
             if key in signed_rows:
                 raise VerifyError(f"duplicate identity across tranche jobs: {key}")
             full_row = full_rows.get(key)
@@ -142,7 +163,10 @@ def verify(root: Path, output: Path, expected_count: int) -> dict:
         subprocess.run(["rpm", "--dbpath", str(db), "--import", str(package_key)], check=True,
                        capture_output=True, text=True)
         for row in signed_rows.values():
-            path = root / f"job-{int(row['job_id'][-4:]):04d}-signed" / row["source"] / row["rpm_filename"]
+            assigned_job = row.get("job_id")
+            if assigned_job not in job_ids:
+                raise VerifyError(f"signed row references an unselected job: {assigned_job}")
+            path = root / f"{assigned_job}-signed" / row["source"] / row["rpm_filename"]
             result = subprocess.run(["rpm", "--dbpath", str(db), "-K", str(path)],
                                     capture_output=True, text=True, check=False)
             if result.returncode or "signatures OK" not in (result.stdout + result.stderr):
