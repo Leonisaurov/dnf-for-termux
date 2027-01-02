@@ -24,7 +24,7 @@ jobs:
       - name: Install native RPM and DNF5 tools
         run: |
           set -euo pipefail
-          dnf install -y dnf5 rpm-build rpm-sign createrepo_c gnupg2 python3
+          dnf install -y dnf5 rpm-build rpm-sign createrepo_c gnupg2 python3 dpkg
           rpm --version
           rpmbuild --version
           dnf5 --version
