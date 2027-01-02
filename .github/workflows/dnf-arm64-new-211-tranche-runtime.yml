@@ -1,0 +1,400 @@
+name: DNF ARM64 new 211-RPM tranche runtime
+
+on:
+  push:
+    branches:
+      - qualify/arm64-catalog-next-2027-01-01
+    paths:
+      - .github/workflows/dnf-arm64-next-tranche-runtime.yml
+      - .github/workflows/dnf-arm64-new-211-tranche-runtime.yml
+      - scripts/verify_arm64_multijob_tranche.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  arm64-bionic-proot-canary:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      PROOT_TERMUX_COMMIT: 0317fa618432d7350f2f2d7a4bc941144cde5643
+      BOOTSTRAP_RUN_ID: 52907969066
+      BOOTSTRAP_ARTIFACT_ID: 18305323721
+      BOOTSTRAP_ARTIFACT_NAME: bootstrap-qualification-aarch64
+      BOOTSTRAP_ARTIFACT_DIGEST: sha256:3c982278a361e85153ec8bacb4c08ef186b5cff60c56c8cc52d6759822e3f02e
+      BASE_RPM_RUN_ID: 52440924809
+      BASE_RPM_ARTIFACT_ID: 18111402263
+      BASE_RPM_ARTIFACT_NAME: dnf-arm64-catalog-continuation-52440924809
+      BASE_RPM_ARTIFACT_DIGEST: sha256:4dd698f6ff3e46e849ee988b622db90a8f6cea6f71eae35fe637d9151890e81f
+      TRANCHE_RUN_ID: 53244672260
+      TRANCHE_ARTIFACT_ID: 18444247082
+      TRANCHE_ARTIFACT_NAME: dnf-arm64-next-tranche-53244672260
+      TRANCHE_ARTIFACT_DIGEST: sha256:0cda72de29c968d838372c6daafdacdec8a81b90bc0a69fe38acb69e7b5d7b8f
+      TRANCHE_EXPECTED_COUNT: 211
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install runtime verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y binutils build-essential createrepo-c gpg libtalloc-dev pkg-config python3-rpm rpm unzip
+
+      - name: Download and authenticate the exact ARM64 bootstrap
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.BOOTSTRAP_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/bootstrap-artifact
+          run-id: ${{ env.BOOTSTRAP_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Check exact outer artifact digests
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const entries = [
+              [Number(process.env.BOOTSTRAP_ARTIFACT_ID), process.env.BOOTSTRAP_ARTIFACT_DIGEST],
+              [Number(process.env.BASE_RPM_ARTIFACT_ID), process.env.BASE_RPM_ARTIFACT_DIGEST],
+              [Number(process.env.TRANCHE_ARTIFACT_ID), process.env.TRANCHE_ARTIFACT_DIGEST],
+            ];
+            for (const [artifact_id, expected] of entries) {
+              const { data } = await github.rest.actions.getArtifact({
+                owner: context.repo.owner, repo: context.repo.repo, artifact_id,
+              });
+              core.info(`artifact ${artifact_id} ${data.name}: ${data.digest}`);
+              if (data.expired || data.digest !== expected) throw new Error(`artifact ${artifact_id} digest differs`);
+            }
+
+      - name: Download and verify the exact 211 RPM signed tranche
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/download-verified-action-artifact.py \
+            --repo "$GITHUB_REPOSITORY" --run-id "$TRANCHE_RUN_ID" \
+            --artifact-id "$TRANCHE_ARTIFACT_ID" --digest "$TRANCHE_ARTIFACT_DIGEST" \
+            --name "$TRANCHE_ARTIFACT_NAME" --output "$RUNNER_TEMP/tranche.zip" \
+            --metadata-output "$RUNNER_TEMP/tranche-artifact.json"
+          mkdir -p "$RUNNER_TEMP/tranche"
+          unzip -q "$RUNNER_TEMP/tranche.zip" -d "$RUNNER_TEMP/tranche"
+          python3 scripts/verify_arm64_multijob_tranche.py \
+            --root "$RUNNER_TEMP/tranche" --output "$RUNNER_TEMP/tranche-verification.json" \
+            --expected-count "$TRANCHE_EXPECTED_COUNT" \
+            | tee "$RUNNER_TEMP/tranche-verification.log"
+
+      - name: Recover the exact prior signed pcre dependency
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prior_zip="$RUNNER_TEMP/prior-base.zip"
+          prior_root="$RUNNER_TEMP/prior-base"
+          python3 scripts/download-verified-action-artifact.py \
+            --repo "$GITHUB_REPOSITORY" --run-id "$BASE_RPM_RUN_ID" \
+            --artifact-id "$BASE_RPM_ARTIFACT_ID" --digest "$BASE_RPM_ARTIFACT_DIGEST" \
+            --name "$BASE_RPM_ARTIFACT_NAME" --output "$prior_zip" \
+            --metadata-output "$RUNNER_TEMP/prior-base-artifact.json"
+          mkdir -p "$prior_root"
+          unzip -q "$prior_zip" -d "$prior_root"
+          python3 - "$prior_root" "$RUNNER_TEMP/tranche" "$RUNNER_TEMP" <<'PY'
+          import hashlib, json, os, shutil, subprocess, sys, tempfile
+          from pathlib import Path
+          prior, tranche, out = map(Path, sys.argv[1:])
+          full = json.loads((tranche / 'source-manifest-signed.json').read_text())
+          rows = [row for row in full['packages'] if row['source'] == 'termux-main'
+                  and row['name'] == 'pcre' and row['version'] == '8.45-2'
+                  and row['architecture'] == 'aarch64']
+          if len(rows) != 1: raise SystemExit(f'exact signed pcre baseline identity count is {len(rows)}')
+          row = rows[0]
+          candidates = [path for path in prior.rglob(row['rpm_filename']) if path.is_file() and not path.is_symlink()]
+          candidates = [path for path in candidates if hashlib.sha256(path.read_bytes()).hexdigest() == row['rpm_sha256_signed']
+                        and path.stat().st_size == row['rpm_size_signed']]
+          if len(candidates) != 1: raise SystemExit(f'exact prior pcre RPM byte match count is {len(candidates)}')
+          key_matches = []
+          for key in [*prior.rglob('*.gpg'), *prior.rglob('*.asc')]:
+              with tempfile.TemporaryDirectory(prefix='pcre-key-fpr-') as home:
+                  os.chmod(home, 0o700)
+                  result = subprocess.run(['gpg', '--batch', '--homedir', home, '--with-colons', '--show-keys', str(key)],
+                                          capture_output=True, text=True, check=False)
+              fingerprints = [line.split(':')[9] for line in result.stdout.splitlines()
+                              if line.startswith('fpr:') and len(line.split(':')) > 9]
+              if not result.returncode and fingerprints == [row['rpm_signer_fingerprint']]: key_matches.append(key)
+          if len(key_matches) != 1: raise SystemExit(f'pcre original public signer key match count is {len(key_matches)}')
+          key_out = out / 'prior-package-public.gpg'
+          shutil.copyfile(key_matches[0], key_out)
+          with tempfile.TemporaryDirectory(prefix='pcre-rpmdb-') as temp:
+              db = Path(temp) / 'rpmdb'
+              subprocess.run(['rpm', '--dbpath', str(db), '--initdb'], check=True, capture_output=True, text=True)
+              subprocess.run(['rpm', '--dbpath', str(db), '--import', str(key_out)], check=True, capture_output=True, text=True)
+              check = subprocess.run(['rpm', '--dbpath', str(db), '-K', str(candidates[0])],
+                                     capture_output=True, text=True, check=False)
+              if check.returncode or 'signatures OK' not in check.stdout + check.stderr:
+                  raise SystemExit(f'exact prior pcre RPM signature failed: {check.stdout}{check.stderr}')
+          path_out = out / 'prior-pcre-rpm-path.txt'
+          path_out.write_text(str(candidates[0]) + '\n')
+          provenance = {'source': row['source'], 'name': row['name'], 'version': row['version'],
+                        'architecture': row['architecture'], 'deb_sha256': row['deb_sha256'],
+                        'rpm_filename': row['rpm_filename'], 'rpm_sha256_signed': row['rpm_sha256_signed'],
+                        'rpm_signer_fingerprint': row['rpm_signer_fingerprint'], 'signature': 'verified',
+                        'artifact_id': 18111402263, 'artifact_digest': 'sha256:4dd698f6ff3e46e849ee988b622db90a8f6cea6f71eae35fe637d9151890e81f'}
+          (out / 'prior-pcre-provenance.json').write_text(json.dumps(provenance, sort_keys=True, indent=2) + '\n')
+          print(json.dumps(provenance, sort_keys=True))
+          PY
+          echo "ARM64_PRIOR_PCRE_RPM=$(cat "$RUNNER_TEMP/prior-pcre-rpm-path.txt")" >> "$GITHUB_ENV"
+
+      - name: Provision pinned native ARM64 Bionic PRoot
+        run: |
+          set -euo pipefail
+          bootstrap_zip="$(find "$RUNNER_TEMP/bootstrap-artifact" -type f -name 'bootstrap-aarch64.zip' -print -quit)"
+          test -n "$bootstrap_zip"
+          bootstrap_sha="$(sha256sum "$bootstrap_zip" | awk '{print $1}')"
+          printf 'bootstrap_inner_sha256=%s\n' "$bootstrap_sha" | tee "$RUNNER_TEMP/bootstrap-inner-sha256.txt"
+          mkdir -p "$RUNNER_TEMP/bootstrap-content"
+          unzip -q "$bootstrap_zip" -d "$RUNNER_TEMP/bootstrap-content"
+          runtime_dir="$GITHUB_WORKSPACE/proot-termux"
+          git clone --no-checkout https://github.com/Leonisaurov/proot-termux.git "$runtime_dir"
+          git -C "$runtime_dir" checkout --detach "$PROOT_TERMUX_COMMIT"
+          test "$(git -C "$runtime_dir" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
+          TMPDIR="$RUNNER_TEMP" bash "$runtime_dir/proot/scripts/build-native.sh" --skip-package
+          bash "$runtime_dir/termux-runtime/build.sh"
+          runtime="$runtime_dir/termux-runtime/termux"
+          store="$RUNNER_TEMP/arm64-runtime-store"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch aarch64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unpacked="$RUNNER_TEMP/bootstrap-content"
+          if [ -d "$prefix/opt/aosp" ] && [ ! -e "$unpacked/opt/aosp" ]; then
+            mkdir -p "$unpacked/opt"
+            cp -a "$prefix/opt/aosp" "$unpacked/opt/aosp"
+          fi
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$prefix/lib/$lib" ] && [ ! -e "$unpacked/lib/$lib" ]; then
+              mkdir -p "$unpacked/lib"
+              cp -a "$prefix/lib/$lib" "$unpacked/lib/$lib"
+            fi
+          done
+          test -x "$unpacked/opt/aosp/bin/linker64"
+          test -x "$rootfs/system/bin/sh"
+          test -x "$rootfs/system/bin/linker64"
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$unpacked/." "$prefix/"
+          python3 - "$prefix" <<'PY'
+          import os, shutil, sys
+          prefix = os.path.realpath(sys.argv[1])
+          rows = [line.rstrip('\n') for line in open(os.path.join(prefix, 'SYMLINKS.txt'), encoding='utf-8') if line.strip()]
+          for row in rows:
+              target, sep, rel = row.partition('←')
+              if not sep or not rel or os.path.isabs(rel): raise SystemExit(f'invalid symlink row: {row!r}')
+              link = os.path.abspath(os.path.join(prefix, rel))
+              if os.path.commonpath((prefix, link)) != prefix: raise SystemExit(f'escaping symlink: {rel!r}')
+              os.makedirs(os.path.dirname(link), exist_ok=True)
+              if os.path.lexists(link):
+                  if os.path.isdir(link) and not os.path.islink(link): shutil.rmtree(link)
+                  else: os.unlink(link)
+              os.symlink(target, link)
+          print(f'restored_bootstrap_symlinks={len(rows)}')
+          PY
+          rm -f "$prefix/SYMLINKS.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 --version \
+            | tee "$RUNNER_TEMP/dnf5-version.txt"
+          grep -Fx 'dnf5 version 5.4.2.1' "$RUNNER_TEMP/dnf5-version.txt"
+          echo "ARM64_RUNTIME_STORE=$store" >> "$GITHUB_ENV"
+          echo "ARM64_RUNTIME_PREFIX=$prefix" >> "$GITHUB_ENV"
+          echo "ARM64_RUNTIME_EXECUTABLE=$runtime" >> "$GITHUB_ENV"
+
+      - name: Create verified local repositories and import only test public keys
+        run: |
+          set -euo pipefail
+          tranche="$RUNNER_TEMP/tranche"
+          prefix="$ARM64_RUNTIME_PREFIX"
+          runtime="$ARM64_RUNTIME_EXECUTABLE"
+          store="$ARM64_RUNTIME_STORE"
+          stage="$prefix/tmp/dnf-arm64-next-runtime"
+          mkdir -p "$stage/repos" "$stage/keys"
+          cp "$tranche/new-package-public.gpg" "$stage/keys/packages.gpg"
+          cp "$RUNNER_TEMP/prior-package-public.gpg" "$stage/keys/prior-packages.gpg"
+          export GNUPGHOME="$RUNNER_TEMP/runtime-metadata-gpg"
+          install -d -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-generate-key \
+            'DNF ARM64 next-tranche runtime metadata test <arm64-next-runtime@invalid>' ed25519 sign 1d
+          meta_fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" {print $10; exit}')"
+          test -n "$meta_fpr"
+          gpg --batch --armor --export "$meta_fpr" > "$stage/keys/metadata.gpg"
+          python3 - "$tranche" "$stage/repos" "$prefix/etc/yum.repos.d" "$meta_fpr" "$ARM64_PRIOR_PCRE_RPM" <<'PY'
+          import json, shutil, subprocess, sys
+          from pathlib import Path
+          tranche, repos, conf, meta_fpr, prior_pcre = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], Path(sys.argv[5])
+          packages = []
+          for job in ('job-0001-signed', 'job-0002-signed', 'job-0003-signed'):
+              manifest = json.loads((tranche / job / 'tranche-manifest.json').read_text())
+              for row in manifest['packages']:
+                  source = row['source']
+                  source_repo = repos / source
+                  source_repo.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(tranche / job / source / row['rpm_filename'], source_repo / row['rpm_filename'])
+                  packages.append((source, row['rpm_filename']))
+          pcre_repo = repos / 'termux-main'
+          pcre_repo.mkdir(parents=True, exist_ok=True)
+          pcre_dest = pcre_repo / prior_pcre.name
+          if pcre_dest.exists():
+              if pcre_dest.read_bytes() != prior_pcre.read_bytes(): raise SystemExit('prior pcre collides with different tranche RPM bytes')
+          else:
+              shutil.copyfile(prior_pcre, pcre_dest)
+              packages.append(('termux-main', prior_pcre.name))
+          sources = sorted({source for source, _ in packages})
+          if not sources: raise SystemExit('no signed source repositories were exported')
+          for source in sources:
+              repo = repos / source
+              subprocess.run(['createrepo_c', str(repo)], check=True, capture_output=True, text=True)
+              subprocess.run(['gpg', '--batch', '--yes', '--armor', '--detach-sign', '--local-user', meta_fpr,
+                              '--output', str(repo / 'repodata' / 'repomd.xml.asc'), str(repo / 'repodata' / 'repomd.xml')],
+                             check=True, capture_output=True, text=True)
+              repo_id = 'arm64-next-' + source
+              (conf / (repo_id + '.repo')).write_text(
+                  f'[{repo_id}]\nname={repo_id} immutable local signed tranche\n'
+                  f'baseurl=file:///data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/repos/{source}\n'
+                  'enabled=1\ngpgcheck=1\nrepo_gpgcheck=1\nskip_if_unavailable=0\nmetadata_expire=0\n'
+                  'gpgkey=file:///data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/packages.gpg '
+                  'file:///data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/prior-packages.gpg '
+                  'file:///data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/metadata.gpg\n')
+          print(json.dumps({'sources': sources, 'signed_rpm_count_including_exact_base_dependency': len(packages),
+                            'added_exact_prior_dependency': 'pcre', 'metadata_signer': meta_fpr}, sort_keys=True))
+          PY
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/packages.gpg
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/prior-packages.gpg
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm --import \
+            /data/data/com.termux/files/usr/tmp/dnf-arm64-next-runtime/keys/metadata.gpg
+          echo "ARM64_RUNTIME_REPO_IDS=$(python3 - "$tranche" <<'PY'
+          import json,sys
+          from pathlib import Path
+          root=Path(sys.argv[1]); sources=set()
+          for job in ('job-0001-signed','job-0002-signed','job-0003-signed'):
+              sources.update(row['source'] for row in json.loads((root/job/'tranche-manifest.json').read_text())['packages'])
+          print(','.join('arm64-next-'+source for source in sorted(sources)))
+          PY
+          )" >> "$GITHUB_ENV"
+
+      - name: Install, execute, and undo one new signed CLI package
+        run: |
+          set -euo pipefail
+          runtime="$ARM64_RUNTIME_EXECUTABLE"
+          store="$ARM64_RUNTIME_STORE"
+          repos="$ARM64_RUNTIME_REPO_IDS"
+          tranche="$RUNNER_TEMP/tranche"
+          package_row="$(python3 - "$tranche" <<'PYSEL'
+          import json,subprocess,sys
+          from pathlib import Path
+          root=Path(sys.argv[1]); rows=[]
+          for job_dir in ('job-0001-signed','job-0002-signed','job-0003-signed'):
+              for item in json.loads((root/job_dir/'tranche-manifest.json').read_text())['packages']:
+                  row=dict(item); row['_job_dir']=job_dir; rows.append(row)
+          for row in sorted(rows,key=lambda r:(r['source'],r['name'])):
+              if row['architecture']!='aarch64': continue
+              rpm_path=root/row['_job_dir']/row['source']/row['rpm_filename']
+              command=row['name']
+              listing=subprocess.run(['rpm','-qpl',str(rpm_path)],capture_output=True,text=True)
+              scripts=subprocess.run(['rpm','-qp','--scripts',str(rpm_path)],capture_output=True,text=True)
+              triggers=subprocess.run(['rpm','-qp','--triggers',str(rpm_path)],capture_output=True,text=True)
+              if listing.returncode or scripts.returncode or triggers.returncode: continue
+              target='/data/data/com.termux/files/usr/bin/'+command
+              if target not in listing.stdout.splitlines(): continue
+              if scripts.stdout.strip() not in ('','(none)') or triggers.stdout.strip() not in ('','(none)'): continue
+              row=dict(row); row['guest_command']=target
+              print(json.dumps(row,sort_keys=True)); break
+          else:
+              raise SystemExit('no new aarch64 scriptlet-free RPM with same-name /usr/bin executable in tranche')
+          PYSEL
+          )"
+          spec="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_filename"][:-4])' "$package_row")"
+          guest_command="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["guest_command"])' "$package_row")"
+          printf 'candidate=%s\nsource=%s\nversion=%s\ndeb_sha256=%s\nrpm_sha256_signed=%s\nrpm_signer=%s\ncommand=%s\n' \
+            "$spec" "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["source"])' "$package_row")" \
+            "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["version"])' "$package_row")" \
+            "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["deb_sha256"])' "$package_row")" \
+            "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_sha256_signed"])' "$package_row")" \
+            "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_signer_fingerprint"])' "$package_row")" "$guest_command" \
+            | tee "$RUNNER_TEMP/new-cli-provenance.txt"
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$spec" > "$RUNNER_TEMP/new-cli-preinstalled.txt" 2>&1; then
+            echo 'selected tranche package unexpectedly preinstalled' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/new-cli-before.txt"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" repoquery \
+            --queryformat='%{name}-%{version}-%{release}.%{arch}' "$spec" | tee "$RUNNER_TEMP/new-cli-query.txt"
+          grep -Fx "$spec" "$RUNNER_TEMP/new-cli-query.txt"
+          set +e
+          plan="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install --assumeno "$spec" 2>&1)"
+          plan_status=$?
+          set -e
+          printf '%s\n' "$plan" | tee "$RUNNER_TEMP/new-cli-plan.txt"
+          if [ "$plan_status" -ne 0 ] && ! grep -Fq 'Operation aborted' "$RUNNER_TEMP/new-cli-plan.txt"; then
+            echo 'DNF transaction planning failed outside expected user decline' >&2; exit 1
+          fi
+          if grep -Eiq '(^|[[:space:]])Remove[[:space:]]+[1-9]|Removing[[:space:]]+[1-9]|Erase[[:space:]]+[1-9]' "$RUNNER_TEMP/new-cli-plan.txt"; then
+            echo 'DNF plan includes removals' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install "$spec" 2>&1 | tee "$RUNNER_TEMP/new-cli-install.txt"
+          if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/new-cli-install.txt"; then
+            echo 'install log contains a scriptlet or command failure' >&2; exit 1
+          fi
+          set +e
+          output="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$guest_command" --version 2>&1)"
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            output="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- "$guest_command" --help 2>&1)"
+            status=$?
+          fi
+          set -e
+          test "$status" -eq 0
+          test -n "$output"
+          printf '%s\n' "$output" | tee "$RUNNER_TEMP/new-cli-execute.txt"
+          history="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- dnf5 history list 2>&1 | tee "$RUNNER_TEMP/new-cli-history.txt")"
+          txid="$(printf '%s\n' "$history" | awk 'NR > 1 && $1 ~ /^[0-9]+$/ {print $1; exit}')"
+          test -n "$txid"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" history undo "$txid" 2>&1 | tee "$RUNNER_TEMP/new-cli-undo.txt"
+          if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/new-cli-undo.txt"; then
+            echo 'undo log contains a scriptlet or command failure' >&2; exit 1
+          fi
+          if TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- rpm -q "$spec" > "$RUNNER_TEMP/new-cli-removed.txt" 2>&1; then
+            echo 'selected package remains after history undo' >&2; exit 1
+          fi
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- test ! -e "$guest_command"
+          TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -v '^gpg-pubkey-' | sort > "$RUNNER_TEMP/new-cli-after.txt"
+          diff -u "$RUNNER_TEMP/new-cli-before.txt" "$RUNNER_TEMP/new-cli-after.txt"
+          sha256sum "$RUNNER_TEMP/new-cli-before.txt" "$RUNNER_TEMP/new-cli-after.txt" | tee "$RUNNER_TEMP/new-cli-nevra-sha256.txt"
+
+      - name: Retain runtime evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/arm64-next-runtime-evidence"
+          mkdir -p "$out"
+          cp "$RUNNER_TEMP/tranche-artifact.json" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/prior-base-artifact.json" "$RUNNER_TEMP/prior-pcre-provenance.json" \
+             "$RUNNER_TEMP/prior-package-public.gpg" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/tranche-verification.json" "$RUNNER_TEMP/tranche-verification.log" \
+             "$RUNNER_TEMP/bootstrap-inner-sha256.txt" "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP"/new-cli-* "$out/" 2>/dev/null || true
+          echo "run_id=$GITHUB_RUN_ID" > "$out/run.txt"
+          echo "commit=$GITHUB_SHA" >> "$out/run.txt"
+          echo 'runtime=Termux Runtime native ARM64 Bionic PRoot' >> "$out/run.txt"
+          echo 'selinux_enforcement=not_claimed' >> "$out/run.txt"
+          echo 'production_signing_or_publication=false' >> "$out/run.txt"
+          (cd "$out" && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dnf-arm64-next-runtime-${{ github.run_id }}
+          path: ${{ runner.temp }}/arm64-next-runtime-evidence/
+          if-no-files-found: error
+          retention-days: 90
