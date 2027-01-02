@@ -91,6 +91,7 @@ Summary: Disposable Bionic filesystem transaction fixture
 License: MIT
 BuildArch: noarch
 %define _prefix /data/data/com.termux/files/usr
+%define _datadir /data/data/com.termux/files/usr/share
 %description
 Synthetic package for native Termux/Bionic directory ownership qualification.
 %install
@@ -325,6 +326,7 @@ fi
 # unrelated pre-existing sentinel and its exact directory metadata through
 # each install and reverse-order history undo. RPM inventory is checked
 # separately from filesystem observations.
+set -x
 for order in ab ba; do
   shared_dir="/data/data/com.termux/files/usr/share/dnf5-fs/shared-$order"
   sentinel="$shared_dir/preexisting.sentinel"
@@ -450,6 +452,7 @@ if runtime_run test -d "$empty_dir"; then
 else
   echo 'observed filesystem result: initially absent shared directory was removed by RPM history undo'
 fi
+set +x
 
 python3 - "$PWD/scripts/termux-apt-to-rpm.py" <<'PY'
 import importlib.util
