@@ -36,13 +36,45 @@ the spec path continues to emit it as `Requires(pre)`.
   closed instead of being silently stripped.
 - Debian architecture restriction aliases now recognize `arm64` for the
   `aarch64` target and `amd64` for `x86_64`.
+- Negated restrictions are evaluated against the target alias set. A relation
+  excluded for the target is skipped, while a relation with an applicable but
+  unresolved alternative still fails closure resolution. `any`, `linux-any`,
+  and other wildcard architecture restrictions fail closed because the target
+  matcher does not implement Debian's wildcard architecture vocabulary.
+  Build-profile terms such as `<!nocheck>` also fail closed; they require the
+  source build profile, which is not represented by this runtime converter.
+- Exact package names are preferred when they satisfy an alternative. A
+  versioned dependency can only use a virtual provider with an explicit
+  versioned `Provides`; an unversioned dependency can use either. The
+  dependency decision uses `dpkg --compare-versions`, including epoch,
+  upstream version, Debian revision, and tilde ordering. The RPM EVR formatter
+  preserves epoch and release and maps upstream hyphens to RPM caret syntax.
+  Actual RPM ordering equivalence remains unverified because RPM tooling is
+  unavailable in this workspace.
 - Conflicts and Breaks are still rendered as RPM Conflicts. This is a
   conservative/coarser mapping and is not claimed to reproduce every dpkg
   unpack/configure lifecycle nuance.
 - Debian Replaces is no longer emitted as RPM Obsoletes. `Replaces` can grant
   file takeover without removing the named package, while RPM Obsoletes can
   schedule package removal. The translator now rejects Replaces until an
-  explicit safe policy exists.
+  explicit safe policy exists. Architecture-excluded Replaces entries are
+  ignored for the target; applicable entries remain rejected. This prevents
+  an amd64-only Replaces relation from rejecting an aarch64 conversion, without
+  mapping an applicable file-takeover permission to package removal.
+
+## Historical inventory estimate
+
+Without fetching anything, 29 distinct locally present DEB byte streams
+matched SHA256 values in existing files named `source-manifest-signed.json`.
+This local comparison did not independently reverify each snapshot's detached
+signature during this slice.
+Four had nonempty `Replaces`: `dbus 1.16.6` (`dbus-dev`), `libelf 0.197`
+(`libelf-dev`), `libunbound 1.26.3-1` (`unbound (<< 1.17.1-1)`), and
+`libblkid-glibc 2.42.1` (`util-linux-glibc (<< 2.38.1-1)`). This is a bounded
+local historical estimate, not a current catalog count or proof those four
+relations are safe to translate. The conservative policy would reject each
+for x86_64. The source controls remain available for a future explicit
+ownership/transition policy; `Replaces` must not be rewritten as `Obsoletes`.
 
 ## Verification
 
@@ -52,9 +84,12 @@ Command:
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_deb_rpm_versioned_provides -v
 ```
 
-The fixture suite covers the prior failure, its inverse negative, epoch
-comparison, Pre-Depends, emitted versioned relation, rich alternatives,
-architecture aliases and qualifiers, explicit Conflicts/Breaks rendering, and
-fail-closed Replaces. These are translator tests only; an authenticated source
-index, real RPM headers, DNF solver, install, and rollback remain unverified by
-this slice.
+The focused relation module has 19 passing tests. The combined existing
+converter/planner/bootstrap suites have 93 passing tests. Cases include the
+prior failure and inverse negative, named package versus virtual alternative,
+versioned/unversioned Provides, epoch/upstream hyphen/revision/tildes,
+Pre-Depends, rich alternatives, architecture aliases/negation/wildcards,
+build-profile fail-closed behavior, non-applicable versus applicable
+Replaces, and explicit Conflicts/Breaks rendering. These are translator tests
+only; an authenticated source index, real RPM headers, native RPM version
+ordering, DNF solver, install, and rollback remain unverified by this slice.

@@ -337,10 +337,16 @@ def validate_relation_architecture(value: str, arch: str) -> None:
 
 
 def relation_applies(value: str, arch: str) -> bool:
+    if re.search(r"\s+<[^>]+>", value):
+        raise ConversionError(f"Debian build-profile relation is unsupported: {value}")
     match = re.search(r"\s+\[([^]]+)\]", value)
     if not match:
         return True
     restrictions = match.group(1).split()
+    for item in restrictions:
+        architecture = item[1:] if item.startswith("!") else item
+        if re.search(r"(?:^|-)any(?:-|$)", architecture):
+            raise ConversionError(f"Debian wildcard architecture restriction is unsupported: {value}")
     aliases = {arch}
     aliases.update({"arm64"} if arch == "aarch64" else set())
     aliases.update({"amd64"} if arch == "x86_64" else set())
@@ -419,9 +425,11 @@ def resolve_closure(
                 alternatives = split_relation(group, "|")
                 choices: list[str] = []
                 parse_errors = []
+                applicable = False
                 for alternative in alternatives:
                     if not relation_applies(alternative, "aarch64"):
                         continue
+                    applicable = True
                     validate_relation_architecture(alternative, "aarch64")
                     atom = parse_atom(alternative)
                     if atom is None:
@@ -432,6 +440,8 @@ def resolve_closure(
                     raise ConversionError(
                         f"cannot parse {field} of {name}: {'; '.join(parse_errors)}"
                     )
+                if not applicable:
+                    continue
                 if not choices:
                     raise ConversionError(f"cannot resolve {field} of {name}: {group}")
                 pending.append(choices[0])
@@ -662,7 +672,11 @@ def rpm_control_relations(control: dict[str, str], arch: str) -> list[tuple[str,
                              ("Breaks", "Conflicts:")):
         for relation in rpm_relation_groups(control.get(field, ""), field, arch):
             rendered.append((rpm_field, relation))
-    if split_relation(control.get("Replaces", ""), ","):
+    applicable_replaces = [
+        relation for relation in split_relation(control.get("Replaces", ""), ",")
+        if relation_applies(relation, arch)
+    ]
+    if applicable_replaces:
         # Debian Replaces grants file-ownership/overwrite behavior. RPM
         # Obsoletes schedules package removal, which is not equivalent and
         # could silently remove an installed package during DNF transactions.

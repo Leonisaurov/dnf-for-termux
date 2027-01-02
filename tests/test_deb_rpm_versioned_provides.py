@@ -38,6 +38,51 @@ class VersionedProvidesSemanticsTests(unittest.TestCase):
                 {"consumer": consumer, "concrete-provider": provider}, ["consumer"]
             )
 
+    def test_unversioned_and_versioned_provides_have_distinct_contracts(self):
+        unversioned_consumer = package("consumer", "1.0-1", depends="virtual-api")
+        unversioned_provider = package("provider", "9.0-1", provides="virtual-api")
+        selected = APT.resolve_closure(
+            {"consumer": unversioned_consumer, "provider": unversioned_provider}, ["consumer"]
+        )
+        self.assertEqual(set(selected), {"consumer", "provider"})
+
+        versioned_consumer = package("consumer", "1.0-1", depends="virtual-api (>= 2.0-1)")
+        with self.assertRaisesRegex(APT.ConversionError, "cannot resolve Depends"):
+            APT.resolve_closure(
+                {"consumer": versioned_consumer, "provider": unversioned_provider}, ["consumer"]
+            )
+
+        unversioned_consumer = package("consumer", "1.0-1", depends="virtual-api")
+        versioned_provider = package("provider", "0.1-1", provides="virtual-api (= 2.1-1)")
+        selected = APT.resolve_closure(
+            {"consumer": unversioned_consumer, "provider": versioned_provider}, ["consumer"]
+        )
+        self.assertEqual(set(selected), {"consumer", "provider"})
+
+    def test_satisfying_exact_package_wins_over_alternative_virtual_provider(self):
+        consumer = package("consumer", "1.0-1", depends="exact-api | virtual-api (= 2.0-1)")
+        exact = package("exact-api", "1.0-1")
+        provider = package("concrete-provider", "0.1-1", provides="virtual-api (= 2.0-1)")
+        selected = APT.resolve_closure(
+            {"consumer": consumer, "exact-api": exact, "concrete-provider": provider}, ["consumer"]
+        )
+        self.assertEqual(set(selected), {"consumer", "exact-api"})
+
+    def test_tilde_epoch_and_revision_order_use_dpkg_and_preserve_evr_parts(self):
+        self.assertTrue(APT.debian_version_matches("1.0~rc1-1", "<<", "1.0-1"))
+        self.assertTrue(APT.debian_version_matches("1.0-1~bpo1", "<<", "1.0-1"))
+        self.assertTrue(APT.debian_version_matches("1:1.0-1", ">>", "0:99.0-9"))
+        self.assertTrue(APT.debian_version_matches("1.0-2", ">>", "1.0-1"))
+        self.assertEqual(APT.rpm_version("2:1.0-rc1-3"), ("2", "1.0^rc1", "3"))
+        self.assertEqual(APT.rpm_version("1.0-1~bpo1"), ("0", "1.0", "1~bpo1"))
+
+    def test_debian_epoch_is_emitted_and_upstream_hyphen_is_preserved_as_evr(self):
+        self.assertEqual(APT.rpm_version("3:1.2-pre1-4"), ("3", "1.2^pre1", "4"))
+        self.assertEqual(
+            APT.rpm_relation_groups("api (>= 3:1.2-pre1-4)", "Depends", "x86_64"),
+            ["api >= 3:1.2^pre1-4"],
+        )
+
     def test_provider_declared_epoch_is_compared_as_debian_version(self):
         consumer = package("consumer", "1.0-1", depends="virtual-api (>= 1:1.0-1)")
         provider = package("concrete-provider", "0.1-1", provides="virtual-api (= 1:1.2-1)")
@@ -88,9 +133,36 @@ class VersionedProvidesSemanticsTests(unittest.TestCase):
         self.assertTrue(APT.relation_applies("libfoo [arm64]", "aarch64"))
         self.assertFalse(APT.relation_applies("libfoo [amd64]", "aarch64"))
 
+    def test_excluded_architecture_relation_is_skipped_and_alternative_is_used(self):
+        consumer = package("consumer", "1.0-1", depends="missing [amd64] | arm-api")
+        provider = package("arm-api", "1.0-1")
+        selected = APT.resolve_closure({"consumer": consumer, "arm-api": provider}, ["consumer"])
+        self.assertEqual(set(selected), {"consumer", "arm-api"})
+        excluded_only = package("excluded-only", "1.0-1", depends="missing [amd64]")
+        self.assertEqual(set(APT.resolve_closure({"excluded-only": excluded_only}, ["excluded-only"])),
+                         {"excluded-only"})
+
+    def test_negated_architecture_restrictions_are_not_silently_dropped(self):
+        applicable = package("applicable", "1.0-1", depends="missing [!amd64]")
+        with self.assertRaisesRegex(APT.ConversionError, "cannot resolve Depends"):
+            APT.resolve_closure({"applicable": applicable}, ["applicable"])
+        excluded = package("excluded", "1.0-1", depends="missing [!arm64]")
+        self.assertEqual(set(APT.resolve_closure({"excluded": excluded}, ["excluded"])), {"excluded"})
+
+    def test_wildcard_architectures_and_build_profiles_fail_closed(self):
+        with self.assertRaisesRegex(APT.ConversionError, "wildcard architecture"):
+            APT.rpm_relation_groups("libfoo [linux-any]", "Depends", "aarch64")
+        with self.assertRaisesRegex(APT.ConversionError, "build-profile"):
+            APT.rpm_relation_groups("libfoo <!nocheck>", "Depends", "aarch64")
+
     def test_replaces_is_rejected_instead_of_becoming_obsoletes(self):
         with self.assertRaisesRegex(APT.ConversionError, "Replaces cannot be represented safely"):
             APT.rpm_control_relations({"Replaces": "old-package (<< 2.0-1)"}, "aarch64")
+
+    def test_non_applicable_replaces_architecture_restriction_is_ignored(self):
+        self.assertEqual(APT.rpm_control_relations({"Replaces": "old-package [amd64]"}, "aarch64"), [])
+        with self.assertRaisesRegex(APT.ConversionError, "Replaces cannot be represented safely"):
+            APT.rpm_control_relations({"Replaces": "old-package [!amd64]"}, "aarch64")
 
     def test_conflicts_and_breaks_are_explicitly_rendered_as_conflicts(self):
         self.assertEqual(
