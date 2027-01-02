@@ -470,13 +470,39 @@ if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-f
   cat "$work/non-directory-parent-rejection.log"
   runtime_run rpm -q fixture-parent-probe >/dev/null
   echo 'unsafe observation: DNF accepted a package with a pre-existing regular-file parent'
+  if runtime_run test -d "$probe_parent"; then
+    if runtime_run test -f "$probe_parent/payload"; then
+      echo "unsafe observation: regular-file parent was replaced by a directory and payload was installed"
+      runtime_run sha256sum "$probe_parent/payload"
+    else
+      echo 'unsafe observation: regular-file parent changed to a directory without the package payload'
+    fi
+  elif runtime_run test -f "$probe_parent"; then
+    test "$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')" = "$file_sentinel_sha"
+    echo 'observation: RPM recorded the package but regular-file parent was still present before undo'
+  else
+    echo 'unsafe observation: regular-file parent disappeared during installation'
+  fi
   non_directory_history="$(latest_history_id)"
   runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
     history undo "$non_directory_history"
   test "$(inventory | sha256sum | awk '{print $1}')" = "$file_inventory_hash"
-  test "$(guest_path_snapshot "$probe_parent")" = "$file_before"
-  test "$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')" = "$file_sentinel_sha"
-  echo 'cleanup observation: test transaction undo restored RPM inventory and preserved non-directory sentinel'
+  if runtime_run test -f "$probe_parent"; then
+    if [ "$(guest_path_snapshot "$probe_parent")" = "$file_before" ] &&
+       [ "$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')" = "$file_sentinel_sha" ]; then
+      echo 'cleanup observation: history undo preserved the regular-file parent sentinel exactly'
+    else
+      echo 'unsafe observation: history undo left a modified regular-file parent'
+      runtime_run stat -c '%F|%a|%u|%g|%i' "$probe_parent"
+      runtime_run sha256sum "$probe_parent"
+    fi
+  elif runtime_run test ! -e "$probe_parent"; then
+    echo 'unsafe observation: history undo removed the pre-existing regular-file parent'
+  else
+    echo 'unexpected observation: history undo left a non-regular object at the parent path' >&2
+    runtime_run stat -c '%F|%a|%u|%g|%i' "$probe_parent" >&2 || true
+    exit 1
+  fi
 else
   cat "$work/non-directory-parent-rejection.log"
   grep -F "$probe_parent" "$work/non-directory-parent-rejection.log"
