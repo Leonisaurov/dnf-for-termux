@@ -292,7 +292,7 @@ jobs:
             --runtime "$ARM64_RUNTIME_EXECUTABLE" \
             --store "$ARM64_RUNTIME_STORE" \
             --repo-ids "$ARM64_RUNTIME_REPO_IDS" \
-            --timeout-seconds 25 --only-name fzf \
+            --timeout-seconds 120 --only-name fzf \
             | tee "$RUNNER_TEMP/arm64-provider-plan-audit-summary.json"
 
       - name: Install, execute, and undo an exact new TUR package

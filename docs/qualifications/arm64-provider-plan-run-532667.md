@@ -42,6 +42,17 @@ environment. That artifact was not retried through another route, so the
 specific fzf plan transcript remains unread here. The workflow run itself is
 red; the artifact upload is green. No package or trust gate was weakened.
 
+A later targeted diagnostic, run `53268851393` at commit
+`7010d81c071a47b2c8c5e6686a2b44c9aa5260db`, matched the fzf identity against
+the signed union and package bytes, then exhausted its 25 second DNF plan
+timeout. Its logged summary was `candidate_records=1`, `accepted_install_only=[]`,
+`blocked=[]`, `preinstalled=[]`, and `timeouts=[fzf]`. No fzf transaction ran.
+The recursive evidence checksum fix worked and the diagnostic artifact
+`18453828399` uploaded successfully (SHA-256
+`1a54fcffa29c2abf30be43be1fb6c2ea772c678bd44c025583bf02a000c353dc`). The next
+bounded diagnostic raises only this exact fzf plan timeout to 120 seconds; it
+does not repeat the 37-candidate scan.
+
 ## Next safe checkpoint
 
 Read the retained provider summary through an authorized route before changing
