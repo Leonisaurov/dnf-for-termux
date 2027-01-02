@@ -1,0 +1,182 @@
+name: DNF5 native ARM64 Bionic relation solver qualification
+
+on:
+  push:
+    branches:
+      - qualify/deb-rpm-versioned-provides-2027-01-02
+    paths:
+      - .github/workflows/dnf-bionic-native-relation-solver.yml
+      - tests/termux-native-rpm-relation-bionic.sh
+      - scripts/termux-apt-to-rpm.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  native-bionic-rpm-dnf5-relations:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    env:
+      BOOTSTRAP_RUN_ID: '52445783568'
+      BOOTSTRAP_ARTIFACT_ID: '18112567673'
+      BOOTSTRAP_ARTIFACT_NAME: dnf5-aarch64-rev2-bootstrap-qualification
+      BOOTSTRAP_WRAPPER_SHA256: cc4f2731acca00a24630e40e4ee5f0c85da10b0e2c73295c6c65fc56c4ff0eac
+      BOOTSTRAP_INNER_SHA256: 48d0b31dc0d37325453c6ca7c76de161c87bbcaffb8d06c9a693d13ba3346388
+      REV5_RUN_ID: '53070139384'
+      REV5_STAGE_ARTIFACT_ID: '18374345198'
+      REV5_STAGE_ARTIFACT_NAME: dnf-arm64-maintainer-audit-stage-53070139384
+      REV5_STAGE_WRAPPER_SHA256: ca73e7828575ff5130230d9dec5009c07bb0f1442a41ac3c00c82fee04df1e66
+      PROOT_TERMUX_COMMIT: 0317fa618432d7350f2f2d7a4bc941144cde5643
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native fixture and runtime build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rpm gpg createrepo-c python3 \
+            file gzip unzip jq libtalloc-dev pkg-config libarchive-tools
+          pkg-config --modversion talloc
+          python3 -m unittest tests.test_deb_rpm_versioned_provides -v
+          bash -n tests/termux-native-rpm-relation-bionic.sh
+
+      - name: Download the exact previously qualified ARM64 bootstrap
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.BOOTSTRAP_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/bootstrap-evidence
+          run-id: ${{ env.BOOTSTRAP_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Verify immutable bootstrap artifact and embedded archive
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.getArtifact({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              artifact_id: Number(process.env.BOOTSTRAP_ARTIFACT_ID),
+            });
+            core.info(`artifact ${data.id} ${data.name}: ${data.digest}`);
+            if (data.expired || data.name !== process.env.BOOTSTRAP_ARTIFACT_NAME ||
+                data.workflow_run.id !== Number(process.env.BOOTSTRAP_RUN_ID) ||
+                data.digest !== `sha256:${process.env.BOOTSTRAP_WRAPPER_SHA256}`) {
+              throw new Error('pinned ARM64 bootstrap artifact metadata mismatch');
+            }
+      - name: Verify inner bootstrap checksum
+        run: |
+          set -euo pipefail
+          archive="$(find "$RUNNER_TEMP/bootstrap-evidence" -type f -name bootstrap-aarch64.zip -print -quit)"
+          test -n "$archive"
+          printf '%s  %s\n' "$BOOTSTRAP_INNER_SHA256" "$archive" | sha256sum --check
+          printf 'bootstrap artifact=%s\ninner sha256=%s\n' \
+            "$BOOTSTRAP_ARTIFACT_ID" "$BOOTSTRAP_INNER_SHA256" \
+            | tee "$RUNNER_TEMP/bionic-relation-fixture-bootstrap-identity.txt"
+
+      - name: Download the existing qualified RPM revision-5 signed stage
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.REV5_STAGE_ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/rev5-stage
+          run-id: ${{ env.REV5_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Verify immutable RPM revision-5 stage metadata
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.actions.getArtifact({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              artifact_id: Number(process.env.REV5_STAGE_ARTIFACT_ID),
+            });
+            core.info(`artifact ${data.id} ${data.name}: ${data.digest}`);
+            if (data.expired || data.name !== process.env.REV5_STAGE_ARTIFACT_NAME ||
+                data.workflow_run.id !== Number(process.env.REV5_RUN_ID) ||
+                data.digest !== `sha256:${process.env.REV5_STAGE_WRAPPER_SHA256}`) {
+              throw new Error('pinned revision-5 stage artifact metadata mismatch');
+            }
+
+      - name: Build pinned Termux Runtime native ARM64 PRoot
+        run: |
+          set -euo pipefail
+          runtime_repo="$RUNNER_TEMP/proot-termux"
+          git clone --no-checkout https://github.com/Leonisaurov/proot-termux.git "$runtime_repo"
+          git -C "$runtime_repo" checkout --detach "$PROOT_TERMUX_COMMIT"
+          test "$(git -C "$runtime_repo" rev-parse HEAD)" = "$PROOT_TERMUX_COMMIT"
+          TMPDIR="$RUNNER_TEMP" bash "$runtime_repo/proot/scripts/build-native.sh" --skip-package
+          bash "$runtime_repo/termux-runtime/build.sh"
+          printf 'proot-termux=%s\n' "$PROOT_TERMUX_COMMIT" \
+            | tee "$RUNNER_TEMP/bionic-relation-fixture-runtime-identity.txt"
+
+      - name: Run signed synthetic relation fixtures in native Bionic DNF5
+        run: |
+          set -euo pipefail
+          archive="$(find "$RUNNER_TEMP/bootstrap-evidence" -type f -name bootstrap-aarch64.zip -print -quit)"
+          rev5_repo="$(find "$RUNNER_TEMP/rev5-stage" -type f -path '*/termux-rpm-rev5-test/repodata/repomd.xml' -print -quit | sed 's#/repodata/repomd.xml##')"
+          rev5_public="$(find "$RUNNER_TEMP/rev5-stage" -type f -path '*/arm64-audit/work/public.asc' -print -quit)"
+          rev5_hash="$(find "$RUNNER_TEMP/rev5-stage" -type f -name arm64-rpm-rev5-rpm.sha256 -print -quit)"
+          rev5_fpr="$(find "$RUNNER_TEMP/rev5-stage" -type f -name test-signer-fingerprint.txt -print -quit)"
+          rev5_provenance="$(find "$RUNNER_TEMP/rev5-stage" -type f -name rpm-rev5-local-provenance.json -print -quit)"
+          test -n "$rev5_repo" && test -n "$rev5_public" && test -n "$rev5_hash" && test -n "$rev5_fpr" && test -n "$rev5_provenance"
+          python3 - "$rev5_provenance" <<'PY'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          expected={'trust':'local-build-test-only','termux_packages_commit':'14b4cf094b98f44f4c012102c31660788d268760','package':'rpm','version':'4.18.1-5','architecture':'aarch64'}
+          for key,value in expected.items():
+              if p.get(key) != value:
+                  raise SystemExit(f'RPM revision-5 provenance mismatch: {key}={p.get(key)!r}')
+          if len(p.get('deb_sha256','')) != 64 or len(p.get('recipe_sha256','')) != 64:
+              raise SystemExit('RPM revision-5 provenance lacks exact source/recipe hashes')
+          print('PASS: test-only locally built RPM provenance:',p['termux_packages_commit'],p['deb_sha256'],p['recipe_sha256'])
+          PY
+          printf 'RPM revision-5 test signer: '
+          cat "$rev5_fpr"
+          runtime_repo="$RUNNER_TEMP/proot-termux"
+          runtime="$runtime_repo/termux-runtime/termux"
+          store="$RUNNER_TEMP/dnf5-native-relation-runtime-store"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" setup --arch aarch64
+          rootfs="$store/rootfs"
+          prefix="$rootfs/data/data/com.termux/files/usr"
+          unpacked="$RUNNER_TEMP/dnf5-native-relation-bootstrap-prefix"
+          mkdir -p "$unpacked"
+          unzip -q "$archive" -d "$unpacked"
+          for lib in libbionic-compat.so libuidshim.so; do
+            if [ -e "$prefix/lib/$lib" ] && [ ! -e "$unpacked/lib/$lib" ]; then
+              mkdir -p "$unpacked/lib"
+              cp -a "$prefix/lib/$lib" "$unpacked/lib/$lib"
+            fi
+          done
+          if [ -d "$prefix/opt/aosp" ] && [ ! -e "$unpacked/opt/aosp" ]; then
+            mkdir -p "$unpacked/opt"
+            cp -a "$prefix/opt/aosp" "$unpacked/opt/aosp"
+          fi
+          rm -rf "$prefix"
+          mkdir -p "$prefix"
+          cp -a "$unpacked/." "$prefix/"
+          python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
+          rm -f "$prefix/SYMLINKS.txt"
+          test -x "$rootfs/system/bin/linker64"
+          test -x "$prefix/bin/bash"
+          bash tests/termux-native-rpm-relation-bionic.sh "$prefix" "$runtime" "$store" \
+            "$rev5_repo" "$rev5_public" "$rev5_hash" \
+            2>&1 | tee "$RUNNER_TEMP/bionic-relation-fixture-runtime.log"
+
+      - name: Preserve qualification logs without private signing material
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnf-bionic-native-relation-solver-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/bionic-relation-fixture-*.txt
+            ${{ runner.temp }}/bionic-relation-fixture-runtime.log
+            ${{ runner.temp }}/rev5-stage/**/arm64-rpm-rev5-rpm.sha256
+            ${{ runner.temp }}/rev5-stage/**/arm64-audit/work/out/termux-rpm-rev5-test/rpm-4.18.1-5.aarch64.rpm
+            ${{ runner.temp }}/rev5-stage/**/arm64-audit/work/public.asc
+            ${{ runner.temp }}/bionic-relation-fixture/
+            !${{ runner.temp }}/bionic-relation-fixture/gnupg/**
+            !${{ runner.temp }}/bionic-relation-fixture/home/**
+          if-no-files-found: warn
+          retention-days: 30
