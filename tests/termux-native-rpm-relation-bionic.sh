@@ -528,10 +528,6 @@ if runtime_run test -d "$empty_dir"; then
 else
   echo 'observed filesystem result: initially absent shared directory was removed by RPM history undo'
 fi
-if [ "$symlink_accepted" -ne 0 ] || [ "$non_directory_accepted" -ne 0 ]; then
-  echo "FAIL: RPM accepted invalid parent path type (symlink=$symlink_accepted non-directory=$non_directory_accepted)" >&2
-  exit 1
-fi
 set +x
 
 python3 - "$PWD/scripts/termux-apt-to-rpm.py" <<'PY'
@@ -558,6 +554,11 @@ else:
 assert module.rpm_control_relations({'Replaces': 'fixture-legacy-owner [amd64]'}, 'aarch64') == []
 print('translator result: non-applicable amd64 Replaces is omitted for aarch64')
 PY
+
+if [ "$symlink_accepted" -ne 0 ] || [ "$non_directory_accepted" -ne 0 ]; then
+  echo "FAIL: RPM accepted invalid parent path type (symlink=$symlink_accepted non-directory=$non_directory_accepted)" >&2
+  exit 1
+fi
 
 echo "native ARM64 Bionic DNF5 relation fixture passed (test key fingerprint $key_fpr)"
 
