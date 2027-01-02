@@ -278,6 +278,37 @@ jobs:
           print(','.join('arm64-next-'+source for source in sorted(sources)))
           PY
           )" >> "$GITHUB_ENV"
+          repo_ids="$(python3 - "$tranche" <<'PY'
+          import json,sys
+          from pathlib import Path
+          root=Path(sys.argv[1]); sources=set()
+          for job in ('job-0001-signed','job-0002-signed','job-0003-signed'):
+              sources.update(row['source'] for row in json.loads((root/job/'tranche-manifest.json').read_text())['packages'])
+          print(','.join('arm64-next-'+source for source in sorted(sources)))
+          PY
+          )"
+          # First read-only DNF query enrolls only the pinned local metadata keys;
+          # the second proves cached metadata verifies after trust enrollment.
+          set +e
+          timeout 180s env TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" repoquery --refresh --queryformat='%{name}' \
+            > "$RUNNER_TEMP/metadata-trust-enrollment.txt" 2>&1
+          trust_status=$?
+          set -e
+          cat "$RUNNER_TEMP/metadata-trust-enrollment.txt"
+          test "$trust_status" -eq 0
+          grep -F 'Repositories loaded.' "$RUNNER_TEMP/metadata-trust-enrollment.txt"
+          set +e
+          timeout 120s env TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repo_ids" repoquery --queryformat='%{name}' \
+            > "$RUNNER_TEMP/metadata-trust-recheck.txt" 2>&1
+          trust_recheck_status=$?
+          set -e
+          cat "$RUNNER_TEMP/metadata-trust-recheck.txt"
+          test "$trust_recheck_status" -eq 0
+          if grep -Eiq 'GPG signature verification error|Bad GPG signature' "$RUNNER_TEMP/metadata-trust-recheck.txt"; then
+            echo 'pinned local repodata still fails GPG verification after key enrollment' >&2; exit 1
+          fi
 
       - name: Install, execute, and undo one new signed CLI package
         run: |
@@ -312,25 +343,31 @@ jobs:
           PYSEL
           selected_row=''
           : > "$RUNNER_TEMP/new-cli-plan-rejections.txt"
+          candidate_checks=0
+          max_candidate_checks=12
           while IFS= read -r row; do
+            candidate_checks=$((candidate_checks + 1))
+            if [ "$candidate_checks" -gt "$max_candidate_checks" ]; then break; fi
             spec_candidate="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_filename"][:-4])' "$row")"
             set +e
-            plan_candidate="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-              dnf5 --assumeno --disablerepo='*' --enablerepo="$repos" install "$spec_candidate" 2>&1)"
+            plan_candidate="$(timeout 120s env TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install --assumeno "$spec_candidate" 2>&1)"
             plan_status=$?
             set -e
-            if { [ "$plan_status" -ne 0 ] && ! printf '%s\n' "$plan_candidate" | grep -Fq 'Operation aborted'; } || \
-               printf '%s\n' "$plan_candidate" | grep -Eiq 'Failed to resolve|nothing provides|conflicting requests|No match for argument' || \
-               printf '%s\n' "$plan_candidate" | grep -Eiq '(^|[[:space:]])Remove[[:space:]]+[1-9]|Removing[[:space:]]+[1-9]|Erase[[:space:]]+[1-9]'; then
+            printf '%s\n' "$plan_candidate" > "$RUNNER_TEMP/new-cli-candidate-plan.txt"
+            if ! python3 scripts/dnf5_plan_gate.py --plan "$RUNNER_TEMP/new-cli-candidate-plan.txt" \
+                --exit-status "$plan_status" --package "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' "$row")" \
+                --arch aarch64 >> "$RUNNER_TEMP/new-cli-plan-rejections.txt" 2>&1; then
               printf 'rejected=%s status=%s\n%s\n' "$spec_candidate" "$plan_status" "$plan_candidate" >> "$RUNNER_TEMP/new-cli-plan-rejections.txt"
               continue
             fi
             selected_row="$row"
+            selected_plan_status="$plan_status"
             printf '%s\n' "$plan_candidate" > "$RUNNER_TEMP/new-cli-preflight-plan.txt"
             break
           done < "$RUNNER_TEMP/new-cli-candidates.jsonl"
           if [ -z "$selected_row" ]; then
-            echo 'no uninstalled scriptlet-free tranche CLI had a dependency-resolvable no-removal plan' >&2
+            echo "no uninstalled scriptlet-free CLI had a safe plan in first $max_candidate_checks candidates" >&2
             exit 1
           fi
           package_row="$selected_row"
@@ -352,18 +389,12 @@ jobs:
             dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" repoquery \
             --queryformat='%{name}-%{version}-%{release}.%{arch}' "$spec" | tee "$RUNNER_TEMP/new-cli-query.txt"
           grep -Fx "$spec" "$RUNNER_TEMP/new-cli-query.txt"
-          set +e
-          plan="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
-            dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install --assumeno "$spec" 2>&1)"
-          plan_status=$?
-          set -e
-          printf '%s\n' "$plan" | tee "$RUNNER_TEMP/new-cli-plan.txt"
-          if [ "$plan_status" -ne 0 ] && ! grep -Fq 'Operation aborted' "$RUNNER_TEMP/new-cli-plan.txt"; then
-            echo 'DNF transaction planning failed outside expected user decline' >&2; exit 1
-          fi
-          if grep -Eiq '(^|[[:space:]])Remove[[:space:]]+[1-9]|Removing[[:space:]]+[1-9]|Erase[[:space:]]+[1-9]' "$RUNNER_TEMP/new-cli-plan.txt"; then
-            echo 'DNF plan includes removals' >&2; exit 1
-          fi
+          cp "$RUNNER_TEMP/new-cli-preflight-plan.txt" "$RUNNER_TEMP/new-cli-plan.txt"
+          printf 'selected_plan_exit=%s\n' "$selected_plan_status" | tee "$RUNNER_TEMP/new-cli-plan-status.txt"
+          python3 scripts/dnf5_plan_gate.py --plan "$RUNNER_TEMP/new-cli-plan.txt" \
+            --exit-status "$selected_plan_status" \
+            --package "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' "$package_row")" \
+            --arch aarch64 | tee "$RUNNER_TEMP/new-cli-plan-classification.json"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             dnf5 --assumeyes --disablerepo='*' --enablerepo="$repos" install "$spec" 2>&1 | tee "$RUNNER_TEMP/new-cli-install.txt"
           if grep -Eiq 'scriptlet.*failed|command not found|No such file or directory' "$RUNNER_TEMP/new-cli-install.txt"; then
@@ -408,7 +439,7 @@ jobs:
              "$RUNNER_TEMP/prior-package-public.gpg" "$out/" 2>/dev/null || true
           cp "$RUNNER_TEMP/tranche-verification.json" "$RUNNER_TEMP/tranche-verification.log" \
              "$RUNNER_TEMP/bootstrap-inner-sha256.txt" "$out/" 2>/dev/null || true
-          cp "$RUNNER_TEMP"/new-cli-* "$out/" 2>/dev/null || true
+          cp "$RUNNER_TEMP"/new-cli-* "$RUNNER_TEMP"/metadata-trust-*.txt "$out/" 2>/dev/null || true
           echo "run_id=$GITHUB_RUN_ID" > "$out/run.txt"
           echo "commit=$GITHUB_SHA" >> "$out/run.txt"
           echo 'runtime=Termux Runtime native ARM64 Bionic PRoot' >> "$out/run.txt"
