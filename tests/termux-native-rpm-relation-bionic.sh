@@ -80,6 +80,37 @@ EOF
     | tee -a "$work/host-signature-checks.txt" | grep -Eq 'digests signatures OK'
 }
 
+make_fs_rpm() {
+  local name="$1" case_name="$2" leaf="$3" content="$4"
+  local spec="$top/SPECS/$name-1.spec"
+  cat > "$spec" <<EOF
+Name: $name
+Version: 1
+Release: 1
+Summary: Disposable Bionic filesystem transaction fixture
+License: MIT
+BuildArch: noarch
+%define _prefix /data/data/com.termux/files/usr
+%description
+Synthetic package for native Termux/Bionic directory ownership qualification.
+%install
+install -d -m 0750 %{buildroot}%{_datadir}/dnf5-fs/$case_name
+printf '%s' '$content' > %{buildroot}%{_datadir}/dnf5-fs/$case_name/$leaf
+chmod 0644 %{buildroot}%{_datadir}/dnf5-fs/$case_name/$leaf
+%files
+%dir %attr(0750,root,root) %{_datadir}/dnf5-fs/$case_name
+%attr(0644,root,root) %{_datadir}/dnf5-fs/$case_name/$leaf
+EOF
+  rpmbuild --define "_topdir $top" --define '_buildhost native-bionic-qualification' \
+    -bb "$spec" >/dev/null
+  local rpm_file="$top/RPMS/noarch/$name-1-1.noarch.rpm"
+  test -s "$rpm_file"
+  cp "$rpm_file" "$work/"
+  rpm --addsign "$work/$(basename "$rpm_file")"
+  rpm --dbpath "$work/host-rpmdb" -K "$work/$(basename "$rpm_file")" \
+    | tee -a "$work/host-signature-checks.txt" | grep -Eq 'digests signatures OK'
+}
+
 make_repo() {
   local repo="$1"; shift
   mkdir -p "$repo"
@@ -98,6 +129,15 @@ make_rpm fixture-consumer-alt 1 1 '(fixture-exact-api >= 2.0-1 or virtual-api >=
 make_rpm fixture-consumer-wrong-version 1 1 'virtual-api >= 2:1.0-1' ''
 make_rpm fixture-legacy-owner 1 1 '' ''
 make_rpm fixture-safe-consumer 1 1 '' ''
+make_fs_rpm fixture-shared-ab-owner shared-ab owner.payload owner-ab
+make_fs_rpm fixture-shared-ab-peer shared-ab peer.payload peer-ab
+make_fs_rpm fixture-shared-ba-owner shared-ba owner.payload owner-ba
+make_fs_rpm fixture-shared-ba-peer shared-ba peer.payload peer-ba
+make_fs_rpm fixture-shared-empty-owner initially-absent owner.payload owner-empty
+make_fs_rpm fixture-shared-empty-peer initially-absent peer.payload peer-empty
+make_fs_rpm fixture-collision-owner collision shared.payload original-owner
+make_fs_rpm fixture-collision-takeover collision shared.payload rejected-takeover
+make_fs_rpm fixture-parent-probe parent-probe payload should-not-appear
 
 make_repo "$work/repo-good" \
   "$work/fixture-exact-api-2.0-1.noarch.rpm" \
@@ -112,6 +152,16 @@ make_repo "$work/repo-wrong" \
 make_repo "$work/repo-keep" \
   "$work/fixture-legacy-owner-1-1.noarch.rpm" \
   "$work/fixture-safe-consumer-1-1.noarch.rpm"
+make_repo "$work/repo-fs" \
+  "$work/fixture-shared-ab-owner-1-1.noarch.rpm" \
+  "$work/fixture-shared-ab-peer-1-1.noarch.rpm" \
+  "$work/fixture-shared-ba-owner-1-1.noarch.rpm" \
+  "$work/fixture-shared-ba-peer-1-1.noarch.rpm" \
+  "$work/fixture-shared-empty-owner-1-1.noarch.rpm" \
+  "$work/fixture-shared-empty-peer-1-1.noarch.rpm" \
+  "$work/fixture-collision-owner-1-1.noarch.rpm" \
+  "$work/fixture-collision-takeover-1-1.noarch.rpm" \
+  "$work/fixture-parent-probe-1-1.noarch.rpm"
 make_repo "$work/repo-rpm-rev5" "$rev5_rpm"
 printf 'RPM revision-5 payload is reused unchanged; only isolated repodata is freshly test-signed. sha256=%s\n' \
   "$expected_rev5_sha"
@@ -133,7 +183,7 @@ skip_if_unavailable=0
 gpgkey=file:///data/data/com.termux/files/usr/var/tmp/dnf5-native-relation/public.asc
 metadata_expire=0
 EOF
-for name in good alt wrong keep tampered; do
+for name in good alt wrong keep fs tampered; do
   cp -a "$work/repo-$name" "$repo_root/repo-$name"
   cat > "$prefix/etc/yum.repos.d/native-relation-$name.repo" <<EOF
 [native-relation-$name]
@@ -209,6 +259,10 @@ history_undo() {
     history undo "$history_id"
   test "$(inventory | sha256sum | awk '{print $1}')" = "$before_id"
 }
+guest_path_snapshot() {
+  local path="$1"
+  runtime_run stat -c '%F|%a|%u|%g|%i' "$path"
+}
 latest_history_id() {
   local history_id
   history_id="$(runtime_run dnf5 history list | awk '/^[[:space:]]*[0-9]+[[:space:]]/ {if ($1+0 > max) max=$1+0} END {if (max) print max}')"
@@ -267,6 +321,136 @@ if runtime_run rpm -q fixture-legacy-owner >/dev/null 2>&1; then
   exit 1
 fi
 
+# Both transaction orders share an explicitly owned directory. Preserve an
+# unrelated pre-existing sentinel and its exact directory metadata through
+# each install and reverse-order history undo. RPM inventory is checked
+# separately from filesystem observations.
+for order in ab ba; do
+  shared_dir="/data/data/com.termux/files/usr/share/dnf5-fs/shared-$order"
+  sentinel="$shared_dir/preexisting.sentinel"
+  runtime_run install -d -m 0750 "$shared_dir"
+  runtime_run sh -c 'printf sentinel-bytes > "$1"' sh "$sentinel"
+  pre_dir_stat="$(guest_path_snapshot "$shared_dir")"
+  pre_sentinel_sha="$(runtime_run sha256sum "$sentinel" | awk '{print $1}')"
+  shared_baseline_hash="$(inventory | sha256sum | awk '{print $1}')"
+  if [ "$order" = ab ]; then
+    first=fixture-shared-ab-owner
+    second=fixture-shared-ab-peer
+    first_payload=owner.payload
+    second_payload=peer.payload
+  else
+    first=fixture-shared-ba-peer
+    second=fixture-shared-ba-owner
+    first_payload=peer.payload
+    second_payload=owner.payload
+  fi
+  runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs install "$first"
+  first_fs_history="$(latest_history_id)"
+  runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs install "$second"
+  second_fs_history="$(latest_history_id)"
+  runtime_run rpm -ql "$first" | grep -Fx "$shared_dir"
+  runtime_run rpm -ql "$second" | grep -Fx "$shared_dir"
+  if [ "$order" = ba ]; then
+    test "$(runtime_run cat "$shared_dir/$first_payload")" = 'peer-ba'
+    test "$(runtime_run cat "$shared_dir/$second_payload")" = 'owner-ba'
+  else
+    test "$(runtime_run cat "$shared_dir/$first_payload")" = 'owner-ab'
+    test "$(runtime_run cat "$shared_dir/$second_payload")" = 'peer-ab'
+  fi
+  test "$(runtime_run sha256sum "$sentinel" | awk '{print $1}')" = "$pre_sentinel_sha"
+  runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+    history undo "$second_fs_history"
+  runtime_run rpm -q "$first" >/dev/null
+  test "$(runtime_run sha256sum "$sentinel" | awk '{print $1}')" = "$pre_sentinel_sha"
+  runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+    history undo "$first_fs_history"
+  test "$(inventory | sha256sum | awk '{print $1}')" = "$shared_baseline_hash"
+  test "$(guest_path_snapshot "$shared_dir")" = "$pre_dir_stat"
+  test "$(runtime_run sha256sum "$sentinel" | awk '{print $1}')" = "$pre_sentinel_sha"
+  echo "PASS: shared directory ownership order=$order; both history undos restored RPM inventory and preserved sentinel/stat"
+done
+
+# An already-owned file collision must fail before changing the owner bytes or
+# inventory. This exercises RPM's transaction conflict, not translator policy.
+collision_dir=/data/data/com.termux/files/usr/share/dnf5-fs/collision
+collision_file="$collision_dir/shared.payload"
+runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs install fixture-collision-owner
+collision_owner_history="$(latest_history_id)"
+collision_before_hash="$(inventory | sha256sum | awk '{print $1}')"
+collision_before_file_sha="$(runtime_run sha256sum "$collision_file" | awk '{print $1}')"
+if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+  install fixture-collision-takeover > "$work/file-collision.log" 2>&1; then
+  echo 'Bionic RPM accepted a second package claiming an existing owned file' >&2
+  exit 1
+fi
+grep -F "$collision_file" "$work/file-collision.log"
+test "$(inventory | sha256sum | awk '{print $1}')" = "$collision_before_hash"
+test "$(runtime_run sha256sum "$collision_file" | awk '{print $1}')" = "$collision_before_file_sha"
+if runtime_run rpm -q fixture-collision-takeover >/dev/null 2>&1; then
+  echo 'conflicting package was recorded as installed' >&2
+  exit 1
+fi
+runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+  history undo "$collision_owner_history"
+test "$(inventory | sha256sum | awk '{print $1}')" = "$baseline_hash"
+echo 'expected rejection: second RPM could not replace an already-owned payload; owner bytes and inventory stayed unchanged'
+
+# A package claiming a child of a symlink or regular-file parent must fail
+# without following/replacing it. Each target and sentinel is inside the
+# disposable guest prefix and is observed before and after the DNF attempt.
+probe_parent=/data/data/com.termux/files/usr/share/dnf5-fs/parent-probe
+probe_target=/data/data/com.termux/files/usr/share/dnf5-fs/symlink-target
+runtime_run install -d -m 0755 "$probe_target"
+runtime_run sh -c 'printf target-sentinel > "$1"' sh "$probe_target/sentinel"
+runtime_run ln -s "$probe_target" "$probe_parent"
+link_before="$(runtime_run readlink "$probe_parent")"
+link_sentinel_sha="$(runtime_run sha256sum "$probe_target/sentinel" | awk '{print $1}')"
+link_inventory_hash="$(inventory | sha256sum | awk '{print $1}')"
+if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+  install fixture-parent-probe > "$work/symlink-parent-rejection.log" 2>&1; then
+  echo 'Bionic RPM followed or accepted a symlink parent for an owned directory' >&2
+  exit 1
+fi
+grep -F "$probe_parent" "$work/symlink-parent-rejection.log"
+test "$(runtime_run readlink "$probe_parent")" = "$link_before"
+test "$(runtime_run sha256sum "$probe_target/sentinel" | awk '{print $1}')" = "$link_sentinel_sha"
+runtime_run test ! -e "$probe_target/payload"
+test "$(inventory | sha256sum | awk '{print $1}')" = "$link_inventory_hash"
+echo 'expected rejection: symlink parent remained unchanged and target sentinel/payload inventory were unchanged'
+
+runtime_run rm "$probe_parent"
+runtime_run sh -c 'printf non-directory-sentinel > "$1"' sh "$probe_parent"
+file_before="$(guest_path_snapshot "$probe_parent")"
+file_sentinel_sha="$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')"
+file_inventory_hash="$(inventory | sha256sum | awk '{print $1}')"
+if runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs \
+  install fixture-parent-probe > "$work/non-directory-parent-rejection.log" 2>&1; then
+  echo 'Bionic RPM accepted a regular-file parent for an owned directory' >&2
+  exit 1
+fi
+grep -F "$probe_parent" "$work/non-directory-parent-rejection.log"
+test "$(guest_path_snapshot "$probe_parent")" = "$file_before"
+test "$(runtime_run sha256sum "$probe_parent" | awk '{print $1}')" = "$file_sentinel_sha"
+runtime_run test ! -e "$probe_parent/payload"
+test "$(inventory | sha256sum | awk '{print $1}')" = "$file_inventory_hash"
+echo 'expected rejection: non-directory parent remained byte/type/mode stable and RPM inventory was unchanged'
+
+empty_dir=/data/data/com.termux/files/usr/share/dnf5-fs/initially-absent
+runtime_run test ! -e "$empty_dir"
+runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs install fixture-shared-empty-owner
+empty_owner_history="$(latest_history_id)"
+runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs install fixture-shared-empty-peer
+empty_peer_history="$(latest_history_id)"
+runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs history undo "$empty_peer_history"
+runtime_run dnf5 --assumeyes --disablerepo='*' --enablerepo=native-relation-fs history undo "$empty_owner_history"
+test "$(inventory | sha256sum | awk '{print $1}')" = "$baseline_hash"
+if runtime_run test -d "$empty_dir"; then
+  test -z "$(runtime_run find "$empty_dir" -mindepth 1 -maxdepth 1 -print -quit)"
+  echo 'observed filesystem residue: initially absent shared directory remains empty after RPM history undo'
+else
+  echo 'observed filesystem result: initially absent shared directory was removed by RPM history undo'
+fi
+
 python3 - "$PWD/scripts/termux-apt-to-rpm.py" <<'PY'
 import importlib.util
 import sys
@@ -281,6 +465,15 @@ except module.ConversionError as error:
     print('translator rejection: applicable Debian Replaces is not converted to RPM Obsoletes')
 else:
     raise SystemExit('translator accepted applicable Debian Replaces')
+try:
+    module.rpm_control_relations({'Replaces': 'fixture-legacy-owner [arm64]'}, 'aarch64')
+except module.ConversionError as error:
+    assert 'Replaces cannot be represented safely' in str(error)
+    print('translator rejection: applicable architecture-conditional Debian Replaces is not converted to RPM Obsoletes')
+else:
+    raise SystemExit('translator accepted applicable conditional Debian Replaces')
+assert module.rpm_control_relations({'Replaces': 'fixture-legacy-owner [amd64]'}, 'aarch64') == []
+print('translator result: non-applicable amd64 Replaces is omitted for aarch64')
 PY
 
 echo "native ARM64 Bionic DNF5 relation fixture passed (test key fingerprint $key_fpr)"
