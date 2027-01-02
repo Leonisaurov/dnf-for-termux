@@ -288,30 +288,52 @@ jobs:
           tranche="$RUNNER_TEMP/tranche"
           TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
             rpm -qa --qf '%{NAME}\n' | sort > "$RUNNER_TEMP/new-cli-preinstalled-names.txt"
-          package_row="$(python3 - "$tranche" "$RUNNER_TEMP/new-cli-preinstalled-names.txt" <<'PYSEL'
+          python3 - "$tranche" "$RUNNER_TEMP/new-cli-preinstalled-names.txt" > "$RUNNER_TEMP/new-cli-candidates.jsonl" <<'PYSEL'
           import json,subprocess,sys
           from pathlib import Path
           root=Path(sys.argv[1]); installed=set(Path(sys.argv[2]).read_text().splitlines()); rows=[]
           for job_dir in ('job-0001-signed','job-0002-signed','job-0003-signed'):
               for item in json.loads((root/job_dir/'tranche-manifest.json').read_text())['packages']:
                   row=dict(item); row['_job_dir']=job_dir; rows.append(row)
+          count=0
           for row in sorted(rows,key=lambda r:(r['source'],r['name'])):
               if row['architecture']!='aarch64' or row['name'] in installed: continue
               rpm_path=root/row['_job_dir']/row['source']/row['rpm_filename']
-              command=row['name']
               listing=subprocess.run(['rpm','-qpl',str(rpm_path)],capture_output=True,text=True)
               scripts=subprocess.run(['rpm','-qp','--scripts',str(rpm_path)],capture_output=True,text=True)
               triggers=subprocess.run(['rpm','-qp','--triggers',str(rpm_path)],capture_output=True,text=True)
               if listing.returncode or scripts.returncode or triggers.returncode: continue
-              target='/data/data/com.termux/files/usr/bin/'+command
+              target='/data/data/com.termux/files/usr/bin/'+row['name']
               if target not in listing.stdout.splitlines(): continue
               if scripts.stdout.strip() not in ('','(none)') or triggers.stdout.strip() not in ('','(none)'): continue
               row=dict(row); row['guest_command']=target
-              print(json.dumps(row,sort_keys=True)); break
-          else:
-              raise SystemExit('no new aarch64 scriptlet-free RPM with same-name /usr/bin executable in tranche')
+              print(json.dumps(row,sort_keys=True)); count+=1
+          if count == 0: raise SystemExit('no new uninstalled aarch64 scriptlet-free RPM with same-name /usr/bin executable in tranche')
           PYSEL
-          )"
+          selected_row=''
+          : > "$RUNNER_TEMP/new-cli-plan-rejections.txt"
+          while IFS= read -r row; do
+            spec_candidate="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_filename"][:-4])' "$row")"
+            set +e
+            plan_candidate="$(TERMUX_RUNTIME_STORE="$store" "$runtime" run --backend proot --isolated=net -- \
+              dnf5 --assumeno --disablerepo='*' --enablerepo="$repos" install "$spec_candidate" 2>&1)"
+            plan_status=$?
+            set -e
+            if { [ "$plan_status" -ne 0 ] && ! printf '%s\n' "$plan_candidate" | grep -Fq 'Operation aborted'; } || \
+               printf '%s\n' "$plan_candidate" | grep -Eiq 'Failed to resolve|nothing provides|conflicting requests|No match for argument' || \
+               printf '%s\n' "$plan_candidate" | grep -Eiq '(^|[[:space:]])Remove[[:space:]]+[1-9]|Removing[[:space:]]+[1-9]|Erase[[:space:]]+[1-9]'; then
+              printf 'rejected=%s status=%s\n%s\n' "$spec_candidate" "$plan_status" "$plan_candidate" >> "$RUNNER_TEMP/new-cli-plan-rejections.txt"
+              continue
+            fi
+            selected_row="$row"
+            printf '%s\n' "$plan_candidate" > "$RUNNER_TEMP/new-cli-preflight-plan.txt"
+            break
+          done < "$RUNNER_TEMP/new-cli-candidates.jsonl"
+          if [ -z "$selected_row" ]; then
+            echo 'no uninstalled scriptlet-free tranche CLI had a dependency-resolvable no-removal plan' >&2
+            exit 1
+          fi
+          package_row="$selected_row"
           spec="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["rpm_filename"][:-4])' "$package_row")"
           guest_command="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["guest_command"])' "$package_row")"
           printf 'candidate=%s\nsource=%s\nversion=%s\ndeb_sha256=%s\nrpm_sha256_signed=%s\nrpm_signer=%s\ncommand=%s\n' \
