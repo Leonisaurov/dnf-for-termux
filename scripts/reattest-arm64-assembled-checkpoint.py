@@ -49,13 +49,16 @@ def reattest(checkpoint_path: Path, inventory_path: Path, manifest_path: Path,
     manifest_rows = {identity(row): row for row in manifest.get("packages", [])}
     if len(manifest_rows) != manifest.get("package_count"):
         raise ReattestError("assembled manifest has duplicate identities or an invalid count")
-    if len(checkpoint.get("packages", {})) != len(manifest_rows):
-        raise ReattestError("checkpoint and assembled manifest package counts differ")
+    checkpoint_rows = checkpoint.get("packages", {})
+    if not isinstance(checkpoint_rows, dict):
+        raise ReattestError("checkpoint packages must be an identity-keyed object")
     retained, rejected = {}, []
-    for key, row in sorted(checkpoint["packages"].items()):
+    for key, row in sorted(checkpoint_rows.items()):
         item = (row["source"], row["name"], row["version"], row["architecture"], row["deb_sha256"])
         signed_row = manifest_rows.get(item)
-        if signed_row is None or item not in current:
+        if signed_row is None:
+            raise ReattestError(f"checkpoint identity is absent from signed assembled manifest: {key}")
+        if item not in current:
             rejected.append({"key": key, "reason": "not-in-current-verified-index"})
             continue
         if row.get("converter_sha256") != inventory["converter_identity"]:
@@ -79,6 +82,7 @@ def reattest(checkpoint_path: Path, inventory_path: Path, manifest_path: Path,
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     return {"retained_exact_verified": len(retained), "stale_or_unreachable": rejected,
+            "checkpoint_rows": len(checkpoint_rows), "assembled_manifest_rows": len(manifest_rows),
             "source_snapshots": inventory["source_snapshots"], "converter_identity_sha256": converter_hash}
 
 

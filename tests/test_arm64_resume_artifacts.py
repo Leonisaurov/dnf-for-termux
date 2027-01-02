@@ -22,6 +22,53 @@ REATTEST = importlib.machinery.SourceFileLoader(
 
 
 class ResumeArtifactTests(unittest.TestCase):
+    def test_reattest_keeps_signed_history_but_reports_currently_stale_checkpoint_rows(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            converter = {"target_arch": "aarch64", "policy": "pinned"}
+            converter_hash = __import__("hashlib").sha256(
+                json.dumps(converter, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            current = {"source": "termux-main", "name": "current", "version": "1-0",
+                       "architecture": "aarch64", "deb_sha256": "a" * 64,
+                       "rpm_filename": "current.rpm"}
+            stale = {"source": "termux-main", "name": "stale", "version": "1-0",
+                     "architecture": "aarch64", "deb_sha256": "b" * 64,
+                     "rpm_filename": "stale.rpm"}
+            cache_root, signed_root = root / "cache", root / "signed"
+            cache = cache_root / "termux-main" / "current.rpm"
+            signed = signed_root / "termux-main" / "current.rpm"
+            cache.parent.mkdir(parents=True); signed.parent.mkdir(parents=True)
+            cache.write_bytes(b"cache"); signed.write_bytes(b"signed")
+            saved = {**current, "converter_sha256": converter,
+                     "rpm_sha256_unsigned": REATTEST.sha256(cache),
+                     "snapshot_id": "old"}
+            checkpoint = {"arch": "aarch64", "source_registry": "fixture",
+                          "converter_sha256": converter, "packages": {
+                              "termux-main/current/1-0/aarch64": saved,
+                              "termux-main/stale/1-0/aarch64": {**stale, "converter_sha256": converter}}}
+            manifest_rows = [{**current, "rpm_sha256_signed": REATTEST.sha256(signed),
+                              "rpm_size_signed": signed.stat().st_size}, stale]
+            manifest = {"arch": "aarch64", "source_registry": "fixture",
+                        "converter_sha256": converter, "package_count": 2, "packages": manifest_rows}
+            inventory = {"arch": "aarch64", "source_registry": "fixture",
+                         "converter_identity": converter,
+                         "source_snapshots": {"termux-main": "fresh"},
+                         "root_closures": [{"package_identities": [{
+                             "source": "termux-main", "name": "current", "version": "1-0",
+                             "architecture": "aarch64", "sha256": "a" * 64}]}]}
+            for name, value in (("checkpoint.json", checkpoint), ("manifest.json", manifest),
+                                ("inventory.json", inventory)):
+                (root / name).write_text(json.dumps(value))
+            report = REATTEST.reattest(root / "checkpoint.json", root / "inventory.json",
+                                       root / "manifest.json", cache_root, signed_root,
+                                       converter_hash, root / "out.json")
+            self.assertEqual(report["retained_exact_verified"], 1)
+            self.assertEqual(report["checkpoint_rows"], 2)
+            self.assertEqual(report["assembled_manifest_rows"], 2)
+            self.assertEqual(len(report["stale_or_unreachable"]), 1)
+            self.assertEqual(len(json.loads((root / "out.json").read_text())["packages"]), 1)
+
     def test_assembled_checkpoint_rollforward_requires_exact_signed_and_unsigned_bytes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
