@@ -159,7 +159,9 @@ jobs:
           python3 .github/scripts/restore-bootstrap-symlinks.py "$prefix/SYMLINKS.txt" "$prefix"
           rm -f "$prefix/SYMLINKS.txt"
           test -x "$rootfs/system/bin/linker64"
-          test -x "$prefix/bin/bash"
+          TERMUX_RUNTIME_STORE="$store" bash "$runtime" run --backend proot --isolated=net -- \
+            bash -c 'test -x /data/data/com.termux/files/usr/bin/bash && bash --version | head -n 1' \
+            | tee "$RUNNER_TEMP/bionic-relation-fixture-bash-preflight.txt"
           bash tests/termux-native-rpm-relation-bionic.sh "$prefix" "$runtime" "$store" \
             "$rev5_repo" "$rev5_public" "$rev5_hash" \
             2>&1 | tee "$RUNNER_TEMP/bionic-relation-fixture-runtime.log"
