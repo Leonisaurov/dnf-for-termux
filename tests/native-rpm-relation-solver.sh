@@ -112,7 +112,7 @@ make_repo "$repo_exact" "$work/fixture-exact-api-2.0-1.noarch.rpm" \
 root_exact="$work/root-exact"
 new_root "$root_exact"
 run_install "$root_exact" "$repo_exact" fixture-consumer-exact
-rpm --root "$root_exact" -q fixture-exact-api | grep -Fx fixture-exact-api
+rpm --root "$root_exact" -q --qf '%{NAME}\n' fixture-exact-api | grep -Fx fixture-exact-api
 
 repo_tampered="$work/repo-tampered"
 cp -a "$repo_exact" "$repo_tampered"
@@ -132,7 +132,7 @@ make_repo "$repo_alt" "$work/fixture-exact-api-1.0-1.noarch.rpm" \
 root_alt="$work/root-alt"
 new_root "$root_alt"
 run_install "$root_alt" "$repo_alt" fixture-consumer-alt
-rpm --root "$root_alt" -q fixture-virtual-high | grep -Fx fixture-virtual-high
+rpm --root "$root_alt" -q --qf '%{NAME}\n' fixture-virtual-high | grep -Fx fixture-virtual-high
 if rpm --root "$root_alt" -q fixture-exact-api >/dev/null 2>&1; then
   echo 'solver selected an unsatisfying exact-name package' >&2
   exit 1
@@ -157,7 +157,7 @@ root_keep="$work/root-keep"
 new_root "$root_keep"
 run_install "$root_keep" "$repo_keep" fixture-legacy-owner
 run_install "$root_keep" "$repo_keep" fixture-safe-consumer
-rpm --root "$root_keep" -q fixture-legacy-owner | grep -Fx fixture-legacy-owner
+rpm --root "$root_keep" -q --qf '%{NAME}\n' fixture-legacy-owner | grep -Fx fixture-legacy-owner
 test -z "$(rpm -qp --obsoletes "$work/fixture-safe-consumer-1-1.noarch.rpm")"
 
 python3 - "$PWD/scripts/termux-apt-to-rpm.py" <<'PY'
