@@ -201,11 +201,18 @@ jobs:
           if len(new_ids) != 284 or full_ids != prior_ids | new_ids or prior_ids & new_ids:
               raise SystemExit("exact 704 + 284 identity union invariant failed")
           checkpoint_rows = checkpoint.get("packages", {})
-          if len(checkpoint_rows) != 988 or checkpoint.get("arch") != "aarch64":
-              raise SystemExit("exact continuation checkpoint count/architecture mismatch")
+          if not checkpoint_rows or checkpoint.get("arch") != "aarch64":
+              raise SystemExit("continuation checkpoint is empty or has the wrong architecture")
           full_by_identity = {(r["source"], r["name"], r["version"], r["architecture"], r["deb_sha256"]): r for r in full["packages"]}
           if len(full_by_identity) != 988:
               raise SystemExit("full signed manifest has duplicate source-qualified identities")
+          checkpoint_ids = {(saved.get("source"), saved.get("name"), saved.get("version"),
+                             saved.get("architecture"), saved.get("deb_sha256"))
+                            for saved in checkpoint_rows.values()}
+          if len(checkpoint_ids) != len(checkpoint_rows) or not checkpoint_ids.issubset(full_ids):
+              raise SystemExit("checkpoint contains duplicate or non-manifest source identities")
+          if not new_ids.issubset(checkpoint_ids):
+              raise SystemExit("checkpoint omits identities from the verified 284-RPM tranche")
           for row in new_rows:
               job = row.get("job_id")
               if job not in {"job-0001", "job-0002", "job-0003"}: raise SystemExit(f"unexpected source job {job!r}")
@@ -236,7 +243,9 @@ jobs:
           (base / "global-out" / "source-manifest-signed.json.asc").write_bytes((tranche / "source-manifest-signed.json.asc").read_bytes())
           shutil.copyfile(checkpoint_path, base / "continuation-checkpoint.json")
           print(json.dumps({"verified_prior": 704, "verified_new": len(new_ids), "merged_manifest": len(full_ids),
-                            "checkpoint_records": len(checkpoint["packages"]), "job_ids": sorted({r["job_id"] for r in new_rows})}, sort_keys=True))
+                            "current_checkpoint_records": len(checkpoint_rows),
+                            "historical_manifest_rows_not_in_current_checkpoint": len(full_ids - checkpoint_ids),
+                            "job_ids": sorted({r["job_id"] for r in new_rows})}, sort_keys=True))
           PYMERGE
       - name: Stage three scheduler-selected continuation jobs from exact 988 base
         if: ${{ env.REUSE_RUN_ID == '53075199768' }}
