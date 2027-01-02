@@ -8,14 +8,16 @@ directories in `TemporaryDirectory` test roots. Its planner returns an
 eligibility decision; there is deliberately no removal method, RPM hook,
 scriptlet, runtime integration, or call to `rmdir`.
 
-The experiment demonstrates that a conservative journal can distinguish a
-directory created by its own test callback from an observation made after the
-fact. The callback first persists an intent, then performs `mkdir` relative to
-no-follow directory descriptors, then persists the observed directory
-identity. If an exception or crash occurs between `mkdir` and the second
-journal commit, the record remains an intent and is never eligible. Simulating
-RPM making the same directory without calling the callback also remains
-ineligible. Therefore this prototype does **not** establish provenance for
+The experiment demonstrates a narrow test-only creation path: the callback
+persists an intent, creates a randomized sibling directory under a pinned
+parent descriptor, opens and retains that directory descriptor, and publishes
+it with Linux `renameat2(RENAME_NOREPLACE)`. The journal stores identity from
+the retained descriptor, never from a later lookup of the destination name.
+If publication is unavailable, the destination appears concurrently, or a
+swap is observed before attestation, the operation fails closed. A crash after
+publication but before the journal commit leaves an intent that is never
+eligible. Simulating RPM making the same directory without calling this
+callback remains ineligible. This still does **not** establish provenance for
 RPM's current implicit parent creation.
 
 ## Prototype safeguards
@@ -24,6 +26,11 @@ RPM's current implicit parent creation.
   supplied by the caller; the key is not stored in the journal. Writes use a
   same-directory temporary file, `fsync`, atomic replace, and parent-directory
   `fsync`, under an exclusive file lock.
+- The test root and journal-parent directories are opened first and pinned by
+  descriptors. The journal parent must be owned by the current user and not
+  group/other writable. Journal and lock files reject symlinks; the lock must
+  be a private regular file. A root-path replacement after opening cannot
+  redirect operations to a replacement root.
 - The journal binds to the test root device/inode. Paths must be root-relative
   and contain no empty, `.` or `..` components. Traversal opens each parent
   with `O_DIRECTORY | O_NOFOLLOW`; target checks use `lstat` semantics.
@@ -33,6 +40,12 @@ RPM's current implicit parent creation.
   and an empty directory. Missing or unauthenticated journal, a concurrent
   owner, symlink, foreign file, stale identity, or unknown RPM ownership fails
   closed.
+- The planner opens the directory once, checks identity and emptiness through
+  that descriptor, then checks that the destination name still refers to the
+  same identity. The default planner result is no-op/deny; a positive result
+  requires the explicit `test_only=True` opt-in. It is still only a
+  point-in-time test decision: there is no RPM transaction lock or cleanup
+  operation, so a positive result is not authority to remove a path later.
 - Shared-owner tests ensure the first package release cannot make a path
   eligible while a second owner remains. A failed owner-release transaction is
   rejected even if its tentative journal update removed the owner entry.
@@ -63,10 +76,12 @@ should be added based solely on an empty-directory scan.
 The temporary-root suite covers successful callback creation and read-only,
 repeatable planning; pre-existing empty directories; foreign sentinels;
 shared owners; failed and incomplete transactions; both crash windows (before
-mkdir and after mkdir/before attestation); missing and tampered journals; root
-replacement; path traversal; parent and target symlinks; stale inode/mode;
-unverified or foreign RPM owners; active transactions; and atomic-replace
-fault injection. None of these tests models an actual RPM transaction.
+mkdir and after publication/before attestation); the reported destination-swap
+race; concurrent destination creation and no-replace collision; missing and
+tampered journals; root open/path swap; lock symlink replacement; path
+traversal; parent and target symlinks; stale inode/mode; unverified or foreign
+RPM owners; active transactions; and atomic-replace fault injection. None of
+these tests models an actual RPM transaction.
 
 Command:
 

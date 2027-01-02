@@ -9,10 +9,11 @@ must therefore remain ineligible for cleanup.
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import fcntl
 import hashlib
 import hmac
-import errno
 import json
 import os
 from pathlib import Path
@@ -34,16 +35,30 @@ class ImplicitDirectoryJournal:
         if len(key) < 32:
             raise ValueError("journal authentication key must be at least 32 bytes")
         self._key = key
-        root_stat = os.lstat(root)
+        self._root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        root_stat = os.fstat(self._root_fd)
         if not stat.S_ISDIR(root_stat.st_mode):
+            os.close(self._root_fd)
             raise JournalError("test root must be a real directory")
         self._root_identity = {"dev": root_stat.st_dev, "ino": root_stat.st_ino}
-        self._root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        self._journal_name = journal.name
+        try:
+            self._journal_parent_fd = os.open(journal.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except BaseException:
+            self.close()
+            raise
+        parent_info = os.fstat(self._journal_parent_fd)
+        if parent_info.st_uid != os.geteuid() or stat.S_IMODE(parent_info.st_mode) & 0o022:
+            self.close()
+            raise JournalError("journal parent must be private to the current user")
 
     def close(self) -> None:
         if self._root_fd is not None:
             os.close(self._root_fd)
             self._root_fd = None
+        if getattr(self, "_journal_parent_fd", None) is not None:
+            os.close(self._journal_parent_fd)
+            self._journal_parent_fd = None
 
     def __enter__(self) -> "ImplicitDirectoryJournal":
         return self
@@ -91,32 +106,56 @@ class ImplicitDirectoryJournal:
         info = self._lstat(relative)
         if not stat.S_ISDIR(info.st_mode):
             raise JournalError("target is not a real directory")
+        return self._identity_from_stat(info)
+
+    @staticmethod
+    def _identity_from_stat(info: os.stat_result) -> dict[str, int]:
         return {
             "dev": info.st_dev, "ino": info.st_ino, "mode": stat.S_IMODE(info.st_mode),
             "uid": info.st_uid, "gid": info.st_gid, "ctime_ns": info.st_ctime_ns,
         }
 
-    def _empty(self, relative: str) -> bool:
+    def _open_current_directory(self, relative: str) -> tuple[int, dict[str, int]]:
         parts = self._safe_relative(relative)
         parent, name = self._parent_fd(parts)
         try:
             fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-            try:
-                return not os.listdir(fd)
-            finally:
-                os.close(fd)
         finally:
             os.close(parent)
+        try:
+            return fd, self._identity_from_stat(os.fstat(fd))
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @staticmethod
+    def _rename_noreplace(parent_fd: int, source: str, target: str) -> None:
+        """Use Linux renameat2(RENAME_NOREPLACE); otherwise fail closed."""
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = getattr(libc, "renameat2", None)
+        if renameat2 is None:
+            raise JournalError("atomic no-replace directory publication unavailable")
+        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        renameat2.restype = ctypes.c_int
+        result = renameat2(parent_fd, os.fsencode(source), parent_fd, os.fsencode(target), 1)  # RENAME_NOREPLACE
+        if result != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), target)
 
     def _lock(self) -> int:
-        lock_path = self.journal.with_name(self.journal.name + ".lock")
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lock_name = self._journal_name + ".lock"
+        fd = os.open(lock_name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600,
+                     dir_fd=self._journal_parent_fd)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            os.close(fd)
+            raise JournalError("journal lock is not a private regular file")
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fd
 
     def _read(self) -> dict[str, Any]:
         try:
-            fd = os.open(self.journal, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(self._journal_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self._journal_parent_fd)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode):
@@ -185,22 +224,20 @@ class ImplicitDirectoryJournal:
 
     def _write(self, payload: dict[str, Any]) -> None:
         encoded = self._canonical({"payload": payload, "hmac_sha256": self._mac(payload)})
-        temp = self.journal.with_name(self.journal.name + ".tmp-" + secrets.token_hex(8))
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        temp_name = self._journal_name + ".tmp-" + secrets.token_hex(8)
+        fd = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                     dir_fd=self._journal_parent_fd)
         try:
             with os.fdopen(fd, "wb", closefd=True) as stream:
                 stream.write(encoded)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temp, self.journal)
-            parent_fd = os.open(self.journal.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fsync(parent_fd)
-            finally:
-                os.close(parent_fd)
+            os.replace(temp_name, self._journal_name, src_dir_fd=self._journal_parent_fd,
+                       dst_dir_fd=self._journal_parent_fd)
+            os.fsync(self._journal_parent_fd)
         finally:
             try:
-                os.unlink(temp)
+                os.unlink(temp_name, dir_fd=self._journal_parent_fd)
             except FileNotFoundError:
                 pass
 
@@ -216,9 +253,12 @@ class ImplicitDirectoryJournal:
     def initialize(self) -> None:
         lock = self._lock()
         try:
-            if self.journal.exists():
+            try:
                 self._read()
                 return
+            except JournalError as error:
+                if str(error) != "journal missing":
+                    raise
             payload = {"schema": self.SCHEMA, "root": self._root_identity,
                        "transactions": {}, "directories": {}}
             self._write(payload)
@@ -256,16 +296,28 @@ class ImplicitDirectoryJournal:
 
     def create_for_test_transaction(self, transaction: str, package: str, relative: str,
                                     mode: int = 0o755) -> None:
-        """Test-only callback model: durable intent, then this method's mkdir."""
+        """Test-only callback model using private staging + no-replace rename."""
         self.begin_directory_intent(transaction, package, relative)
         parts = self._safe_relative(relative)
         parent, name = self._parent_fd(parts)
+        stage_name = ".dnf-journal-stage-" + secrets.token_hex(16)
+        stage_fd = None
         try:
-            os.mkdir(name, mode, dir_fd=parent)
+            os.mkdir(stage_name, mode, dir_fd=parent)
+            stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             os.fsync(parent)
+            self._rename_noreplace(parent, stage_name, name)
+            os.fsync(parent)
+            identity = self._identity_from_stat(os.fstat(stage_fd))
+            # A replacement before this check is rejected. A replacement after
+            # it cannot alter the descriptor-derived identity stored below, so
+            # a later planner check fails closed.
+            if self._identity(relative) != identity:
+                raise JournalError("published directory was replaced before attestation")
         finally:
+            if stage_fd is not None:
+                os.close(stage_fd)
             os.close(parent)
-        identity = self._identity(relative)
         def attest(payload):
             record = payload["directories"].get(relative)
             if not record or record["creator"] != transaction or record["state"] != "intent":
@@ -284,8 +336,16 @@ class ImplicitDirectoryJournal:
                 raise JournalError("no authenticated test-created directory")
             if package in record["owners"]:
                 raise JournalError("duplicate directory owner")
-            if self._identity(relative)["ino"] != record["identity"]["ino"]:
-                raise JournalError("directory inode changed")
+            fd, current = self._open_current_directory(relative)
+            try:
+                if current["dev"] != record["identity"]["dev"] or current["ino"] != record["identity"]["ino"]:
+                    raise JournalError("directory inode changed")
+                if self._identity(relative) != current:
+                    raise JournalError("directory name changed during owner registration")
+            finally:
+                os.close(fd)
+            if current != record["identity"]:
+                record["identity"] = current
             record["owners"].append(package)
             record["released"].pop(package, None)
         self._mutate(update)
@@ -312,7 +372,12 @@ class ImplicitDirectoryJournal:
                 raise JournalError("directory lacks authenticated creation")
             if package not in record["owners"]:
                 raise JournalError("package is not a recorded owner")
-            current = self._identity(relative)
+            fd, current = self._open_current_directory(relative)
+            try:
+                if self._identity(relative) != current:
+                    raise JournalError("directory name changed during owner release")
+            finally:
+                os.close(fd)
             if current["dev"] != record["identity"]["dev"] or current["ino"] != record["identity"]["ino"]:
                 raise JournalError("directory inode changed")
             record["owners"].remove(package)
@@ -320,8 +385,9 @@ class ImplicitDirectoryJournal:
             record["identity"] = current
         self._mutate(update)
 
-    def plan_cleanup(self, relative: str, rpm_owners: list[str] | None) -> tuple[bool, str]:
-        """Return conservative eligibility only. This function never unlinks."""
+    def plan_cleanup(self, relative: str, rpm_owners: list[str] | None, *,
+                     test_only: bool = False) -> tuple[bool, str]:
+        """Return a test-only eligibility decision. This function never unlinks."""
         try:
             payload = self._read()
             record = payload["directories"].get(relative)
@@ -343,11 +409,22 @@ class ImplicitDirectoryJournal:
             creator_tx = payload["transactions"].get(record.get("creator"))
             if not creator_tx or creator_tx.get("state") != "committed":
                 return False, "creator transaction did not complete successfully"
-            current = self._identity(relative)
+            fd, current = self._open_current_directory(relative)
+            try:
+                empty = not os.listdir(fd)
+                after_read = self._identity_from_stat(os.fstat(fd))
+                if current != after_read:
+                    return False, "directory changed while checking contents"
+                if self._identity(relative) != current:
+                    return False, "directory name changed while checking contents"
+            finally:
+                os.close(fd)
             if current != record.get("identity"):
                 return False, "directory identity is stale or changed"
-            if not self._empty(relative):
+            if not empty:
                 return False, "directory is not empty"
+            if not test_only:
+                return False, "runtime cleanup decisions are disabled"
             return True, "eligible for a separately reviewed cleanup operation"
         except (JournalError, OSError) as error:
             return False, str(error)

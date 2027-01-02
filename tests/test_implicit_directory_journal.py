@@ -44,8 +44,10 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         self.release(rel)
         before = self.journal._identity(rel)
         self.assertEqual(self.journal.plan_cleanup(rel, []),
+                         (False, "runtime cleanup decisions are disabled"))
+        self.assertEqual(self.journal.plan_cleanup(rel, [], test_only=True),
                          (True, "eligible for a separately reviewed cleanup operation"))
-        self.assertEqual(self.journal.plan_cleanup(rel, []),
+        self.assertEqual(self.journal.plan_cleanup(rel, [], test_only=True),
                          (True, "eligible for a separately reviewed cleanup operation"))
         self.assertEqual(self.journal._identity(rel), before)
         self.assertTrue((self.root / rel).is_dir())  # no deletion API exists
@@ -74,7 +76,7 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         self.journal.start_transaction("erase-b", "pkg-b")
         self.journal.release_owner_after_test_erase(rel, "erase-b", "pkg-b")
         self.journal.finish_transaction("erase-b", True)
-        self.assertTrue(self.journal.plan_cleanup(rel, [])[0])
+        self.assertTrue(self.journal.plan_cleanup(rel, [], test_only=True)[0])
 
     def test_failed_owner_release_transaction_blocks(self):
         rel = self.committed_creation()
@@ -89,12 +91,12 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         self.journal.start_transaction("install-a", "pkg-a")
         real_replace = os.replace
         calls = 0
-        def fail_attestation(source, target):
+        def fail_attestation(source, target, **kwargs):
             nonlocal calls
             calls += 1
             if calls == 2:
                 raise OSError("injected crash before attestation replace")
-            return real_replace(source, target)
+            return real_replace(source, target, **kwargs)
         with mock.patch.object(JOURNAL.os, "replace", side_effect=fail_attestation):
             with self.assertRaises(OSError):
                 self.journal.create_for_test_transaction("install-a", "pkg-a", "share/games")
@@ -103,6 +105,82 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         allowed, reason = self.journal.plan_cleanup("share/games", [])
         self.assertFalse(allowed)
         self.assertIn("callback", reason)
+
+    def test_swap_after_atomic_publication_is_not_attested_as_creation(self):
+        self.journal.start_transaction("install-a", "pkg-a")
+        real_rename = self.journal._rename_noreplace
+        def publish_then_swap(parent_fd, source, target):
+            real_rename(parent_fd, source, target)
+            (self.root / "share/games").rename(self.root / "share/original")
+            (self.root / "share/games").mkdir()
+        with mock.patch.object(self.journal, "_rename_noreplace", side_effect=publish_then_swap):
+            with self.assertRaises(JOURNAL.JournalError):
+                self.journal.create_for_test_transaction("install-a", "pkg-a", "share/games")
+        self.journal.finish_transaction("install-a", False)
+        self.assertFalse(self.journal.plan_cleanup("share/games", [])[0])
+
+    def test_no_replace_publication_rejects_concurrent_destination_creation(self):
+        self.journal.start_transaction("install-a", "pkg-a")
+        real_rename = self.journal._rename_noreplace
+        def create_target_then_publish(parent_fd, source, target):
+            (self.root / "share/games").mkdir()
+            return real_rename(parent_fd, source, target)
+        with mock.patch.object(self.journal, "_rename_noreplace", side_effect=create_target_then_publish):
+            with self.assertRaises(FileExistsError):
+                self.journal.create_for_test_transaction("install-a", "pkg-a", "share/games")
+        self.journal.finish_transaction("install-a", False)
+        self.assertFalse(self.journal.plan_cleanup("share/games", [])[0])
+
+    def test_path_swap_between_open_and_empty_check_is_rejected(self):
+        rel = self.committed_creation()
+        self.release(rel)
+        real_listdir = os.listdir
+        def list_then_swap(fd):
+            entries = real_listdir(fd)
+            (self.root / rel).rename(self.root / "share/original")
+            (self.root / rel).mkdir()
+            return entries
+        with mock.patch.object(JOURNAL.os, "listdir", side_effect=list_then_swap):
+            allowed, reason = self.journal.plan_cleanup(rel, [])
+        self.assertFalse(allowed)
+        self.assertIn("changed", reason)
+
+    def test_journal_lock_symlink_replacement_is_rejected(self):
+        lock = self.base / "journal.json.lock"
+        moved = self.base / "saved-lock"
+        lock.rename(moved)
+        lock.symlink_to(moved)
+        with self.assertRaises(OSError):
+            self.journal.start_transaction("install-a", "pkg-a")
+
+    def test_root_open_is_pinned_before_path_replacement(self):
+        root = self.base / "race-root"
+        root.mkdir()
+        (root / "share").mkdir()
+        journal_path = self.base / "race-journal.json"
+        moved = self.base / "race-root-opened"
+        real_open = os.open
+        swapped = False
+        def open_then_swap(path, *args, **kwargs):
+            nonlocal swapped
+            fd = real_open(path, *args, **kwargs)
+            if not swapped and os.fspath(path) == os.fspath(root):
+                swapped = True
+                root.rename(moved)
+                root.mkdir()
+                (root / "share").mkdir()
+            return fd
+        with mock.patch.object(JOURNAL.os, "open", side_effect=open_then_swap):
+            pinned = JOURNAL.ImplicitDirectoryJournal(root, journal_path, self.key)
+        try:
+            pinned.initialize()
+            pinned.start_transaction("install-a", "pkg-a")
+            pinned.create_for_test_transaction("install-a", "pkg-a", "share/games")
+            pinned.finish_transaction("install-a", True)
+            self.assertTrue((moved / "share/games").is_dir())
+            self.assertFalse((root / "share/games").exists())
+        finally:
+            pinned.close()
 
     def test_incomplete_intent_after_crash_is_rejected(self):
         self.journal.start_transaction("install-a", "pkg-a")
@@ -177,6 +255,22 @@ class ImplicitDirectoryJournalTests(unittest.TestCase):
         old.rename(self.root / "share/games-old")
         old.mkdir()
         self.assertIn("stale", self.journal.plan_cleanup(rel, [])[1])
+
+    def test_release_refreshes_identity_but_rejects_replaced_directory(self):
+        rel = self.committed_creation()
+        os.chmod(self.root / rel, 0o700)
+        self.release(rel)
+        self.assertTrue(self.journal.plan_cleanup(rel, [], test_only=True)[0])
+
+        rel2 = "share/other"
+        self.journal.start_transaction("install-b", "pkg-b")
+        self.journal.create_for_test_transaction("install-b", "pkg-b", rel2)
+        self.journal.finish_transaction("install-b", True)
+        (self.root / rel2).rename(self.root / "share/other-old")
+        (self.root / rel2).mkdir()
+        self.journal.start_transaction("erase-b", "pkg-b")
+        with self.assertRaises(JOURNAL.JournalError):
+            self.journal.release_owner_after_test_erase(rel2, "erase-b", "pkg-b")
 
     def test_rpm_ownership_must_be_explicitly_empty(self):
         rel = self.committed_creation()
