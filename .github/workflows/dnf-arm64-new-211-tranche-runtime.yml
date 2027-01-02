@@ -8,6 +8,8 @@ on:
       - .github/workflows/dnf-arm64-next-tranche-runtime.yml
       - .github/workflows/dnf-arm64-new-211-tranche-runtime.yml
       - scripts/verify_arm64_multijob_tranche.py
+      - scripts/dnf5_plan_gate.py
+      - tests/test_dnf5_plan_gate.py
 
 permissions:
   actions: read
