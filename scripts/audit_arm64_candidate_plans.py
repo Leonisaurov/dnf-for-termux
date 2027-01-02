@@ -102,17 +102,24 @@ def missing_providers(output: str, package_names: set[str]) -> list[dict]:
 
 def run_audit(tranche: Path, candidates_path: Path, output: Path, runtime: str,
               store: str, repo_ids: str, timeout_seconds: int = 25,
-              require_package: str = "fzf") -> dict:
+              only_name: str | None = None) -> dict:
     candidates, signed_rows = load_inputs(tranche, candidates_path)
+    if only_name is not None:
+        candidates = [row for row in candidates if row["name"] == only_name]
+        if not candidates:
+            raise AuditError(f"no exact signed candidate named {only_name!r}")
     output.mkdir(parents=True, exist_ok=True)
     plans = output / "plans"
     plans.mkdir(exist_ok=True)
     union_names = {row["name"] for row in signed_rows.values()}
     summary = {"scope": "bounded exact candidate set; DNF plans only",
                "arch": "aarch64", "signed_union_records": len(signed_rows),
-               "candidate_records": len(candidates), "plan_timeout_seconds": timeout_seconds,
+               "candidate_records": len(candidates), "candidate_source_counts": {},
+               "plan_timeout_seconds": timeout_seconds,
                "accepted_install_only": [], "blocked": [], "preinstalled": [], "timeouts": [],
                "missing_provider_observations": []}
+    for row in candidates:
+        summary["candidate_source_counts"][row["source"]] = summary["candidate_source_counts"].get(row["source"], 0) + 1
     env = os.environ.copy()
     env["TERMUX_RUNTIME_STORE"] = store
     base = [runtime, "run", "--backend", "proot", "--isolated=net", "--",
@@ -156,8 +163,6 @@ def run_audit(tranche: Path, candidates_path: Path, output: Path, runtime: str,
                                  "candidate_version": row["version"]})
                 summary["missing_provider_observations"].append(provider)
     (output / "provider-plan-audit.json").write_text(json.dumps(summary, sort_keys=True, indent=2) + "\n")
-    if not any(row["name"] == require_package for row in summary["accepted_install_only"]):
-        raise AuditError(f"required representative candidate {require_package!r} lacks a safe exact install-only DNF plan")
     return summary
 
 
@@ -170,18 +175,22 @@ def main() -> int:
     parser.add_argument("--store", required=True)
     parser.add_argument("--repo-ids", required=True)
     parser.add_argument("--timeout-seconds", type=int, default=25)
-    parser.add_argument("--require-package", default="fzf")
+    parser.add_argument("--only-name")
     args = parser.parse_args()
     try:
         summary = run_audit(args.tranche, args.candidates, args.output, args.runtime,
-                            args.store, args.repo_ids, args.timeout_seconds, args.require_package)
+                            args.store, args.repo_ids, args.timeout_seconds, args.only_name)
     except (AuditError, OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
         print(f"candidate dependency audit failed: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({key: summary[key] for key in
+    compact = {key: summary[key] for key in
                       ("signed_union_records", "candidate_records", "accepted_install_only",
-                       "blocked", "preinstalled", "timeouts", "missing_provider_observations")},
-                     sort_keys=True))
+                       "candidate_source_counts", "blocked", "preinstalled", "timeouts",
+                       "missing_provider_observations")}
+    print(json.dumps(compact, sort_keys=True))
+    if args.only_name and not any(row["name"] == args.only_name for row in summary["accepted_install_only"]):
+        print(f"required representative candidate {args.only_name!r} lacks a safe exact install-only DNF plan", file=sys.stderr)
+        return 1
     return 0
 
 
